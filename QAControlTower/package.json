@@ -1,0 +1,45 @@
+{
+  "name": "qa-control-tower",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently \"tsx watch server/index.ts\" \"vite\"",
+    "dev:api": "tsx watch server/index.ts",
+    "build": "tsc -b && vite build",
+    "start": "tsx server/index.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "verify:repo": "pwsh -NoProfile -File ./scripts/make-probe-repo.ps1",
+    "verify:deploy": "pwsh -NoProfile -File ./scripts/verify-deploy.ps1",
+    "verify:run": "pwsh -NoProfile -File ./scripts/verify-run.ps1",
+    "verify:gate": "pwsh -NoProfile -File ./scripts/verify-gate.ps1",
+    "verify:repair": "pwsh -NoProfile -File ./scripts/verify-repair.ps1",
+    "verify:review": "pwsh -NoProfile -File ./scripts/verify-review.ps1",
+    "verify:autoreview": "pwsh -NoProfile -File ./scripts/verify-autoreview.ps1",
+    "verify:web": "pwsh -NoProfile -File ./scripts/verify-web.ps1",
+    "verify:mcp": "pwsh -NoProfile -File ./scripts/verify-mcp.ps1",
+    "clean:orphans": "pwsh -NoProfile -File ./scripts/clean-orphans.ps1"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "latest",
+    "vite": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "typescript": "latest",
+    "tsx": "latest",
+    "concurrently": "latest"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "vitest": "latest",
+    "jsdom": "latest",
+    "@testing-library/react": "latest",
+    "@testing-library/user-event": "latest",
+    "@testing-library/jest-dom": "latest",
+    "@playwright/test": "latest"
+  }
+}

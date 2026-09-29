@@ -1,0 +1,398 @@
+/**
+ * Control Tower domain model.
+ *
+ * Every permission concept here maps onto a real OpenCode v1 config key so that a
+ * published binding can actually be compiled and enforced, not merely displayed.
+ */
+
+export type Stage = 'research' | 'plan' | 'implement' | 'execute' | 'verify'
+
+export const STAGES: Stage[] = ['research', 'plan', 'implement', 'execute', 'verify']
+
+/** OpenCode permission keys the Tower compiles explicitly. */
+export const PERMISSION_KEYS = [
+  'read',
+  'edit',
+  'glob',
+  'grep',
+  'list',
+  'bash',
+  'task',
+  'external_directory',
+  'todowrite',
+  'question',
+  'webfetch',
+  'websearch',
+  'lsp',
+  'doom_loop',
+  'skill',
+  'plan_enter',
+  'plan_exit',
+] as const
+
+export type PermissionKey = (typeof PERMISSION_KEYS)[number]
+
+/** The Tower never emits "ask": an unanswered ask blocks a headless run forever. */
+export type Decision = 'allow' | 'deny'
+
+/** A resolved rule as reported by `opencode debug agent <id>`. */
+export interface ResolvedRule {
+  permission: string
+  pattern: string
+  action: 'allow' | 'deny' | 'ask'
+}
+
+/**
+ * Default-deny pattern policy. Compiled to an ordered OpenCode pattern map with the
+ * default emitted first, because OpenCode resolves rules last-match-wins.
+ */
+export interface PatternPolicy {
+  default: Decision
+  allow: string[]
+  deny: string[]
+}
+
+export interface Delegation {
+  enabled: boolean
+  allowedAgents: string[]
+  maxDepth: number
+}
+
+export interface Authority {
+  read: PatternPolicy
+  edit: PatternPolicy
+  bash: PatternPolicy
+  webfetch: PatternPolicy
+  delegation: Delegation
+  externalDirectories: string[]
+}
+
+export type AgentRole = 'stage' | 'reviewer' | 'web-reader' | 'mcp-reader' | 'orchestrator'
+
+export interface AgentConfig {
+  id: string
+  name: string
+  description: string
+  stage: Stage | null
+  /** System agents are compiled when the pipeline needs them; readers are quarantined. */
+  role?: AgentRole
+  mode: 'primary' | 'subagent' | 'all'
+  /** `provider/model`, or null to inherit the binding default. */
+  model: string | null
+  prompt: string
+  builtIn: boolean
+  /** Skill ids selected in the Tower. Everything else is denied. */
+  skills: string[]
+  /** MCP tool ids (`server_tool`) this agent may call; only MCP readers get any. */
+  mcpTools?: string[]
+  authority: Authority
+}
+
+export interface McpToolInfo {
+  name: string
+  description: string
+  /** The server's own readOnlyHint; null when it does not say, which is treated as a write. */
+  readOnly: boolean | null
+}
+
+export interface McpServerInfo {
+  name: string
+  readerId: string
+  type: 'local' | 'remote'
+  enabled: boolean
+  tools: McpToolInfo[]
+  error: string | null
+}
+
+export interface McpGrantedTool {
+  name: string
+  /** Write tools are opt-in and force human review of any stage that used one. */
+  write: boolean
+}
+
+export interface McpAccess {
+  server: string
+  tools: McpGrantedTool[]
+  /** Stages whose agent may delegate to this server's reader. */
+  stages: Stage[]
+}
+
+export type SkillSource =
+  | 'repo-opencode'
+  | 'repo-claude'
+  | 'repo-agents'
+  | 'global-opencode'
+  | 'global-claude'
+  | 'global-agents'
+  | 'tower-catalog'
+
+export interface SkillRef {
+  id: string
+  description: string
+  source: SkillSource
+  location: string
+  hash: string
+  /** True when the skill lives outside the target repo and must be copied in to be usable. */
+  external: boolean
+}
+
+export interface Repository {
+  name: string
+  path: string
+  hasOpenCodeDir: boolean
+  bindingId: string | null
+}
+
+export type ReviewMode = 'blocking' | 'off'
+
+export interface StageGate {
+  stage: Stage
+  agentId: string
+  enabled: boolean
+  review: ReviewMode
+  /** Independent model review after the stage; missing on bindings created before it existed. */
+  autoReview?: boolean
+}
+
+export interface Budgets {
+  maxRunMinutes: number
+  maxRepairAttempts: number
+  /** Rework rounds an automated reviewer may request before a human decides. */
+  maxReviewRounds?: number
+}
+
+export type BindingStatus = 'draft' | 'published' | 'revoked'
+
+/** Deterministic triggers that force human review regardless of the stage gate. */
+export interface ReviewPolicy {
+  assertionChanges: boolean
+  sensitivePaths: string[]
+}
+
+export interface SkillRevocation {
+  id: string
+  reason: string
+  at: string
+}
+
+export interface Binding {
+  id: string
+  repositoryName: string
+  repositoryPath: string
+  status: BindingStatus
+  policyVersion: number
+  defaultModel: string | null
+  agents: AgentConfig[]
+  pipeline: StageGate[]
+  budgets: Budgets
+  reviewPolicy: ReviewPolicy
+  /** Denied to every agent, even if selected, until restored and republished. */
+  revokedSkills: SkillRevocation[]
+  mcpAccess?: McpAccess[]
+  createdAt: string
+  updatedAt: string
+  publishedAt: string | null
+  revocation: { reason: string; at: string } | null
+  lastDeployment: DeploymentResult | null
+}
+
+export interface DeployedAgentReport {
+  agentId: string
+  tools: Record<string, boolean>
+  rules: ResolvedRule[]
+  /** Rules that resolved to "ask" — these would stall a headless run. */
+  askRules: ResolvedRule[]
+  problems: string[]
+}
+
+export interface VerificationReport {
+  ok: boolean
+  checkedAt: string
+  agents: DeployedAgentReport[]
+  problems: string[]
+}
+
+export interface DeploymentResult {
+  repositoryPath: string
+  policyVersion: number
+  files: string[]
+  /** Tower-installed skill folders removed because the skill was revoked. */
+  unmounted: string[]
+  /** Missing on deployments made before compiler versioning existed. */
+  compilerVersion?: number
+  deployedAt: string
+  verification: VerificationReport
+}
+
+export type RunStatus =
+  | 'pending'
+  | 'running'
+  | 'awaiting_review'
+  | 'passed'
+  | 'failed'
+  | 'denied'
+  | 'cancelled'
+
+export type StageStatus =
+  | 'pending'
+  | 'running'
+  | 'awaiting_review'
+  | 'approved'
+  | 'rejected'
+  | 'passed'
+  | 'failed'
+  | 'skipped'
+  | 'cancelled'
+
+export interface DenialRecord {
+  at: string
+  tool: string
+  ruleId: string
+  target: string
+  detail: string
+}
+
+export interface ReviewRecord {
+  decision: 'approved' | 'rejected'
+  note: string
+  at: string
+}
+
+/** A shell command the agent ran, as recorded in the OpenCode transcript. */
+export interface CommandRecord {
+  command: string
+  /** Null when OpenCode did not report an exit code; treated as a failure. */
+  exit: number | null
+  output: string
+}
+
+export interface RepairRecord {
+  attempt: number
+  at: string
+  failedCommands: CommandRecord[]
+  implementDiff: string
+  implementReview: ReviewRecord | null
+}
+
+export type EscalationReason =
+  | 'repair_budget_exhausted'
+  | 'no_test_evidence'
+  | 'assertion_changed'
+  | 'sensitive_path_changed'
+  | 'review_failed'
+  | 'review_rounds_exhausted'
+  | 'injection_suspected'
+  | 'mcp_write_used'
+
+export interface ReviewFinding {
+  severity: 'blocker' | 'major' | 'minor'
+  claim: string
+  evidence: string
+  problem: string
+}
+
+export interface CheckResult {
+  id: string
+  passed: boolean
+  /** A failed blocking check forces rework even if the reviewer model passed the stage. */
+  blocking: boolean
+  detail: string
+}
+
+export interface AutoReview {
+  round: number
+  at: string
+  model: string | null
+  verdict: 'pass' | 'revise' | 'fail'
+  findings: ReviewFinding[]
+  feedback: string
+  checks: CheckResult[]
+  sessionId: string | null
+}
+
+export interface ReviewFlag {
+  kind: 'assertion_changed' | 'sensitive_path_changed' | 'injection_suspected' | 'mcp_write_used'
+  file: string
+  detail: string
+}
+
+export interface Escalation {
+  reason: EscalationReason
+  stage: Stage
+  detail: string
+  at: string
+}
+
+export interface StageRun {
+  stage: Stage
+  agentId: string
+  status: StageStatus
+  sessionId: string | null
+  startedAt: string | null
+  endedAt: string | null
+  output: string
+  diff: string
+  denials: DenialRecord[]
+  commands: CommandRecord[]
+  flags: ReviewFlag[]
+  changedFiles?: string[]
+  /** URLs returned by quarantined web readers during this stage. */
+  fetchedUrls?: string[]
+  autoReviews?: AutoReview[]
+  review: ReviewRecord | null
+  error: string | null
+}
+
+export interface Run {
+  id: string
+  bindingId: string
+  repositoryPath: string
+  repositoryName: string
+  policyVersion: number
+  task: string
+  status: RunStatus
+  stages: StageRun[]
+  repairs: RepairRecord[]
+  escalation: Escalation | null
+  startedAt: string
+  endedAt: string | null
+}
+
+export type AuditKind =
+  | 'allow'
+  | 'deny'
+  | 'review'
+  | 'approval'
+  | 'revocation'
+  | 'deploy'
+  | 'system'
+  | 'error'
+  | 'alert'
+
+export interface AuditEvent {
+  id: string
+  at: string
+  kind: AuditKind
+  title: string
+  detail: string
+  bindingId: string | null
+  runId: string | null
+  stage: Stage | null
+  policyVersion: number | null
+  ruleId: string | null
+}
+
+export interface TowerState {
+  bindings: Binding[]
+  runs: Run[]
+  audit: AuditEvent[]
+  settings: { repositoryRoots: string[] }
+  /** Sent by the API so the UI can spot deployments compiled by an older Tower. */
+  compilerVersion?: number
+}
+
+export interface ProviderModel {
+  id: string
+  provider: string
+  name: string
+}

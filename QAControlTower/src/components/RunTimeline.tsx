@@ -1,0 +1,209 @@
+import { useState } from 'react'
+import type { Run, Stage, StageRun } from '../types'
+
+interface Props {
+  run: Run
+  onReview: (stage: Stage, decision: 'approved' | 'rejected', note: string) => void
+  onCancel: () => void
+}
+
+const STAGE_LABEL: Record<Stage, string> = {
+  research: 'Research',
+  plan: 'Plan',
+  implement: 'Implement',
+  execute: 'Execute',
+  verify: 'Verify',
+}
+
+function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onReview'] }) {
+  const [note, setNote] = useState('')
+
+  return (
+    <li className={`stage ${stage.status}`}>
+      <header>
+        <h4>{STAGE_LABEL[stage.stage]}</h4>
+        <span className="agent">{stage.agentId}</span>
+        <span className={`badge ${stage.status}`}>{stage.status.replace(/_/g, ' ')}</span>
+      </header>
+
+      {stage.error && <p className="error">{stage.error}</p>}
+
+      {(stage.autoReviews ?? []).length > 0 && (
+        <details className="auto-reviews" open={stage.autoReviews?.at(-1)?.verdict !== 'pass'}>
+          <summary>
+            Independent review: {stage.autoReviews!.map((review) => review.verdict).join(' → ')}
+          </summary>
+          <ol>
+            {stage.autoReviews!.map((review) => (
+              <li key={review.round} className={`verdict ${review.verdict}`}>
+                <strong>
+                  Round {review.round}: {review.verdict}
+                </strong>{' '}
+                <span className="meta">{review.model}</span>
+                {review.checks.filter((check) => !check.passed).map((check) => (
+                  <p key={check.id} className="hint">
+                    check {check.id}: {check.detail}
+                  </p>
+                ))}
+                {review.findings.length > 0 && (
+                  <ul>
+                    {review.findings.map((finding, index) => (
+                      <li key={index}>
+                        <span className="rule">{finding.severity}</span> {finding.problem}{' '}
+                        {finding.evidence && <code>{finding.evidence}</code>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {review.feedback && <p>{review.feedback}</p>}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+
+      {(stage.flags ?? []).length > 0 && (
+        <div className="flags">
+          <strong>Review required</strong>
+          <ul>
+            {stage.flags.map((flag, index) => (
+              <li key={`${flag.file}-${index}`}>
+                <span className="rule">{flag.kind.replace(/_/g, ' ')}</span> <code>{flag.file}</code>{' '}
+                {flag.detail}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {(stage.commands ?? []).length > 0 && (
+        <div className="commands">
+          <strong>Commands run</strong>
+          <ul>
+            {stage.commands.map((command, index) => (
+              <li key={`${command.command}-${index}`} className={command.exit === 0 ? 'ok' : 'bad'}>
+                <code>{command.command}</code>
+                <span className="exit">exit {command.exit ?? 'unknown'}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {stage.denials.length > 0 && (
+        <div className="denials">
+          <strong>{stage.denials.length} policy denial(s)</strong>
+          <ul>
+            {stage.denials.map((denial, index) => (
+              <li key={`${denial.at}-${index}`}>
+                <code>{denial.tool}</code> on <code>{denial.target}</code>
+                <span className="rule">{denial.ruleId}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {stage.output && (
+        <details>
+          <summary>Output</summary>
+          <pre>{stage.output}</pre>
+        </details>
+      )}
+
+      {stage.diff && (
+        <details>
+          <summary>Diff</summary>
+          <pre className="diff">{stage.diff}</pre>
+        </details>
+      )}
+
+      {stage.review && (
+        <p className={`review ${stage.review.decision}`}>
+          Reviewer {stage.review.decision}
+          {stage.review.note ? `: ${stage.review.note}` : ''}
+        </p>
+      )}
+
+      {stage.status === 'awaiting_review' && (
+        <div className="review-gate">
+          <label htmlFor={`note-${stage.stage}`}>Reviewer note</label>
+          <textarea
+            id={`note-${stage.stage}`}
+            rows={3}
+            value={note}
+            placeholder="Why are you approving or rejecting this stage?"
+            onChange={(event) => setNote(event.target.value)}
+          />
+          <div className="row">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => onReview(stage.stage, 'approved', note)}
+            >
+              Approve and continue
+            </button>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => onReview(stage.stage, 'rejected', note)}
+            >
+              Reject and stop
+            </button>
+          </div>
+        </div>
+      )}
+    </li>
+  )
+}
+
+export function RunTimeline({ run, onReview, onCancel }: Props) {
+  const active = run.status === 'running' || run.status === 'awaiting_review'
+  const repairs = run.repairs ?? []
+
+  return (
+    <article className="run">
+      <header>
+        <div>
+          <h3>{run.task}</h3>
+          <p className="meta">
+            {run.id} · {run.repositoryName} · policy v{run.policyVersion}
+          </p>
+        </div>
+        <div className="row">
+          <span className={`badge ${run.status}`}>{run.status.replace(/_/g, ' ')}</span>
+          {active && (
+            <button type="button" className="danger" onClick={onCancel}>
+              Stop run
+            </button>
+          )}
+        </div>
+      </header>
+      {run.escalation && (
+        <div className="banner warn" role="status">
+          <strong>Escalated: {run.escalation.reason.replace(/_/g, ' ')}.</strong> {run.escalation.detail}
+        </div>
+      )}
+      {repairs.length > 0 && (
+        <details className="repairs">
+          <summary>{repairs.length} repair attempt(s)</summary>
+          <ol>
+            {repairs.map((repair) => (
+              <li key={repair.attempt}>
+                Attempt {repair.attempt} after{' '}
+                {repair.failedCommands
+                  .map((command) => `${command.command} (exit ${command.exit ?? 'unknown'})`)
+                  .join(', ')}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+      <ol className="stages">
+        {run.stages.map((stage) => (
+          <StageCard key={stage.stage} stage={stage} onReview={onReview} />
+        ))}
+      </ol>
+    </article>
+  )
+}

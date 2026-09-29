@@ -1,0 +1,174 @@
+import { expect, test, type Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { E2E_REPO, E2E_SKILL } from './fixture'
+
+test.describe.configure({ mode: 'serial' })
+
+const readDeployed = <T>(file: string): T =>
+  JSON.parse(readFileSync(join(E2E_REPO, '.opencode', file), 'utf8')) as T
+
+async function openRepository(page: Page) {
+  await page.goto('/')
+  await page.locator('.repositories').getByRole('button', { name: /governed-shop/ }).click()
+  await expect(page.locator('.binding-header h2')).toHaveText('governed-shop')
+}
+
+const editablePaths = (page: Page) => page.locator('.field').filter({ hasText: 'Editable paths' })
+
+test('binds a discovered repository with the default governed pipeline', async ({ page }) => {
+  await openRepository(page)
+  const header = page.locator('.binding-header')
+  await expect(header.getByText('draft')).toBeVisible()
+  await expect(header.getByText('policy v0')).toBeVisible()
+
+  for (const name of ['Orchestrator', 'Research', 'Planner', 'Implementer', 'Executer', 'Verifier', 'Reviewer', 'Web reader']) {
+    await expect(page.locator('nav.tabs').getByRole('button', { name, exact: true })).toBeVisible()
+  }
+
+  for (const stage of ['research', 'plan', 'implement', 'execute', 'verify']) {
+    await expect(page.getByLabel(`Auto review ${stage}`)).toBeChecked()
+  }
+
+  await expect(page.getByLabel('Review mode for research')).toHaveValue('off')
+  await expect(page.getByLabel('Review mode for plan')).toHaveValue('blocking')
+  await expect(page.getByLabel('Review mode for implement')).toHaveValue('blocking')
+  await expect(page.getByLabel('Review mode for execute')).toHaveValue('off')
+  await expect(page.getByLabel('Review mode for verify')).toHaveValue('blocking')
+
+  await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled()
+  await expect(page.getByText('Publish the binding and pass verification')).toBeVisible()
+})
+
+test('configures skills, authority and gates, and persists them', async ({ page }) => {
+  await openRepository(page)
+  await page.locator('nav.tabs').getByRole('button', { name: 'Implementer', exact: true }).click()
+
+  const skill = page.getByRole('checkbox', { name: new RegExp(E2E_SKILL) })
+  await skill.check()
+  await expect(skill).toBeChecked()
+
+  const edit = editablePaths(page)
+  await edit.getByPlaceholder('add an allowed pattern').fill('tests/generated/**')
+  await edit.getByRole('button', { name: 'Add' }).click()
+  await expect(edit.getByText('tests/generated/**')).toBeVisible()
+  await edit.getByRole('button', { name: 'Remove src/**' }).click()
+  await expect(edit.locator('.tag.allow').getByText('src/**', { exact: true })).toHaveCount(0)
+
+  await page.getByLabel('Review mode for execute').selectOption('blocking')
+  await expect(page.getByLabel('Review mode for execute')).toHaveValue('blocking')
+
+  await page.getByLabel('Sensitive paths').fill('src/checkout/**')
+  await page.locator('.sensitive-paths').getByRole('button', { name: 'Add' }).click()
+  await expect(page.locator('.sensitive-paths').getByText('src/checkout/**')).toBeVisible()
+
+  await page.reload()
+  await openRepository(page)
+  await expect(page.locator('.sensitive-paths').getByText('src/checkout/**')).toBeVisible()
+  await expect(
+    page.getByRole('checkbox', { name: 'Require review when an existing test assertion is removed or rewritten' }),
+  ).toBeChecked()
+  await page.locator('nav.tabs').getByRole('button', { name: 'Implementer', exact: true }).click()
+  await expect(page.getByRole('checkbox', { name: new RegExp(E2E_SKILL) })).toBeChecked()
+  await expect(editablePaths(page).getByText('tests/generated/**')).toBeVisible()
+  await expect(page.getByLabel('Review mode for execute')).toHaveValue('blocking')
+})
+
+test('refuses to publish until the reviewer has its own model', async ({ page }) => {
+  await openRepository(page)
+  await page.getByRole('button', { name: 'Publish and enforce' }).click()
+  await expect(page.getByRole('alert')).toContainText('Choose a model for the Reviewer agent', { timeout: 30_000 })
+  await expect(page.locator('.binding-header').getByText('draft')).toBeVisible()
+
+  await page.locator('nav.tabs').getByRole('button', { name: 'Reviewer', exact: true }).click()
+  const model = page.locator('#model-reviewer')
+  await expect(model.locator('option').nth(1)).toBeAttached({ timeout: 60_000 })
+  await model.selectOption({ index: 1 })
+  await expect(model).not.toHaveValue('')
+})
+
+test('publishes, verifies effective permissions, and writes the runtime bundle', async ({ page }) => {
+  await openRepository(page)
+  await page.getByRole('button', { name: 'Publish and enforce' }).click()
+
+  const header = page.locator('.binding-header')
+  await expect(header.getByText('published')).toBeVisible({ timeout: 90_000 })
+  await expect(header.getByText('policy v1')).toBeVisible()
+
+  const verification = page.locator('section.verification')
+  await expect(verification.getByText('verified', { exact: true })).toBeVisible()
+  await expect(verification.locator('details.agent-report')).toHaveCount(8)
+  await expect(page.locator('.audit').getByText('Policy v1 published to governed-shop')).toBeVisible()
+
+  const config = readDeployed<{
+    default_agent: string
+    agent: Record<string, { mode: string; model?: string; permission: Record<string, unknown> }>
+  }>('opencode.json')
+  expect(config.default_agent).toBe('orchestrator')
+  expect(config.agent.orchestrator.mode).toBe('primary')
+  expect(config.agent.implementer.mode).toBe('subagent')
+  expect(config.agent.reviewer.model).toBeTruthy()
+  expect(config.agent.research.permission.webfetch).toBe('deny')
+  expect(config.agent['web-reader'].permission.read).toBe('deny')
+  const implementer = config.agent.implementer.permission
+  expect(implementer.skill).toEqual({ '*': 'deny', [E2E_SKILL]: 'allow' })
+  expect(implementer.edit).toMatchObject({ '*': 'deny', 'tests/generated/**': 'allow' })
+  expect(implementer.edit).not.toHaveProperty('src/**')
+  expect(config.agent.research.permission.edit).toBe('deny')
+
+  const task = page.getByPlaceholder('Describe the task for the pipeline')
+  await task.fill('short')
+  await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled()
+  await task.fill('Write a test for total() in src/cart.js')
+  await expect(page.getByRole('button', { name: 'Start run' })).toBeEnabled()
+})
+
+test('revokes a single skill, republishes, and blocks reselecting it', async ({ page }) => {
+  await openRepository(page)
+  const governance = page.locator('.skill-governance')
+
+  page.once('dialog', (dialog) => dialog.accept('Skill content failed security review'))
+  await governance.getByRole('button', { name: `Revoke ${E2E_SKILL}` }).click()
+
+  await expect(page.locator('.binding-header').getByText('policy v2')).toBeVisible({ timeout: 90_000 })
+  await expect(governance.getByText('revoked: Skill content failed security review')).toBeVisible()
+  await expect(page.locator('section.verification').getByText('verified', { exact: true })).toBeVisible()
+  await expect(page.locator('.audit').getByText(`Skill ${E2E_SKILL} revoked for governed-shop`)).toBeVisible()
+
+  await page.locator('nav.tabs').getByRole('button', { name: 'Implementer', exact: true }).click()
+  const checkbox = page.getByRole('checkbox', { name: new RegExp(E2E_SKILL) })
+  await expect(checkbox).toBeDisabled()
+  await expect(checkbox).not.toBeChecked()
+
+  const config = readDeployed<{ agent: Record<string, { permission: Record<string, unknown> }> }>(
+    'opencode.json',
+  )
+  expect(config.agent.implementer.permission.skill).toEqual({ '*': 'deny', [E2E_SKILL]: 'deny' })
+  expect(readDeployed<{ revokedSkills: string[] }>('control-tower.policy.json').revokedSkills).toEqual([
+    E2E_SKILL,
+  ])
+
+  page.once('dialog', (dialog) => dialog.accept('Reviewed and re-approved by QA'))
+  await governance.getByRole('button', { name: `Restore ${E2E_SKILL}` }).click()
+  await expect(page.locator('.audit').getByText(`Skill ${E2E_SKILL} restored for governed-shop`)).toBeVisible()
+  // Restoring does not re-enable anything until it is selected and published again.
+  await expect(page.locator('.binding-header').getByText('policy v2')).toBeVisible()
+  await expect(checkbox).toBeEnabled()
+  await expect(checkbox).not.toBeChecked()
+})
+
+test('revokes the binding with a reason and flips the in-repo policy', async ({ page }) => {
+  await openRepository(page)
+
+  page.once('dialog', (dialog) => dialog.accept('Retired by the e2e suite'))
+  await page.getByRole('button', { name: 'Revoke', exact: true }).click()
+
+  const header = page.locator('.binding-header')
+  await expect(header.getByText('revoked')).toBeVisible()
+  await expect(page.locator('.banner.warn')).toContainText('Retired by the e2e suite')
+  await expect(page.getByRole('button', { name: 'Publish and enforce' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled()
+  await expect(page.locator('.audit').getByText('Binding revoked for governed-shop')).toBeVisible()
+
+  expect(readDeployed<{ revoked: boolean }>('control-tower.policy.json').revoked).toBe(true)
+})
