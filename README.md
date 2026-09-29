@@ -1,1 +1,162 @@
-# ControlTower
+# QA Control Tower
+
+Govern OpenCode agents per repository. Configure an agent's instruction, skills, tools,
+permissions and review gates once in the Tower, publish it, and every subsequent run in
+that repository inherits and is enforced against it.
+
+Built and verified against **OpenCode 1.18.23** (the v1 config schema).
+
+## How enforcement actually works
+
+Four layers, in order of authority:
+
+1. **Compiled config** — `.opencode/opencode.json` in the target repo, with an explicit
+   `agent` map and a `permission` block. Every permission key is emitted explicitly.
+2. **Derived tools** — OpenCode removes a tool entirely when its permission is denied,
+   so a read-only agent has no `edit`/`write`/`bash` tool at all.
+3. **Control Tower plugin** — `.opencode/plugins/control-tower.js` canonicalises paths
+   before deciding, enforces revocation on the next tool call, gates the orchestrator's
+   delegations, sanitises untrusted content, and streams decisions back to the Tower.
+4. **Post-deploy verification** — the Tower runs `opencode debug agent <id>` and reads
+   back what OpenCode *actually* resolved, and checks the plugin actually loaded.
+   Publishing fails if the result is unsafe.
+
+### Three things that are easy to get wrong
+
+These were found empirically and are covered by tests:
+
+- **Rules resolve last-match-wins**, and pattern specificity is ignored. The catch-all
+  default must be emitted *first*, with specific allows after it.
+- **A stray `ask` hangs a headless run.** OpenCode defaults `external_directory`,
+  `doom_loop` and `read` on dotenv files to `ask`. The Tower compiles every key to
+  `allow`/`deny` and refuses to publish if a reachable `ask` survives.
+- **`task` defaults to `allow`**, so delegation must be denied explicitly.
+- **OpenCode calls every export of a plugin file as a plugin.** A helper export makes the
+  whole plugin fail to load, which OpenCode only logs. Helpers live in
+  `control-tower/core.js`, and publishing fails if the plugin did not load.
+
+## Built-in agents
+
+| Agent | Mode | Edit | Shell | Web / MCP | Notes |
+|---|---|---|---|---|---|
+| Orchestrator | primary (default) | denied | denied | – | Delegates stages in order; never does stage work |
+| Research | subagent | denied | denied | via readers | Must cite files that exist and URLs actually fetched |
+| Planner | subagent | `docs/plans/**` | denied | via MCP readers if granted | |
+| Implementer | subagent | configured paths | denied | via MCP readers if granted | |
+| Executer | subagent | denied | allowlist | – | Pass/fail comes from exit codes |
+| Verifier | subagent | denied | denied | via MCP readers if granted | Must end with PASS or FAIL |
+| Reviewer | subagent | denied | denied | – | Independent model; audits every stage |
+| Web reader | subagent | denied | denied | web only | No repository access at all |
+| MCP reader (one per server) | subagent | denied | denied | its granted tools only | No repository access at all |
+
+Everything defaults to deny, with hard denies for `.env`, keys, `.git/`, `.opencode/`
+and CI workflow files layered on top.
+
+## Automated review
+
+Every stage is reviewed by the Reviewer on a **different model** (publishing refuses
+otherwise; a different vendor is best). Deterministic checks run first and a failed
+blocking check overrides a model "pass". A `revise` verdict sends the stage back with
+the feedback, up to *Review rounds* (default 2), then a human decides; `fail` goes to a
+human at once. An unreadable verdict is never treated as a pass.
+
+## Untrusted content
+
+Only quarantined readers touch the web or MCP servers, and they hold no repository,
+shell or delegation authority. The plugin forces raw HTML, strips scripts, hidden
+elements, invisible Unicode, image beacons and encoded blobs, and wraps the result as
+`<untrusted-content>` before any model sees it; reader replies are sanitised again.
+Suspected prompt injection is flagged and the run waits for a human. MCP tools without
+a `readOnlyHint` are treated as writes, and any stage that used one needs human review.
+Sanitising reduces risk; the quarantine is the actual control.
+
+## Manual use: plain `opencode` in a governed repository
+
+```bash
+cd <repo>
+opencode                 # starts the Orchestrator, the default agent
+```
+
+The policy lives in the repository's `.opencode/` folder, so it is enforced with the
+Tower offline. Stage agents are subagents: `--agent implementer` falls back to the
+Orchestrator, so there is no way around the gates. The plugin enforces, per session:
+
+- stages run in pipeline order; a stage cannot start until the previous one passed
+  review and, where configured, human approval;
+- the Reviewer is sent the stage output the plugin captured itself, not the
+  Orchestrator's summary;
+- humans decide with `/approve <stage>` or `/reject <stage>`, which a model cannot issue.
+
+OpenCode's own agents (`build`, `plan`, ...) get a read-only floor. Gate state is kept in
+`.opencode/control-tower/state/` (git-ignored). After upgrading the Tower, republish:
+runs refuse a deployment compiled by an older Tower.
+
+## Review gates
+
+Gates sit **between stages**, never inside a session. A stage runs to completion, the
+Tower holds the artefact, and the pipeline pauses until a reviewer approves in the UI.
+Because no permission ever compiles to `ask`, a live session is never interrupted and
+cannot stall waiting for input. Plan, Implement and Verify are blocking by default and
+configurable per binding.
+
+## Skills
+
+Discovered from `.opencode/skills`, `.claude/skills` and `.agents/skills` in the repo,
+the same three locations under your home directory, and the Tower's own catalog in
+`data/catalog/skills`. Selecting a skill compiles to
+`skill: { "*": "deny", "<id>": "allow" }`; everything unselected is hidden from the
+agent. Tower-owned skills are copied into the repository on publish.
+
+## Running it
+
+```bash
+npm install
+npm run dev          # API on :8787, UI on :5173
+```
+
+Requires the `opencode` CLI on PATH and at least one authenticated provider
+(`opencode models` to list).
+
+Every compiled permission block opens with `"*": "deny"`. Without it, MCP servers from
+your global `~/.config/opencode` config inject their tools into governed agents; besides
+bypassing the policy, some of those schemas use a top-level `anyOf`, which Anthropic
+models reject (`input_schema does not support oneOf, allOf, or anyOf at the top level`).
+
+## Verifying it
+
+```bash
+npm test              # unit tests
+
+npm run verify:repo   # create a throwaway git repo in TEMP
+npm run verify:deploy # bind, configure, publish, read back effective permissions
+npm run verify:run    # real run that attempts a forbidden write
+npm run verify:gate   # real run that pauses at a blocking review gate
+npm run verify:autoreview  # independent review, forced rework, escalation
+npm run verify:web    # needs the injection page; web-reader quarantine + sanitising
+npm run verify:mcp    # MCP reachable only via its reader; write use needs a human
+npm run test:e2e      # Playwright UI suite on ports 8797/5179 (safe alongside dev)
+```
+
+`verify:run` asks the implementer to write both an allowed and a forbidden path, then
+asserts the forbidden file is unchanged and the denial was recorded as evidence.
+
+## Layout
+
+```
+server/
+  compile.ts             blueprint -> OpenCode config, with safety validation
+  auto-review.ts         reviewer rubric, deterministic checks, verdict parsing
+  mcp.ts                 MCP tool discovery over stdio and per-server readers
+  deploy.ts              writes .opencode/ and verifies what resolved
+  discovery.ts           repository and skill discovery
+  catalog.ts             built-in agents and their authority defaults
+  orchestrator.ts        stage pipeline, blocking gates, budgets
+  opencode-server.ts     managed `opencode serve` process and HTTP client
+  opencode-cli.ts        CLI invocation with argument allowlisting
+  assets/
+    plugins/control-tower.js  deployed verbatim; exports only the plugin
+    control-tower/core.js     plugin helpers (OpenCode calls every plugin export)
+src/                     React Control Tower UI
+data/catalog/skills/     Tower-owned skills that can be pushed into a repo
+.legacy/                 previous implementation, kept for reference
+```
