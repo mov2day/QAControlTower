@@ -380,6 +380,9 @@ export interface TowerState {
   settings: { repositoryRoots: string[] }
   /** Sent by the API so the UI can spot deployments compiled by an older Tower. */
   compilerVersion?: number
+  /** Full counts; `audit` and `runs` in a state response are only the recent window. */
+  auditTotal?: number
+  runTotal?: number
 }
 
 export interface ProviderModel {

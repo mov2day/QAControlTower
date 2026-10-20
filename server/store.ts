@@ -3,8 +3,15 @@ import { dirname } from 'node:path'
 
 const delay = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
+/** What the orchestrator needs from persistence; implemented by the JSON and SQLite stores. */
+export interface StateStore<T> {
+  load(): Promise<T>
+  get(): T
+  update<R>(mutator: (state: T) => R): Promise<R>
+}
+
 /** Atomic JSON file store with a serialised write queue. */
-export class Store<T> {
+export class Store<T> implements StateStore<T> {
   private state: T
   private queue: Promise<unknown> = Promise.resolve()
 

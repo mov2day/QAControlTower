@@ -136,7 +136,7 @@ pnpm install
 pnpm run dev          # API on :8787, UI on :5173
 ```
 
-Configuration (environment): `PORT` (8787), `CT_DATA_FILE`, and `CT_REPOSITORY_ROOTS` — a
+Configuration (environment): `PORT` (8787), `CT_DATA_FILE` (SQLite by default, `data/control-tower.db`; a `control-tower.json` beside it is imported once, and a `.json` path keeps the file store), and `CT_REPOSITORY_ROOTS` — a
 `:`-separated list on macOS/Linux, `;` on Windows — defaulting to `~/GitHub`, `~/Documents/GitHub`,
 `~/code` or `~/src` if present.
 
@@ -176,13 +176,17 @@ server/
   deploy.ts              writes .opencode/ and verifies what resolved
   discovery.ts           repository and skill discovery
   catalog.ts             built-in agents and their authority defaults
-  orchestrator.ts        stage pipeline, blocking gates, budgets
+  orchestrator.ts        run lifecycle, blocking gates, budgets, plugin evidence
+  stage-review.ts        independent automated review of a stage
+  run-logic.ts           pure pieces: execute verdicts, stage prompts, resets
+  sqlite-store.ts        SQLite state (row-per-entity diff writes, paged audit)
+  security.ts / audit.ts / schemas.ts   auth + roles, hash-chained audit, request validation
   opencode-server.ts     managed `opencode serve` process and HTTP client
   opencode-cli.ts        CLI invocation with argument allowlisting
   assets/
     plugins/control-tower.js  deployed verbatim; exports only the plugin
     control-tower/core.js     plugin helpers (OpenCode calls every plugin export)
-src/                     React Control Tower UI
+src/                     React Control Tower UI (routes in App.tsx, polling in hooks/useTower.ts)
 scripts/verify.ts        live verification scenarios (cross-platform, `pnpm verify:*`)
 data/catalog/skills/     Tower-owned skills that can be pushed into a repo
 ```

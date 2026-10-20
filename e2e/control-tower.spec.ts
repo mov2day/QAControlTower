@@ -51,6 +51,11 @@ test('binds a discovered repository with the default governed pipeline', async (
 
   await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled()
   await expect(page.getByText('Publish the binding and pass verification')).toBeVisible()
+
+  // The selection lives in the URL, so a reload lands on the same repository.
+  await expect(page).toHaveURL(/\/bindings\/bnd_/)
+  await page.reload()
+  await expect(page.locator('.binding-header h2')).toHaveText('governed-shop')
 })
 
 test('configures skills, authority and gates, and persists them', async ({ page }) => {

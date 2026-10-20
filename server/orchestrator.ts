@@ -1,11 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { access } from 'node:fs/promises'
-import { isAbsolute, relative, resolve } from 'node:path'
 import type {
   AuditKind,
-  AutoReview,
   Binding,
-  CommandRecord,
   DenialRecord,
   EscalationReason,
   Run,
@@ -13,121 +9,45 @@ import type {
   StageRun,
   TowerState,
 } from '../src/types.js'
-import {
-  buildReviewPrompt,
-  citedPaths,
-  decideVerdict,
-  nextReviewAction,
-  parseVerdict,
-  stageChecks,
-} from './auto-review.js'
 import { appendAudit, type AuditInput } from './audit.js'
-import { REVIEWER_ID } from './catalog.js'
-import type { Store } from './store.js'
+import { StageReviewer } from './stage-review.js'
+import {
+  assessExecution,
+  composeStagePrompt,
+  freshStage,
+  planTextOf,
+  STAGE_TITLES,
+  type SessionOwner,
+} from './run-logic.js'
+import type { StateStore } from './store.js'
 import { InstancePool, commandsRun, failedToolCalls, textOf } from './opencode-server.js'
 import { DEFAULT_REVIEW_POLICY, classifyChanges, toRepoPath } from './review-policy.js'
 
-const STAGE_TITLES: Record<Stage, string> = {
-  research: 'Research',
-  plan: 'Plan',
-  implement: 'Implement',
-  execute: 'Execute',
-  verify: 'Verify',
-}
-
-export interface SessionOwner {
-  runId: string
-  agentId: string
-  stage: Stage
-}
-
-export type ExecutionVerdict =
-  | { kind: 'pass' }
-  | { kind: 'repair'; failed: CommandRecord[] }
-  | { kind: 'escalate'; reason: EscalationReason; detail: string }
-
-/** Decides what follows an Execute stage from exit codes alone, never from agent prose. */
-export function assessExecution(
-  commands: CommandRecord[],
-  repairsUsed: number,
-  maxRepairs: number,
-  canRepair: boolean,
-): ExecutionVerdict {
-  if (commands.length === 0) {
-    return {
-      kind: 'escalate',
-      reason: 'no_test_evidence',
-      detail: 'The Execute stage ran no commands, so there is no test evidence to judge.',
-    }
-  }
-  const failed = commands.filter((command) => command.exit !== 0)
-  if (failed.length === 0) return { kind: 'pass' }
-  if (canRepair && repairsUsed < maxRepairs) return { kind: 'repair', failed }
-  const summary = failed
-    .map((command) => `"${command.command}" (exit ${command.exit ?? 'unknown'})`)
-    .join(', ')
-  return {
-    kind: 'escalate',
-    reason: 'repair_budget_exhausted',
-    detail: canRepair
-      ? `Still failing after ${repairsUsed} of ${maxRepairs} repair attempt(s): ${summary}.`
-      : `Failing with no Implement stage enabled to repair it: ${summary}.`,
-  }
-}
-
-const freshStage = (stage: StageRun): StageRun => ({
-  ...stage,
-  status: 'pending',
-  sessionId: null,
-  startedAt: null,
-  endedAt: null,
-  output: '',
-  diff: '',
-  denials: [],
-  commands: [],
-  flags: [],
-  changedFiles: [],
-  fetchedUrls: [],
-  review: null,
-  error: null,
-})
-
-/** Plan output plus the lines it wrote, which is what later stages are held to. */
-export function planTextOf(run: Run): string {
-  const plan = run.stages.find((stage) => stage.stage === 'plan')
-  if (!plan) return ''
-  const written = plan.diff
-    .split(/\r?\n/)
-    .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
-    .map((line) => line.slice(1))
-    .join('\n')
-  return [plan.output, written].filter(Boolean).join('\n\n')
-}
-
-async function missingInRepo(repositoryPath: string, paths: string[]): Promise<string[]> {
-  const missing: string[] = []
-  for (const path of paths) {
-    const absolute = resolve(repositoryPath, path)
-    const rel = relative(repositoryPath, absolute)
-    if (rel.startsWith('..') || isAbsolute(rel)) continue
-    const found = await access(absolute).then(
-      () => true,
-      () => false,
-    )
-    if (!found) missing.push(path)
-  }
-  return missing
-}
+export { assessExecution, planTextOf }
+export type { SessionOwner }
 
 export class Orchestrator {
   /** Lets the in-repo plugin resolve which governed agent owns a live session. */
   private readonly sessions = new Map<string, SessionOwner>()
   private readonly cancelled = new Set<string>()
 
+  private readonly stageReviewer: StageReviewer
+
   constructor(
-    private readonly store: Store<TowerState>,
+    private readonly store: StateStore<TowerState>,
     private readonly pool: InstancePool,
-  ) {}
+  ) {
+    this.stageReviewer = new StageReviewer({
+      store,
+      pool,
+      sessions: this.sessions,
+      cancelled: this.cancelled,
+      currentRun: (runId) => this.currentRun(runId),
+      escalate: (runId, binding, stage, reason, detail) =>
+        this.escalate(runId, binding, stage, reason, detail),
+      audit: (state, input) => this.audit(state, input),
+    })
+  }
 
   ownerOf(sessionId: string): SessionOwner | null {
     return this.sessions.get(sessionId) ?? null
@@ -247,7 +167,7 @@ export class Orchestrator {
       }
 
       if (gate?.autoReview !== false) {
-        const reviewed = await this.autoReviewStage(runId, next.stage, binding)
+        const reviewed = await this.stageReviewer.review(runId, next.stage, binding)
         if (reviewed === 'rework') continue
         if (reviewed !== 'pass') return
       }
@@ -314,153 +234,6 @@ export class Orchestrator {
     })
   }
 
-  /**
-   * Independent review of one stage on the Reviewer's own model. Automated checks run first
-   * and a failed blocking check forces rework regardless of the model's verdict.
-   */
-  private async autoReviewStage(
-    runId: string,
-    stage: Stage,
-    binding: Binding,
-  ): Promise<'pass' | 'rework' | 'escalated' | 'aborted'> {
-    const run = this.currentRun(runId)
-    const stageRun = run?.stages.find((entry) => entry.stage === stage)
-    const reviewer = binding.agents.find((agent) => agent.id === REVIEWER_ID)
-    if (!run || !stageRun) return 'aborted'
-    if (!reviewer?.model) {
-      await this.escalate(runId, binding, stage, 'review_failed', 'No reviewer model is configured.')
-      return 'escalated'
-    }
-
-    const planText = planTextOf(run)
-    const executer = binding.agents.find((agent) => agent.stage === 'execute')
-    const checks = stageChecks({
-      stage,
-      output: stageRun.output,
-      changedFiles: stageRun.changedFiles ?? [],
-      missingCitedFiles:
-        stage === 'research' ? await missingInRepo(binding.repositoryPath, citedPaths(stageRun.output)) : [],
-      planText,
-      executerCommands: executer?.authority.bash.allow ?? [],
-      fetchedUrls: stageRun.fetchedUrls ?? [],
-    })
-    const round = (stageRun.autoReviews ?? []).length + 1
-    const prompt = buildReviewPrompt({
-      task: run.task,
-      stage,
-      output: stageRun.output,
-      diff: stageRun.diff,
-      planText,
-      commands: stageRun.commands,
-      denials: stageRun.denials,
-      flags: stageRun.flags,
-      checks,
-      round,
-    })
-
-    let parsed: ReturnType<typeof parseVerdict> = null
-    let sessionId: string | null = null
-    try {
-      const instance = await this.pool.get(binding.repositoryPath)
-      const session = await instance.createSession(`Review ${STAGE_TITLES[stage]} #${round} — ${run.id}`)
-      sessionId = session.id
-      this.sessions.set(session.id, { runId, agentId: REVIEWER_ID, stage })
-      const timer = setTimeout(
-        () => void instance.abort(session.id),
-        Math.max(1, binding.budgets.maxRunMinutes) * 60_000,
-      )
-      try {
-        parsed = parseVerdict(textOf(await instance.prompt(session.id, REVIEWER_ID, prompt, reviewer.model)))
-        // One reminder only: a reviewer that cannot follow the format is a human's problem.
-        if (!parsed) {
-          parsed = parseVerdict(
-            textOf(
-              await instance.prompt(
-                session.id,
-                REVIEWER_ID,
-                'Your reply was not a valid verdict. Reply with ONLY the JSON object described above.',
-                reviewer.model,
-              ),
-            ),
-          )
-        }
-      } finally {
-        clearTimeout(timer)
-      }
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      await this.escalate(runId, binding, stage, 'review_failed', `Reviewer could not run: ${detail}`)
-      return 'escalated'
-    }
-    if (this.cancelled.has(runId)) return 'aborted'
-    if (!parsed) {
-      await this.escalate(
-        runId,
-        binding,
-        stage,
-        'review_failed',
-        'The reviewer did not return a valid verdict.',
-      )
-      return 'escalated'
-    }
-
-    const decided = decideVerdict(parsed, checks)
-    const record: AutoReview = {
-      round,
-      at: new Date().toISOString(),
-      model: reviewer.model,
-      verdict: decided.verdict,
-      findings: decided.findings,
-      feedback: decided.feedback,
-      checks,
-      sessionId,
-    }
-    const maxRounds = binding.budgets.maxReviewRounds ?? 2
-    const reworks = [...(stageRun.autoReviews ?? []), record].filter(
-      (entry) => entry.verdict !== 'pass',
-    ).length
-    const humanGate = binding.pipeline.find((gate) => gate.stage === stage)?.review === 'blocking'
-    const action = nextReviewAction(decided.verdict, reworks, maxRounds, humanGate)
-
-    await this.store.update((state) => {
-      const target = state.runs.find((entry) => entry.id === runId)
-      if (!target) return
-      target.stages = target.stages.map((entry) => {
-        if (entry.stage !== stage) return entry
-        const reviews = [...(entry.autoReviews ?? []), record]
-        return action === 'rework'
-          ? { ...freshStage(entry), autoReviews: reviews }
-          : { ...entry, autoReviews: reviews }
-      })
-      this.audit(state, {
-        kind: decided.verdict === 'pass' ? 'approval' : 'review',
-        title: `${STAGE_TITLES[stage]} auto-review #${round}: ${decided.verdict}`,
-        detail:
-          action === 'rework'
-            ? `Rework ${reworks} of ${maxRounds}. ${decided.feedback}`.trim()
-            : action === 'continue'
-              ? `Rework budget used; continuing with open findings passed to the next stage. ${decided.feedback}`.trim()
-              : decided.feedback || `${decided.findings.length} finding(s).`,
-        bindingId: binding.id,
-        runId,
-        stage,
-        policyVersion: binding.policyVersion,
-        ruleId: null,
-      })
-    })
-
-    if (action === 'pass' || action === 'continue') return 'pass'
-    if (action === 'rework') return 'rework'
-    await this.escalate(
-      runId,
-      binding,
-      stage,
-      'review_rounds_exhausted',
-      `Still not passing after ${maxRounds} rework round(s): ${decided.feedback}`,
-    )
-    return 'escalated'
-  }
-
   /** Sends a failing run back to Implement, or pauses it for a human when that is no longer allowed. */
   private async afterExecute(runId: string, binding: Binding): Promise<'pass' | 'repair' | 'escalated'> {
     const run = this.currentRun(runId)
@@ -507,52 +280,6 @@ export class Orchestrator {
     return 'repair'
   }
 
-  /** Builds the stage prompt from the task plus every prior stage's output. */
-  private composePrompt(run: Run, stage: Stage, maxRepairs: number): string {
-    const sections = [`# Task\n\n${run.task}`]
-    for (const previous of run.stages) {
-      if (previous.stage === stage) break
-      if (!previous.output) continue
-      const approved = previous.review?.decision === 'approved' ? ' (approved by reviewer)' : ''
-      sections.push(`# ${STAGE_TITLES[previous.stage]} output${approved}\n\n${previous.output}`)
-      if (previous.review?.note) {
-        sections.push(`# Reviewer note on ${STAGE_TITLES[previous.stage]}\n\n${previous.review.note}`)
-      }
-      const unresolved = previous.autoReviews?.at(-1)
-      if (unresolved && unresolved.verdict !== 'pass') {
-        const open = unresolved.findings
-          .filter((finding) => finding.severity !== 'minor')
-          .map((finding) => `- [${finding.severity}] ${finding.problem} (${finding.evidence})`)
-          .join('\n')
-        sections.push(
-          `# Open findings from ${STAGE_TITLES[previous.stage]} (account for these)\n\n${open || unresolved.feedback}`,
-        )
-      }
-    }
-    const repair = run.repairs.at(-1)
-    if (stage === 'implement' && repair) {
-      const failures = repair.failedCommands
-        .map((command) => `$ ${command.command}\n(exit ${command.exit ?? 'unknown'})\n${command.output}`)
-        .join('\n\n')
-      sections.push(
-        `# Repair attempt ${repair.attempt} of ${maxRepairs}\n\nThe previous implementation failed verification. Fix the cause of these failures without weakening the tests.\n\n${failures}`,
-      )
-    }
-    const lastReview = run.stages.find((entry) => entry.stage === stage)?.autoReviews?.at(-1)
-    if (lastReview?.verdict === 'revise') {
-      const findings = lastReview.findings
-        .map(
-          (finding) => `- [${finding.severity}] ${finding.claim}: ${finding.problem} (${finding.evidence})`,
-        )
-        .join('\n')
-      sections.push(
-        `# Independent review feedback (round ${lastReview.round})\n\nYour previous attempt at this stage was sent back. Address every point.\n\n${lastReview.feedback}\n\n${findings}`,
-      )
-    }
-    sections.push(`# Your stage\n\nYou are the ${STAGE_TITLES[stage]} stage. Complete only this stage.`)
-    return sections.join('\n\n---\n\n')
-  }
-
   private async runStage(runId: string, stage: Stage, binding: Binding): Promise<boolean> {
     const run = this.currentRun(runId)
     if (!run) return false
@@ -594,7 +321,7 @@ export class Orchestrator {
         const message = await instance.prompt(
           session.id,
           stageRun.agentId,
-          this.composePrompt(run, stage, binding.budgets.maxRepairAttempts),
+          composeStagePrompt(run, stage, binding.budgets.maxRepairAttempts),
           agent?.model ?? binding.defaultModel,
         )
         output = textOf(message)

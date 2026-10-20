@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 export const E2E_ROOT = join(tmpdir(), 'ct-e2e')
-export const E2E_DATA_FILE = join(E2E_ROOT, 'tower.json')
+export const E2E_DATA_FILE = join(E2E_ROOT, 'tower.db')
 export const E2E_REPOSITORIES = join(E2E_ROOT, 'repos')
 export const E2E_REPO = join(E2E_REPOSITORIES, 'governed-shop')
 export const E2E_SKILL = 'cart-domain'

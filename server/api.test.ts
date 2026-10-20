@@ -59,7 +59,7 @@ beforeAll(async () => {
     env: {
       ...process.env,
       PORT: String(port),
-      CT_DATA_FILE: join(dataDir, 'tower.json'),
+      CT_DATA_FILE: join(dataDir, 'tower.db'),
       CT_API_TOKEN: ADMIN,
       CT_REPOSITORY_ROOTS: dataDir,
     },
@@ -150,6 +150,30 @@ describe('API security', () => {
       body: JSON.stringify({ agents: [{ id: 'x' }] }),
     })
     expect(badAgents.status).toBe(400)
+  })
+
+  it('pages state, audit and runs', async () => {
+    for (const name of ['p1', 'p2']) {
+      await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name, role: 'viewer' }) })
+    }
+    const small = (await (await api('/api/state?auditLimit=1&runLimit=0')).json()) as {
+      audit: unknown[]
+      runs: unknown[]
+      auditTotal: number
+    }
+    expect(small.audit).toHaveLength(1)
+    expect(small.runs).toHaveLength(0)
+    expect(small.auditTotal).toBeGreaterThan(1)
+
+    const page = (await (await api('/api/audit?limit=2&offset=1')).json()) as {
+      events: unknown[]
+      total: number
+    }
+    expect(page.events).toHaveLength(2)
+    expect(page.total).toBe(small.auditTotal)
+
+    const runs = (await (await api('/api/runs?limit=5')).json()) as { runs: unknown[]; total: number }
+    expect(runs).toEqual({ runs: [], total: 0 })
   })
 
   it('records the acting principal and keeps the audit chain intact', async () => {

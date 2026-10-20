@@ -42,7 +42,8 @@ import {
   verifyPluginRequest,
   type Principal,
 } from './security.js'
-import { Store } from './store.js'
+import { SqliteTowerStore } from './sqlite-store.js'
+import { Store, type StateStore } from './store.js'
 
 const PORT = Number(process.env.PORT ?? 8787)
 const HOST = process.env.CT_HOST ?? '127.0.0.1'
@@ -58,7 +59,7 @@ const allowed = allowedRequestOrigins(
   csv(process.env.CT_ALLOWED_ORIGINS),
 )
 
-const DATA_FILE = process.env.CT_DATA_FILE ?? join(process.cwd(), 'data', 'control-tower.json')
+const DATA_FILE = process.env.CT_DATA_FILE ?? join(process.cwd(), 'data', 'control-tower.db')
 
 /** CT_REPOSITORY_ROOTS uses the platform path delimiter; otherwise common clone folders under $HOME. */
 function defaultRepositoryRoots(): string[] {
@@ -75,14 +76,17 @@ function defaultRepositoryRoots(): string[] {
   return found.length ? found : [home]
 }
 
-const store = new Store<TowerState>(DATA_FILE, () => ({
+const seedState = (): TowerState => ({
   bindings: [],
   runs: [],
   audit: [],
-  settings: {
-    repositoryRoots: defaultRepositoryRoots(),
-  },
-}))
+  settings: { repositoryRoots: defaultRepositoryRoots() },
+})
+
+// SQLite by default (a previous control-tower.json beside it is imported once); a .json path keeps the file store.
+const store: StateStore<TowerState> = DATA_FILE.endsWith('.json')
+  ? new Store<TowerState>(DATA_FILE, seedState)
+  : new SqliteTowerStore(DATA_FILE, seedState, DATA_FILE.replace(/\.db$/, '.json'))
 
 const auth = new AuthStore(join(dirname(DATA_FILE), 'auth.json'), process.env.CT_API_TOKEN)
 
@@ -240,6 +244,12 @@ for (const stale of await registry.reapStale()) {
   console.log(`[tower] reaped orphaned opencode serve pid=${stale.pid} (${stale.repositoryPath})`)
 }
 
+/** A bounded non-negative integer query parameter. */
+function pageParam(url: URL, name: string, fallback: number, max: number): number {
+  const value = Number(url.searchParams.get(name))
+  return Number.isInteger(value) && value >= 0 && url.searchParams.has(name) ? Math.min(value, max) : fallback
+}
+
 /** Plugin callbacks carry a per-binding HMAC; the secret is derived, never stored with the binding. */
 function pluginAuthorised(req: IncomingMessage, method: string, target: string, body: string): boolean {
   const binding = req.headers['x-ct-binding']
@@ -286,7 +296,36 @@ const server = createServer(async (req, res) => {
     const actor = `${principal.name} (${principal.role})`
 
     if (route('GET', /^\/api\/state$/, url, method)) {
-      return send(res, 200, { ...store.get(), compilerVersion: COMPILER_VERSION })
+      // The UI polls this, so it carries the recent window; /api/audit and /api/runs page through the rest.
+      const state = store.get()
+      const auditLimit = pageParam(url, 'auditLimit', 100, 1000)
+      const runLimit = pageParam(url, 'runLimit', 50, 500)
+      return send(res, 200, {
+        ...state,
+        audit: state.audit.slice(0, auditLimit),
+        runs: state.runs.slice(0, runLimit),
+        auditTotal: state.audit.length,
+        runTotal: state.runs.length,
+        compilerVersion: COMPILER_VERSION,
+      })
+    }
+
+    if (route('GET', /^\/api\/audit$/, url, method)) {
+      const limit = pageParam(url, 'limit', 100, 1000)
+      const offset = pageParam(url, 'offset', 0, 1_000_000)
+      const events =
+        store instanceof SqliteTowerStore
+          ? store.auditPage(limit, offset)
+          : store.get().audit.slice(offset, offset + limit)
+      return send(res, 200, { events, total: store.get().audit.length })
+    }
+
+    if (route('GET', /^\/api\/runs$/, url, method)) {
+      const limit = pageParam(url, 'limit', 50, 500)
+      const offset = pageParam(url, 'offset', 0, 1_000_000)
+      const bindingId = url.searchParams.get('bindingId')
+      const all = store.get().runs.filter((run) => !bindingId || run.bindingId === bindingId)
+      return send(res, 200, { runs: all.slice(offset, offset + limit), total: all.length })
     }
 
     if (route('GET', /^\/api\/repositories$/, url, method)) {
