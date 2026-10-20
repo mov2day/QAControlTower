@@ -25,6 +25,7 @@ import {
   type Actor,
 } from './instructions.js'
 import { approveReinstatement, cancelReinstatement, requestReinstatement } from './reinstatement.js'
+import { computeMetrics } from './metrics.js'
 import { probePolicy } from './probe.js'
 import { TEMPLATES, applyTemplate } from './templates.js'
 import { EMPTY_ORG_POLICY, applyOrgPolicy, orgPolicyHash } from './org-policy.js'
@@ -402,6 +403,10 @@ const server = createServer(async (req, res) => {
         runTotal: state.runs.length,
         compilerVersion: COMPILER_VERSION,
       })
+    }
+
+    if (route('GET', /^\/api\/metrics$/, url, method)) {
+      return send(res, 200, computeMetrics(store.get(), pageParam(url, 'days', 30, 365) || 30))
     }
 
     if (route('GET', /^\/api\/audit$/, url, method)) {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { BrowserRouter, Route, Routes, useParams } from 'react-router'
 import { api, setToken } from './api'
 import { AuditFeed } from './components/AuditFeed'
+import { Dashboard } from './components/Dashboard'
 import { BindingPage } from './components/BindingPage'
 import { RepositoryList } from './components/RepositoryList'
 import { SignIn } from './components/SignIn'
@@ -73,7 +74,12 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
             <Route path="/bindings/:bindingId" element={<BindingRoute tower={tower} role={me.role} />} />
             <Route
               path="*"
-              element={<p className="empty">Select a repository to configure its governed agents.</p>}
+              element={
+                <>
+                  <p className="empty">Select a repository to configure its governed agents.</p>
+                  <Dashboard />
+                </>
+              }
             />
           </Routes>
         </main>

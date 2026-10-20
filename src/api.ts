@@ -10,6 +10,7 @@ import type {
   Role,
   TokenInfo,
   McpServerInfo,
+  Metrics,
   ProviderModel,
   Repository,
   Run,
@@ -79,6 +80,7 @@ export async function downloadFile(path: string, filename: string) {
 }
 
 export const api = {
+  metrics: (days = 30) => call<Metrics>(`/api/metrics?days=${days}`),
   probe: (bindingId: string, request: { agentId: string; tool: string; target: string }) =>
     call<ProbeResult>(`/api/bindings/${bindingId}/probe`, { method: 'POST', body: JSON.stringify(request) }),
   templates: () => call<GovernanceTemplate[]>('/api/templates'),

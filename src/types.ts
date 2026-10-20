@@ -523,3 +523,24 @@ export interface ProbeResult {
   target: string
   note?: string
 }
+
+export interface Metrics {
+  windowDays: number
+  generatedAt: string
+  runs: {
+    total: number
+    byStatus: Record<string, number>
+    meanMinutes: number | null
+    meanRepairs: number | null
+  }
+  denials: { ruleId: string; count: number }[]
+  escalations: { reason: string; count: number }[]
+  reviewTurnaround: {
+    decided: number
+    waiting: number
+    meanMinutes: number | null
+    maxMinutes: number | null
+  }
+  autoReview: { pass: number; revise: number; fail: number }
+  repositories: { name: string; runs: number; passed: number; denials: number }[]
+}
