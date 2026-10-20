@@ -206,6 +206,21 @@ export interface OfflineConfig {
 
 export const DEFAULT_OFFLINE: OfflineConfig = { mode: 'fail-closed', ttlMinutes: 24 * 60, graceMinutes: 0 }
 
+/**
+ * Organisation hard policy. Every repository's authority is narrowed by it at publish time:
+ * a repository can never configure its way past an org-level denial.
+ */
+export interface OrgPolicy {
+  /** Appended to every agent's read, edit and shell deny lists. */
+  denyRead: string[]
+  denyEdit: string[]
+  denyCommands: string[]
+  /** When non-empty, agents may fetch only these hosts (`*.example.com` allowed). Empty = unrestricted. */
+  allowedHosts: string[]
+  updatedAt?: string
+  updatedBy?: string
+}
+
 export interface Governance {
   /** When set, publishing is refused while any agent's current instruction is an unapproved draft. */
   requireInstructionApproval: boolean
@@ -285,6 +300,8 @@ export interface DeploymentResult {
   skills?: { id: string; hash: string }[]
   /** SHA-256 of each agent's system instruction as deployed. */
   instructions?: { agentId: string; hash: string }[]
+  /** Hash of the organisation policy this deployment was narrowed by (empty when there was none). */
+  orgPolicyHash?: string
 }
 
 export type RunStatus =
@@ -444,6 +461,9 @@ export interface TowerState {
     repositoryRoots: string[]
     /** Organisation-wide emergency deny; while set, no governed agent may use any tool. */
     emergencyDeny?: { reason: string; at: string; by: string } | null
+    orgPolicy?: OrgPolicy | null
+    /** Hash of the org policy in force; a deployment made under a different one must be republished. */
+    orgPolicyHash?: string
   }
   /** Sent by the API so the UI can spot deployments compiled by an older Tower. */
   compilerVersion?: number

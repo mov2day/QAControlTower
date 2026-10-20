@@ -124,3 +124,24 @@ export class BadRequest extends Error {}
 export const emergencyDenyBody = reasonBody.extend({
   confirmation: z.literal('DENY ALL', 'Confirmation must be the words DENY ALL.'),
 })
+
+const orgPattern = z.string().trim().min(1).max(300)
+const orgPatterns = z.array(orgPattern).max(100)
+
+export const orgPolicyBody = z.object({
+  denyRead: orgPatterns,
+  denyEdit: orgPatterns,
+  denyCommands: orgPatterns,
+  allowedHosts: z
+    .array(
+      z
+        .string()
+        .trim()
+        .toLowerCase()
+        .regex(
+          /^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d+)?$/,
+          'Hosts look like docs.example.com or *.example.com.',
+        ),
+    )
+    .max(100),
+})

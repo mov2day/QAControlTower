@@ -17,12 +17,13 @@ interface Props {
   binding: Binding
   runs: Run[]
   compilerVersion?: number
+  orgPolicyHash?: string
   role: Role
   tower: Tower
 }
 
 /** One governed repository: pipeline, authority, skills, publishing, revocation and its runs. */
-export function BindingPage({ binding, runs, compilerVersion, role, tower }: Props) {
+export function BindingPage({ binding, runs, compilerVersion, orgPolicyHash, role, tower }: Props) {
   const { guard, busy } = tower
   const [skills, setSkills] = useState<SkillRef[]>([])
   const [models, setModels] = useState<ProviderModel[]>([])
@@ -52,10 +53,13 @@ export function BindingPage({ binding, runs, compilerVersion, role, tower }: Pro
           const current = skills.find((skill) => skill.id === deployed.id)
           return !current || current.hash !== deployed.hash
         })
+  // A deployment made under a different organisation policy no longer reflects it.
+  const orgStale = deployment !== null && (deployment.orgPolicyHash ?? '') !== (orgPolicyHash ?? '')
   const canRun =
     binding.status === 'published' &&
     deployment?.verification.ok === true &&
     !stale &&
+    !orgStale &&
     skillDrift.length === 0
   const reviewPolicy = binding.reviewPolicy ?? { assertionChanges: true, sensitivePaths: [] }
   const revokedSkills = binding.revokedSkills ?? []
@@ -77,6 +81,13 @@ export function BindingPage({ binding, runs, compilerVersion, role, tower }: Pro
       {binding.revocation && (
         <div className="banner warn">
           Revoked {new Date(binding.revocation.at).toLocaleString()}: {binding.revocation.reason}
+        </div>
+      )}
+
+      {orgStale && binding.status === 'published' && (
+        <div className="banner warn" role="status">
+          The organisation policy changed since this repository was published. Publish again to apply it; runs
+          are blocked until then.
         </div>
       )}
 

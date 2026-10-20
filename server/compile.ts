@@ -135,9 +135,22 @@ export function compilePatternPolicy(policy: PatternPolicy): PermissionValue {
   if (policy.allow.length === 0 && policy.deny.length === 0) return policy.default
   const map: Record<string, Decision> = { '*': policy.default }
   for (const pattern of policy.allow) map[pattern] = 'allow'
-  for (const pattern of policy.deny) map[pattern] = 'deny'
+  for (const pattern of policy.deny) {
+    // Re-insert so the deny lands after every allow even when the same pattern was also allowed:
+    // reassigning an existing key would keep its earlier position and lose to a later overlapping allow.
+    delete map[pattern]
+    map[pattern] = 'deny'
+  }
   return map
 }
+
+/**
+ * OpenCode's webfetch permission is a plain allow or deny, not a pattern map (a map makes the whole
+ * config invalid). The URL patterns are enforced by the plugin, so OpenCode is opened up only when
+ * something could be fetched at all.
+ */
+const webfetchAction = (policy: PatternPolicy): Decision =>
+  policy.default === 'allow' || policy.allow.length > 0 ? 'allow' : 'deny'
 
 const allowList = (patterns: string[]): PermissionValue => {
   if (patterns.length === 0) return 'deny'
@@ -186,7 +199,7 @@ export function compileAgentPermissions(agent: AgentConfig, revokedSkills: strin
     todowrite: 'allow',
     // Asking the operator mid-session would block an uninterrupted run.
     question: 'deny',
-    webfetch: compilePatternPolicy(authority.webfetch),
+    webfetch: webfetchAction(authority.webfetch),
     websearch: authority.webfetch.default,
     lsp: search,
     doom_loop: 'deny',

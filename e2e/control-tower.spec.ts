@@ -212,6 +212,34 @@ test('revokes a single skill, republishes, and blocks reselecting it', async ({ 
   await expect(checkbox).not.toBeChecked()
 })
 
+test('organisation policy narrows a repository only once it is published again', async ({ page }) => {
+  await openRepository(page)
+  const org = page.locator('.org-policy')
+  await org.locator('summary').click()
+  await org.getByLabel('Never editable').fill('infra/**')
+  await org.getByLabel('Allowed network hosts').fill('staging.example.test')
+  await org.getByRole('button', { name: 'Save organisation policy' }).click()
+
+  const stale = page.getByRole('status').filter({ hasText: 'organisation policy changed' })
+  await expect(stale).toBeVisible()
+  await page.getByPlaceholder('Describe the task for the pipeline').fill('Write a test for total()')
+  await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled()
+
+  await page.getByRole('button', { name: 'Publish and enforce' }).click()
+  await expect(stale).toHaveCount(0, { timeout: 90_000 })
+  await expect(page.getByRole('button', { name: 'Start run' })).toBeEnabled()
+
+  const config = readDeployed<{ agent: Record<string, { permission: Record<string, unknown> }> }>(
+    'opencode.json',
+  )
+  expect(config.agent.implementer.permission.edit).toMatchObject({ 'infra/**': 'deny' })
+  expect(config.agent['web-reader'].permission.webfetch).toBe('allow')
+  expect(
+    readDeployed<{ agents: Record<string, { webfetch: { allow: string[] } }> }>('control-tower.policy.json')
+      .agents['web-reader'].webfetch.allow,
+  ).toEqual(['https://staging.example.test/*'])
+})
+
 test('revokes the binding with a reason and flips the in-repo policy', async ({ page }) => {
   await openRepository(page)
 

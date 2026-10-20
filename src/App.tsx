@@ -93,6 +93,7 @@ function BindingRoute({ tower, role }: { tower: Tower; role: Role }) {
       binding={binding}
       runs={tower.state.runs.filter((run) => run.bindingId === binding.id)}
       compilerVersion={tower.state.compilerVersion}
+      orgPolicyHash={tower.state.settings.orgPolicyHash}
       role={role}
       tower={tower}
     />

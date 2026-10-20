@@ -25,6 +25,7 @@ import {
   type Actor,
 } from './instructions.js'
 import { approveReinstatement, cancelReinstatement, requestReinstatement } from './reinstatement.js'
+import { EMPTY_ORG_POLICY, applyOrgPolicy, orgPolicyHash } from './org-policy.js'
 import { buildEvidence, evidenceMarkdown } from './evidence.js'
 import { deployBinding, readPolicyFile, renewPolicy, revokeInRepo } from './deploy.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
@@ -39,6 +40,7 @@ import {
   createBindingBody,
   createTokenBody,
   emergencyDenyBody,
+  orgPolicyBody,
   parseBody,
   reasonBody,
   reviewBody,
@@ -225,13 +227,15 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
   }
   const next: Binding = { ...binding, policyVersion: binding.policyVersion + 1 }
   const skills = await discoverSkills(binding.repositoryPath)
+  const org = store.get().settings.orgPolicy ?? null
   const deployment = await deployBinding(
-    next,
+    applyOrgPolicy(next, org),
     skills,
     TOWER_URL,
     auth.pluginSecret(binding.id),
     store.get().settings.emergencyDeny ?? null,
   )
+  deployment.orgPolicyHash = orgPolicyHash(org)
   const saved = await store.update((state) => {
     const target = state.bindings.find((entry) => entry.id === binding.id)
     if (!target) throw new Error('Binding not found.')
@@ -386,6 +390,7 @@ const server = createServer(async (req, res) => {
       const runLimit = pageParam(url, 'runLimit', 50, 500)
       return send(res, 200, {
         ...state,
+        settings: { ...state.settings, orgPolicyHash: orgPolicyHash(state.settings.orgPolicy) },
         bindings: state.bindings.map(withoutPromptBodies),
         audit: state.audit.slice(0, auditLimit),
         runs: state.runs.slice(0, runLimit),
@@ -709,6 +714,30 @@ const server = createServer(async (req, res) => {
       return send(res, 200, saved)
     }
 
+    // --- organisation policy ---------------------------------------------------
+    if (route('GET', /^\/api\/org-policy$/, url, method)) {
+      return send(res, 200, store.get().settings.orgPolicy ?? EMPTY_ORG_POLICY)
+    }
+
+    if (route('PUT', /^\/api\/org-policy$/, url, method)) {
+      const parsed = parseBody(orgPolicyBody, await readBody(req))
+      await store.update((state) => {
+        state.settings.orgPolicy = { ...parsed, updatedAt: new Date().toISOString(), updatedBy: actor }
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: 'Organisation policy updated',
+          detail: `deny read ${parsed.denyRead.length}, edit ${parsed.denyEdit.length}, commands ${parsed.denyCommands.length}; ${parsed.allowedHosts.length ? `network limited to ${parsed.allowedHosts.join(', ')}` : 'network unrestricted'}. Repositories apply it at their next publish.`,
+          bindingId: null,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: 'ORG-POLICY',
+        })
+      })
+      return send(res, 200, store.get().settings.orgPolicy)
+    }
+
     // --- reversible revocation: request, then a different admin approves -----------
     const reinstateRequest = route('POST', /^\/api\/bindings\/([^/]+)\/reinstate\/request$/, url, method)
     if (reinstateRequest) {
@@ -848,6 +877,12 @@ const server = createServer(async (req, res) => {
         return send(res, 409, {
           error:
             'The deployed policy was compiled by an older Tower and lacks current protections. Republish before running.',
+        })
+      }
+      if ((binding.lastDeployment.orgPolicyHash ?? '') !== orgPolicyHash(store.get().settings.orgPolicy)) {
+        return send(res, 409, {
+          error:
+            'The organisation policy changed since this repository was published. Publish again to apply it.',
         })
       }
       const drift = skillDrift(binding, await discoverSkills(binding.repositoryPath))

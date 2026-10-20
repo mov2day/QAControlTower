@@ -327,6 +327,50 @@ describe('emergency deny', () => {
   })
 })
 
+describe('organisation policy', () => {
+  const body = {
+    denyRead: ['**/customer-data/**'],
+    denyEdit: ['infra/**'],
+    denyCommands: ['git push*'],
+    allowedHosts: ['Staging.Example.test', '*.docs.example.com'],
+  }
+  const token = async (role: string) =>
+    (
+      (await (
+        await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name: role, role }) })
+      ).json()) as { token: string }
+    ).token
+
+  it('is readable by anyone but changed only by an admin', async () => {
+    expect((await api('/api/org-policy', { token: await token('viewer') })).status).toBe(200)
+    const asOwner = await api('/api/org-policy', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+      token: await token('owner'),
+    })
+    expect(asOwner.status).toBe(403)
+  })
+
+  it('validates hosts and stores a normalised policy with a hash the state exposes', async () => {
+    const invalid = await api('/api/org-policy', {
+      method: 'PUT',
+      body: JSON.stringify({ ...body, allowedHosts: ['https://not-a-host/path'] }),
+    })
+    expect(invalid.status).toBe(400)
+
+    const saved = await api('/api/org-policy', { method: 'PUT', body: JSON.stringify(body) })
+    expect(saved.status).toBe(200)
+    const policy = (await saved.json()) as { allowedHosts: string[]; updatedBy: string }
+    expect(policy.allowedHosts).toEqual(['staging.example.test', '*.docs.example.com'])
+    expect(policy.updatedBy).toBe('admin (env) (admin)')
+
+    const state = (await (await api('/api/state')).json()) as { settings: { orgPolicyHash: string } }
+    expect(state.settings.orgPolicyHash).toMatch(/^[0-9a-f]{16}$/)
+    const audit = (await (await api('/api/audit?limit=5')).json()) as { events: { ruleId: string }[] }
+    expect(audit.events.some((event) => event.ruleId === 'ORG-POLICY')).toBe(true)
+  })
+})
+
 describe('reversible revocation', () => {
   const reason = JSON.stringify({ reason: 'long enough reason' })
   const firstBinding = async () =>

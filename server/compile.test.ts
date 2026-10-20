@@ -40,6 +40,34 @@ const withReviewerModel = (model: string | null) => {
   return agents
 }
 
+describe('webfetch compilation', () => {
+  const compileWeb = (policy: { default: 'allow' | 'deny'; allow: string[]; deny: string[] }) => {
+    const b = binding()
+    b.agents.find((a) => a.id === 'implementer')!.authority.webfetch = policy
+    return (compileConfig(b).agent.implementer as { permission: Record<string, unknown> }).permission
+  }
+
+  it('never emits a URL pattern map, which OpenCode rejects as an invalid config', () => {
+    expect(
+      compileWeb({ default: 'deny', allow: ['https://staging.example.test/*'], deny: [] }).webfetch,
+    ).toBe('allow')
+    expect(compileWeb({ default: 'allow', allow: [], deny: ['https://evil.test/*'] }).webfetch).toBe('allow')
+    expect(compileWeb({ default: 'deny', allow: [], deny: [] }).webfetch).toBe('deny')
+  })
+
+  it('still carries the URL patterns to the plugin that enforces them', () => {
+    const b = binding()
+    b.agents.find((a) => a.id === 'implementer')!.authority.webfetch = {
+      default: 'deny',
+      allow: ['https://staging.example.test/*'],
+      deny: [],
+    }
+    expect(compilePluginPolicy(b, 'http://x').agents.implementer.webfetch.allow).toEqual([
+      'https://staging.example.test/*',
+    ])
+  })
+})
+
 describe('automated review setup', () => {
   it('quarantines the web-reader: web access but no repository access at all', () => {
     const config = compileConfig(binding())

@@ -3,6 +3,7 @@ import type {
   Binding,
   InstructionVersion,
   PolicyFileStatus,
+  OrgPolicy,
   Principal,
   Role,
   TokenInfo,
@@ -76,6 +77,9 @@ export async function downloadFile(path: string, filename: string) {
 }
 
 export const api = {
+  orgPolicy: () => call<OrgPolicy>('/api/org-policy'),
+  saveOrgPolicy: (policy: Omit<OrgPolicy, 'updatedAt' | 'updatedBy'>) =>
+    call<OrgPolicy>('/api/org-policy', { method: 'PUT', body: JSON.stringify(policy) }),
   emergencyDeny: (reason: string) =>
     call('/api/emergency/deny', {
       method: 'POST',
