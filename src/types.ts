@@ -175,6 +175,31 @@ export interface SkillRevocation {
   at: string
 }
 
+export type InstructionStatus = 'draft' | 'approved'
+
+/** One immutable revision of an agent's system instruction. */
+export interface InstructionVersion {
+  agentId: string
+  version: number
+  /** SHA-256 of `prompt`. Stripped from the prompt text in state responses; fetch the history for it. */
+  hash: string
+  prompt?: string
+  status: InstructionStatus
+  createdAt: string
+  createdBy: string
+  /** Principal id of the author, so approval can require a second person. */
+  createdById?: string
+  approvedBy?: string
+  approvedAt?: string
+  /** Policy versions this revision was deployed under. */
+  publishedIn: number[]
+}
+
+export interface Governance {
+  /** When set, publishing is refused while any agent's current instruction is an unapproved draft. */
+  requireInstructionApproval: boolean
+}
+
 export interface Binding {
   id: string
   repositoryName: string
@@ -189,6 +214,8 @@ export interface Binding {
   /** Denied to every agent, even if selected, until restored and republished. */
   revokedSkills: SkillRevocation[]
   mcpAccess?: McpAccess[]
+  governance?: Governance
+  instructionVersions?: InstructionVersion[]
   createdAt: string
   updatedAt: string
   publishedAt: string | null

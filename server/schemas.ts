@@ -63,6 +63,7 @@ export const bindingPatch = z.object({
   pipeline: z.array(stageGate).max(STAGES.length).optional(),
   budgets: budgets.optional(),
   defaultModel: model.optional(),
+  governance: z.object({ requireInstructionApproval: z.boolean() }).optional(),
 })
 
 export const createBindingBody = z.object({

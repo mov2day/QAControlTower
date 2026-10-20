@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Tower } from '../hooks/useTower'
 import type { Binding, ProviderModel, Run, SkillRef, Stage } from '../types'
+import { InstructionHistory } from './InstructionHistory'
 import { PipelinePanel } from './PipelinePanel'
 import { ReviewPolicyPanel } from './ReviewPolicyPanel'
 import { SkillGovernancePanel } from './SkillGovernancePanel'
@@ -40,7 +41,19 @@ export function BindingPage({ binding, runs, compilerVersion, tower }: Props) {
 
   const deployment = binding.lastDeployment ?? null
   const stale = deployment !== null && (deployment.compilerVersion ?? 1) < (compilerVersion ?? 1)
-  const canRun = binding.status === 'published' && deployment?.verification.ok === true && !stale
+  // Skill folders are executable guidance: a changed one stops runs until someone republishes.
+  const skillDrift =
+    skills.length === 0
+      ? []
+      : (deployment?.skills ?? []).filter((deployed) => {
+          const current = skills.find((skill) => skill.id === deployed.id)
+          return !current || current.hash !== deployed.hash
+        })
+  const canRun =
+    binding.status === 'published' &&
+    deployment?.verification.ok === true &&
+    !stale &&
+    skillDrift.length === 0
   const reviewPolicy = binding.reviewPolicy ?? { assertionChanges: true, sensitivePaths: [] }
   const revokedSkills = binding.revokedSkills ?? []
   return (
@@ -59,6 +72,14 @@ export function BindingPage({ binding, runs, compilerVersion, tower }: Props) {
       {binding.revocation && (
         <div className="banner warn">
           Revoked {new Date(binding.revocation.at).toLocaleString()}: {binding.revocation.reason}
+        </div>
+      )}
+
+      {skillDrift.length > 0 && (
+        <div className="banner warn" role="status">
+          Skill content changed since this policy was published (
+          {skillDrift.map((entry) => entry.id).join(', ')}). Runs are blocked until you review it and publish
+          again.
         </div>
       )}
 
@@ -104,6 +125,16 @@ export function BindingPage({ binding, runs, compilerVersion, tower }: Props) {
               }
             />
           ))}
+        <InstructionHistory binding={binding} agentId={agentId} guard={guard} />
+        <label className="inline">
+          <input
+            type="checkbox"
+            aria-label="Require approval of instruction changes"
+            checked={binding.governance?.requireInstructionApproval ?? false}
+            onChange={(event) => patch({ governance: { requireInstructionApproval: event.target.checked } })}
+          />
+          Require a second person to approve instruction changes before publishing
+        </label>
       </section>
 
       <section className="panel actions">

@@ -145,6 +145,25 @@ test('publishes, verifies effective permissions, and writes the runtime bundle',
   await expect(page.getByRole('button', { name: 'Start run' })).toBeEnabled()
 })
 
+test('versions an instruction edit as a draft and shows its diff', async ({ page }) => {
+  await openRepository(page)
+  await page.locator('nav.tabs').getByRole('button', { name: 'Reviewer', exact: true }).click()
+  const prompt = page.getByLabel('System instruction')
+  await prompt.fill((await prompt.inputValue()) + '\nAlways cite the line number.')
+
+  const history = page.locator('.instruction-history')
+  await expect(history).toContainText('v2')
+  await expect(history).toContainText('draft')
+
+  await history.getByText('2 revisions').click()
+  await history.getByRole('button', { name: 'v2' }).click()
+  await expect(history.getByLabel('Changes in v2')).toContainText('+ Always cite the line number.')
+
+  // One person authored it, and approval by a second person is not required by default.
+  await history.getByRole('button', { name: 'Approve change' }).click()
+  await expect(history).toContainText('approved')
+})
+
 test('revokes a single skill, republishes, and blocks reselecting it', async ({ page }) => {
   await openRepository(page)
   const governance = page.locator('.skill-governance')

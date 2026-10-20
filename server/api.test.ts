@@ -193,6 +193,71 @@ describe('API security', () => {
   })
 })
 
+describe('instruction approval', () => {
+  const firstBinding = async () => {
+    const state = (await (await api('/api/state')).json()) as {
+      bindings: { id: string; agents: { id: string; prompt: string }[] }[]
+    }
+    return state.bindings[0]
+  }
+  const tokenFor = async (role: string) =>
+    (
+      (await (
+        await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name: role, role }) })
+      ).json()) as { token: string }
+    ).token
+
+  it('versions an edited instruction, withholds prompt bodies from state and serves them as history', async () => {
+    const binding = await firstBinding()
+    const agents = binding.agents.map((a) =>
+      a.id === 'planner' ? { ...a, prompt: 'A brand new planner instruction.' } : a,
+    )
+    const saved = await api(`/api/bindings/${binding.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ agents, governance: { requireInstructionApproval: true } }),
+    })
+    expect(saved.status).toBe(200)
+
+    const history = (await (await api(`/api/bindings/${binding.id}/instructions/planner`)).json()) as {
+      version: number
+      status: string
+      prompt: string
+    }[]
+    expect(history.map((v) => [v.version, v.status])).toEqual([
+      [1, 'approved'],
+      [2, 'draft'],
+    ])
+    expect(history[1].prompt).toBe('A brand new planner instruction.')
+
+    const viewed = (await (await api('/api/state')).json()) as {
+      bindings: { instructionVersions: { prompt?: string }[] }[]
+    }
+    expect(viewed.bindings[0].instructionVersions.every((v) => v.prompt === undefined)).toBe(true)
+  })
+
+  it('blocks self-approval, then lets a different reviewer approve; viewers cannot', async () => {
+    const binding = await firstBinding()
+    const path = `/api/bindings/${binding.id}/instructions/planner/approve`
+    // The edit above was made with the env admin token, so approving as the same principal is refused.
+    const self = await api(path, { method: 'POST', body: '{}' })
+    expect(self.status).toBe(400)
+    expect(((await self.json()) as { error: string }).error).toMatch(/different person/)
+
+    expect((await api(path, { method: 'POST', body: '{}', token: await tokenFor('viewer') })).status).toBe(
+      403,
+    )
+
+    const approved = await api(path, { method: 'POST', body: '{}', token: await tokenFor('reviewer') })
+    expect(approved.status).toBe(200)
+    const history = (await (await api(`/api/bindings/${binding.id}/instructions/planner`)).json()) as {
+      status: string
+      approvedBy: string
+    }[]
+    expect(history[1]).toMatchObject({ status: 'approved' })
+    expect(history[1].approvedBy).toContain('reviewer')
+  })
+})
+
 describe('plugin callbacks', () => {
   const bindingId = async () => {
     const state = (await (await api('/api/state')).json()) as { bindings: { id: string }[] }

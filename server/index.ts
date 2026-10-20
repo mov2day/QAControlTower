@@ -14,6 +14,16 @@ import {
 import { appendAudit, verifyAuditChain } from './audit.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE, migrateBinding } from './catalog.js'
 import { COMPILER_VERSION } from './compile.js'
+import {
+  approveInstruction,
+  markPublished,
+  skillDrift,
+  SYSTEM_ACTOR,
+  syncInstructionVersions,
+  unapprovedInstructions,
+  withoutPromptBodies,
+  type Actor,
+} from './instructions.js'
 import { buildEvidence, evidenceMarkdown } from './evidence.js'
 import { deployBinding, revokeInRepo } from './deploy.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
@@ -155,6 +165,7 @@ async function createBinding(repositoryPath: string, repositoryName: string): Pr
     revocation: null,
     lastDeployment: null,
   }
+  syncInstructionVersions(binding, SYSTEM_ACTOR)
   await store.update((state) => {
     state.bindings.unshift(binding)
   })
@@ -204,6 +215,12 @@ function parseReviewPolicy(value: unknown): ReviewPolicy {
 async function publishBinding(bindingId: string, actor: string): Promise<Binding> {
   const binding = findBinding(bindingId)
   if (binding.status === 'revoked') throw new Error('A revoked binding cannot be published.')
+  if (binding.governance?.requireInstructionApproval) {
+    const pending = unapprovedInstructions(binding)
+    if (pending.length > 0) {
+      throw new Error(`Instruction changes need approval before publishing: ${pending.join(', ')}.`)
+    }
+  }
   const next: Binding = { ...binding, policyVersion: binding.policyVersion + 1 }
   const skills = await discoverSkills(binding.repositoryPath)
   const deployment = await deployBinding(next, skills, TOWER_URL, auth.pluginSecret(binding.id))
@@ -215,6 +232,7 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
     target.publishedAt = new Date().toISOString()
     target.updatedAt = target.publishedAt
     target.lastDeployment = deployment
+    markPublished(target, next.policyVersion)
     appendAudit(state, {
       actor,
       kind: 'deploy',
@@ -242,9 +260,17 @@ if (bootstrapToken) {
   console.log(`[tower]   ${bootstrapToken}`)
   console.log('[tower] Paste it into the UI sign-in, or set CT_API_TOKEN to choose your own.')
 }
-if (store.get().bindings.some((binding) => migrateBinding(structuredClone(binding)))) {
+// Built-in prompt upgrades and bindings from before instruction history get a recorded revision.
+const needsMigration = store.get().bindings.some((binding) => {
+  const copy = structuredClone(binding)
+  return migrateBinding(copy) || syncInstructionVersions(copy, SYSTEM_ACTOR).length > 0
+})
+if (needsMigration) {
   await store.update((state) => {
-    for (const binding of state.bindings) migrateBinding(binding)
+    for (const binding of state.bindings) {
+      migrateBinding(binding)
+      syncInstructionVersions(binding, SYSTEM_ACTOR)
+    }
   })
 }
 
@@ -303,6 +329,7 @@ const server = createServer(async (req, res) => {
       principal = found
     }
     const actor = `${principal.name} (${principal.role})`
+    const who: Actor = { id: principal.id, label: actor }
 
     if (route('GET', /^\/api\/state$/, url, method)) {
       // The UI polls this, so it carries the recent window; /api/audit and /api/runs page through the rest.
@@ -311,6 +338,7 @@ const server = createServer(async (req, res) => {
       const runLimit = pageParam(url, 'runLimit', 50, 500)
       return send(res, 200, {
         ...state,
+        bindings: state.bindings.map(withoutPromptBodies),
         audit: state.audit.slice(0, auditLimit),
         runs: state.runs.slice(0, runLimit),
         auditTotal: state.audit.length,
@@ -477,7 +505,9 @@ const server = createServer(async (req, res) => {
           const blocked = agents.flatMap((agent) => agent.skills).find((id) => revoked.has(id))
           if (blocked) throw new Error(`Skill "${blocked}" is revoked and cannot be selected.`)
           binding.agents = agents
+          syncInstructionVersions(binding, who)
         }
+        if (payload.governance) binding.governance = payload.governance as Binding['governance']
         if (payload.pipeline) binding.pipeline = payload.pipeline as Binding['pipeline']
         if (payload.budgets) binding.budgets = payload.budgets as Binding['budgets']
         if (raw.reviewPolicy) binding.reviewPolicy = parseReviewPolicy(raw.reviewPolicy)
@@ -495,6 +525,37 @@ const server = createServer(async (req, res) => {
         return send(res, 409, { error: 'A revoked binding cannot be published.' })
       }
       return send(res, 200, await publishBinding(publish[1], actor))
+    }
+
+    const history = route('GET', /^\/api\/bindings\/([^/]+)\/instructions\/([^/]+)$/, url, method)
+    if (history) {
+      const versions = (findBinding(history[1]).instructionVersions ?? []).filter(
+        (entry) => entry.agentId === history[2],
+      )
+      return send(res, 200, versions)
+    }
+
+    const approve = route('POST', /^\/api\/bindings\/([^/]+)\/instructions\/([^/]+)\/approve$/, url, method)
+    if (approve) {
+      const saved = await store.update((state) => {
+        const target = state.bindings.find((entry) => entry.id === approve[1])
+        if (!target) throw new Error('Binding not found.')
+        const version = approveInstruction(target, approve[2], who)
+        target.updatedAt = new Date().toISOString()
+        appendAudit(state, {
+          actor,
+          kind: 'approval',
+          title: `Instruction for ${approve[2]} approved (v${version.version})`,
+          detail: `${target.repositoryName}: hash ${version.hash.slice(0, 12)}, written by ${version.createdBy}.`,
+          bindingId: target.id,
+          runId: null,
+          stage: null,
+          policyVersion: target.policyVersion,
+          ruleId: null,
+        })
+        return withoutPromptBodies(target)
+      })
+      return send(res, 200, saved)
     }
 
     const skillRevoke = route('POST', /^\/api\/bindings\/([^/]+)\/skills\/([^/]+)\/revoke$/, url, method)
@@ -605,6 +666,12 @@ const server = createServer(async (req, res) => {
         return send(res, 409, {
           error:
             'The deployed policy was compiled by an older Tower and lacks current protections. Republish before running.',
+        })
+      }
+      const drift = skillDrift(binding, await discoverSkills(binding.repositoryPath))
+      if (drift.length > 0) {
+        return send(res, 409, {
+          error: `Skill content changed since it was published (${drift.map((entry) => `${entry.id}: ${entry.reason}`).join(', ')}). Review it and republish.`,
         })
       }
       return send(res, 201, await orchestrator.startRun(binding, task, actor))

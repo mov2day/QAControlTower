@@ -1,6 +1,7 @@
 import type {
   AuditVerification,
   Binding,
+  InstructionVersion,
   Principal,
   Role,
   TokenInfo,
@@ -74,6 +75,13 @@ export async function downloadFile(path: string, filename: string) {
 }
 
 export const api = {
+  instructionHistory: (bindingId: string, agentId: string) =>
+    call<InstructionVersion[]>(`/api/bindings/${bindingId}/instructions/${encodeURIComponent(agentId)}`),
+  approveInstruction: (bindingId: string, agentId: string) =>
+    call<Binding>(`/api/bindings/${bindingId}/instructions/${encodeURIComponent(agentId)}/approve`, {
+      method: 'POST',
+      body: '{}',
+    }),
   downloadEvidence: (runId: string, format: 'json' | 'markdown') =>
     downloadFile(
       `/api/runs/${runId}/evidence?download=1${format === 'markdown' ? '&format=markdown' : ''}`,

@@ -689,3 +689,38 @@ pre {
   color: var(--muted);
   font-size: 11px;
 }
+
+.instruction-history {
+  margin: 8px 0;
+}
+
+.instruction-history .revisions {
+  list-style: none;
+  padding-left: 0;
+}
+
+.instruction-history .revisions li {
+  margin: 4px 0;
+}
+
+pre.diff {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px;
+  white-space: pre-wrap;
+}
+
+.diff-add {
+  color: var(--ok);
+}
+
+.diff-del {
+  color: var(--bad);
+}
+
+.badge.draft,
+.badge.approved {
+  text-transform: lowercase;
+}

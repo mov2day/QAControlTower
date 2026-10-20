@@ -6,13 +6,40 @@ export const ROLES = ['viewer', 'reviewer', 'owner', 'admin'] as const
 export type Role = (typeof ROLES)[number]
 
 export type Permission =
-  'read' | 'bindings:write' | 'publish' | 'revoke' | 'run:start' | 'run:review' | 'run:cancel' | 'admin'
+  | 'read'
+  | 'bindings:write'
+  | 'publish'
+  | 'revoke'
+  | 'run:start'
+  | 'run:review'
+  | 'run:cancel'
+  | 'instruction:approve'
+  | 'admin'
 
 const GRANTS: Record<Role, Permission[]> = {
   viewer: ['read'],
-  reviewer: ['read', 'run:review', 'run:cancel'],
-  owner: ['read', 'bindings:write', 'publish', 'revoke', 'run:start', 'run:review', 'run:cancel'],
-  admin: ['read', 'bindings:write', 'publish', 'revoke', 'run:start', 'run:review', 'run:cancel', 'admin'],
+  reviewer: ['read', 'run:review', 'run:cancel', 'instruction:approve'],
+  owner: [
+    'read',
+    'bindings:write',
+    'publish',
+    'revoke',
+    'run:start',
+    'run:review',
+    'run:cancel',
+    'instruction:approve',
+  ],
+  admin: [
+    'read',
+    'bindings:write',
+    'publish',
+    'revoke',
+    'run:start',
+    'run:review',
+    'run:cancel',
+    'instruction:approve',
+    'admin',
+  ],
 }
 
 export const can = (role: Role, permission: Permission) => GRANTS[role].includes(permission)
@@ -30,6 +57,8 @@ export function requiredPermission(method: string, pathname: string): Permission
   )
     return 'revoke'
   if (method === 'POST' && pathname === '/api/runs') return 'run:start'
+  if (method === 'POST' && /^\/api\/bindings\/[^/]+\/instructions\/[^/]+\/approve$/.test(pathname))
+    return 'instruction:approve'
   if (method === 'POST' && /^\/api\/runs\/[^/]+\/review$/.test(pathname)) return 'run:review'
   if (method === 'POST' && /^\/api\/runs\/[^/]+\/cancel$/.test(pathname)) return 'run:cancel'
   return 'admin'
