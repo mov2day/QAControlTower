@@ -25,6 +25,7 @@ import {
   type Actor,
 } from './instructions.js'
 import { approveReinstatement, cancelReinstatement, requestReinstatement } from './reinstatement.js'
+import { TEMPLATES, applyTemplate } from './templates.js'
 import { EMPTY_ORG_POLICY, applyOrgPolicy, orgPolicyHash } from './org-policy.js'
 import { buildEvidence, evidenceMarkdown } from './evidence.js'
 import { deployBinding, readPolicyFile, renewPolicy, revokeInRepo } from './deploy.js'
@@ -41,6 +42,7 @@ import {
   createTokenBody,
   emergencyDenyBody,
   orgPolicyBody,
+  applyTemplateBody,
   parseBody,
   reasonBody,
   reviewBody,
@@ -711,6 +713,46 @@ const server = createServer(async (req, res) => {
         }
       }
       await pool.release(binding.repositoryPath)
+      return send(res, 200, saved)
+    }
+
+    // --- governance templates --------------------------------------------------
+    if (route('GET', /^\/api\/templates$/, url, method)) return send(res, 200, TEMPLATES)
+
+    const applyTpl = route('POST', /^\/api\/bindings\/([^/]+)\/apply-template$/, url, method)
+    if (applyTpl) {
+      const { template, params } = parseBody(applyTemplateBody, await readBody(req))
+      const known = TEMPLATES.find((entry) => entry.id === template)
+      if (!known) return send(res, 400, { error: 'Unknown template.' })
+      const saved = await store.update((state) => {
+        const target = state.bindings.find((entry) => entry.id === applyTpl[1])
+        if (!target) throw new Error('Binding not found.')
+        if (target.status === 'revoked') throw new Error('A revoked binding cannot be edited.')
+        const result = applyTemplate(target, template, { ...known.defaults, ...params })
+        const revoked = new Set((target.revokedSkills ?? []).map((entry) => entry.id))
+        if (result.agents.some((agent) => agent.skills.some((id) => revoked.has(id)))) {
+          throw new Error('A revoked skill is selected; remove it first.')
+        }
+        target.agents = result.agents
+        target.budgets = result.budgets
+        target.reviewPolicy = result.reviewPolicy
+        target.governance = result.governance
+        target.offline = result.offline
+        target.updatedAt = new Date().toISOString()
+        syncInstructionVersions(target, who)
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: `Template "${known.name}" applied to ${target.repositoryName}`,
+          detail: 'Authority, budgets, review policy and offline mode replaced. Publish to enforce.',
+          bindingId: target.id,
+          runId: null,
+          stage: null,
+          policyVersion: target.policyVersion,
+          ruleId: null,
+        })
+        return withoutPromptBodies(target)
+      })
       return send(res, 200, saved)
     }
 

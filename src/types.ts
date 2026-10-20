@@ -507,3 +507,10 @@ export type PolicyFileStatus =
       expiresAt?: string | null
     }
   | { state: 'missing' }
+
+export interface GovernanceTemplate {
+  id: string
+  name: string
+  description: string
+  defaults: { testPath: string; command: string; stagingHost: string }
+}

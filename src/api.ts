@@ -1,6 +1,7 @@
 import type {
   AuditVerification,
   Binding,
+  GovernanceTemplate,
   InstructionVersion,
   PolicyFileStatus,
   OrgPolicy,
@@ -77,6 +78,12 @@ export async function downloadFile(path: string, filename: string) {
 }
 
 export const api = {
+  templates: () => call<GovernanceTemplate[]>('/api/templates'),
+  applyTemplate: (bindingId: string, template: string, params: GovernanceTemplate['defaults']) =>
+    call<Binding>(`/api/bindings/${bindingId}/apply-template`, {
+      method: 'POST',
+      body: JSON.stringify({ template, params }),
+    }),
   orgPolicy: () => call<OrgPolicy>('/api/org-policy'),
   saveOrgPolicy: (policy: Omit<OrgPolicy, 'updatedAt' | 'updatedBy'>) =>
     call<OrgPolicy>('/api/org-policy', { method: 'PUT', body: JSON.stringify(policy) }),

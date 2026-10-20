@@ -5,6 +5,7 @@ import type { Binding, ProviderModel, Role, Run, SkillRef, Stage } from '../type
 import { InstructionHistory } from './InstructionHistory'
 import { OfflinePanel } from './OfflinePanel'
 import { ReinstatementPanel } from './ReinstatementPanel'
+import { TemplatePanel } from './TemplatePanel'
 import { PipelinePanel } from './PipelinePanel'
 import { ReviewPolicyPanel } from './ReviewPolicyPanel'
 import { SkillGovernancePanel } from './SkillGovernancePanel'
@@ -98,6 +99,8 @@ export function BindingPage({ binding, runs, compilerVersion, orgPolicyHash, rol
           again.
         </div>
       )}
+
+      <TemplatePanel binding={binding} tower={tower} />
 
       <PipelinePanel binding={binding} models={models} patch={patch} />
 

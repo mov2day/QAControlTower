@@ -145,3 +145,15 @@ export const orgPolicyBody = z.object({
     )
     .max(100),
 })
+
+export const applyTemplateBody = z.object({
+  template: z.string().min(1).max(100),
+  params: z
+    .object({
+      testPath: z.string().max(200),
+      command: z.string().max(200),
+      stagingHost: z.string().max(200),
+    })
+    .partial()
+    .default({}),
+})

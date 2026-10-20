@@ -23,7 +23,8 @@
     "verify:autoreview": "tsx scripts/verify.ts autoreview",
     "verify:web": "tsx scripts/verify.ts web",
     "verify:mcp": "tsx scripts/verify.ts mcp",
-    "clean:orphans": "tsx scripts/verify.ts clean-orphans"
+    "clean:orphans": "tsx scripts/verify.ts clean-orphans",
+    "demo:seed": "tsx scripts/seed-demo.ts"
   },
   "dependencies": {
     "@vitejs/plugin-react": "6.1.1",

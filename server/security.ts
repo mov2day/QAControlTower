@@ -51,6 +51,7 @@ export function requiredPermission(method: string, pathname: string): Permission
   if (method === 'POST' && pathname === '/api/bindings') return 'bindings:write'
   if (method === 'PUT' && /^\/api\/bindings\/[^/]+$/.test(pathname)) return 'bindings:write'
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/publish$/.test(pathname)) return 'publish'
+  if (method === 'POST' && /^\/api\/bindings\/[^/]+\/apply-template$/.test(pathname)) return 'bindings:write'
   if (
     method === 'POST' &&
     /^\/api\/bindings\/[^/]+\/(revoke|skills\/[^/]+\/(revoke|restore))$/.test(pathname)
