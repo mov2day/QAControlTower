@@ -18,7 +18,7 @@ Four layers, in order of authority:
    before deciding, enforces revocation on the next tool call, gates the orchestrator's
    delegations, sanitises untrusted content, and streams decisions back to the Tower.
 4. **Post-deploy verification** — the Tower runs `opencode debug agent <id>` and reads
-   back what OpenCode *actually* resolved, and checks the plugin actually loaded.
+   back what OpenCode _actually_ resolved, and checks the plugin actually loaded.
    Publishing fails if the result is unsafe.
 
 ### Three things that are easy to get wrong
@@ -26,7 +26,7 @@ Four layers, in order of authority:
 These were found empirically and are covered by tests:
 
 - **Rules resolve last-match-wins**, and pattern specificity is ignored. The catch-all
-  default must be emitted *first*, with specific allows after it.
+  default must be emitted _first_, with specific allows after it.
 - **A stray `ask` hangs a headless run.** OpenCode defaults `external_directory`,
   `doom_loop` and `read` on dotenv files to `ask`. The Tower compiles every key to
   `allow`/`deny` and refuses to publish if a reachable `ask` survives.
@@ -37,17 +37,17 @@ These were found empirically and are covered by tests:
 
 ## Built-in agents
 
-| Agent | Mode | Edit | Shell | Web / MCP | Notes |
-|---|---|---|---|---|---|
-| Orchestrator | primary (default) | denied | denied | – | Delegates stages in order; never does stage work |
-| Research | subagent | denied | denied | via readers | Must cite files that exist and URLs actually fetched |
-| Planner | subagent | `docs/plans/**` | denied | via MCP readers if granted | |
-| Implementer | subagent | configured paths | denied | via MCP readers if granted | |
-| Executer | subagent | denied | allowlist | – | Pass/fail comes from exit codes |
-| Verifier | subagent | denied | denied | via MCP readers if granted | Must end with PASS or FAIL |
-| Reviewer | subagent | denied | denied | – | Independent model; audits every stage |
-| Web reader | subagent | denied | denied | web only | No repository access at all |
-| MCP reader (one per server) | subagent | denied | denied | its granted tools only | No repository access at all |
+| Agent                       | Mode              | Edit             | Shell     | Web / MCP                  | Notes                                                |
+| --------------------------- | ----------------- | ---------------- | --------- | -------------------------- | ---------------------------------------------------- |
+| Orchestrator                | primary (default) | denied           | denied    | –                          | Delegates stages in order; never does stage work     |
+| Research                    | subagent          | denied           | denied    | via readers                | Must cite files that exist and URLs actually fetched |
+| Planner                     | subagent          | `docs/plans/**`  | denied    | via MCP readers if granted |                                                      |
+| Implementer                 | subagent          | configured paths | denied    | via MCP readers if granted |                                                      |
+| Executer                    | subagent          | denied           | allowlist | –                          | Pass/fail comes from exit codes                      |
+| Verifier                    | subagent          | denied           | denied    | via MCP readers if granted | Must end with PASS or FAIL                           |
+| Reviewer                    | subagent          | denied           | denied    | –                          | Independent model; audits every stage                |
+| Web reader                  | subagent          | denied           | denied    | web only                   | No repository access at all                          |
+| MCP reader (one per server) | subagent          | denied           | denied    | its granted tools only     | No repository access at all                          |
 
 Everything defaults to deny, with hard denies for `.env`, keys, `.git/`, `.opencode/`
 and CI workflow files layered on top.
@@ -57,7 +57,7 @@ and CI workflow files layered on top.
 Every stage is reviewed by the Reviewer on a **different model** (publishing refuses
 otherwise; a different vendor is best). Deterministic checks run first and a failed
 blocking check overrides a model "pass". A `revise` verdict sends the stage back with
-the feedback, up to *Review rounds* (default 2), then a human decides; `fail` goes to a
+the feedback, up to _Review rounds_ (default 2), then a human decides; `fail` goes to a
 human at once. An unreadable verdict is never treated as a pass.
 
 ## Untrusted content
@@ -110,9 +110,13 @@ agent. Tower-owned skills are copied into the repository on publish.
 ## Running it
 
 ```bash
-npm install
-npm run dev          # API on :8787, UI on :5173
+pnpm install
+pnpm run dev          # API on :8787, UI on :5173
 ```
+
+Configuration (environment): `PORT` (8787), `CT_DATA_FILE`, and `CT_REPOSITORY_ROOTS` — a
+`:`-separated list on macOS/Linux, `;` on Windows — defaulting to `~/GitHub`, `~/Documents/GitHub`,
+`~/code` or `~/src` if present.
 
 Requires the `opencode` CLI on PATH and at least one authenticated provider
 (`opencode models` to list).
@@ -125,16 +129,16 @@ models reject (`input_schema does not support oneOf, allOf, or anyOf at the top 
 ## Verifying it
 
 ```bash
-npm test              # unit tests
+pnpm test              # unit tests
 
-npm run verify:repo   # create a throwaway git repo in TEMP
-npm run verify:deploy # bind, configure, publish, read back effective permissions
-npm run verify:run    # real run that attempts a forbidden write
-npm run verify:gate   # real run that pauses at a blocking review gate
-npm run verify:autoreview  # independent review, forced rework, escalation
-npm run verify:web    # needs the injection page; web-reader quarantine + sanitising
-npm run verify:mcp    # MCP reachable only via its reader; write use needs a human
-npm run test:e2e      # Playwright UI suite on ports 8797/5179 (safe alongside dev)
+pnpm run verify:repo   # create a throwaway git repo in TEMP
+pnpm run verify:deploy # bind, configure, publish, read back effective permissions
+pnpm run verify:run    # real run that attempts a forbidden write
+pnpm run verify:gate   # real run that pauses at a blocking review gate
+pnpm run verify:autoreview  # independent review, forced rework, escalation
+pnpm run verify:web    # needs the injection page; web-reader quarantine + sanitising
+pnpm run verify:mcp    # MCP reachable only via its reader; write use needs a human
+pnpm run test:e2e      # Playwright UI suite on ports 8797/5179 (safe alongside dev)
 ```
 
 `verify:run` asks the implementer to write both an allowed and a forbidden path, then
@@ -157,6 +161,6 @@ server/
     plugins/control-tower.js  deployed verbatim; exports only the plugin
     control-tower/core.js     plugin helpers (OpenCode calls every plugin export)
 src/                     React Control Tower UI
+scripts/verify.ts        live verification scenarios (cross-platform, `pnpm verify:*`)
 data/catalog/skills/     Tower-owned skills that can be pushed into a repo
-.legacy/                 previous implementation, kept for reference
 ```

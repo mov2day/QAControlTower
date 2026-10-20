@@ -30,7 +30,11 @@ export function McpAccessPanel({ repositoryPath, access, onChange }: Props) {
   }
 
   const update = (next: McpAccess) =>
-    onChange([...access.filter((entry) => entry.server !== next.server), next].filter((entry) => entry.tools.length > 0))
+    onChange(
+      [...access.filter((entry) => entry.server !== next.server), next].filter(
+        (entry) => entry.tools.length > 0,
+      ),
+    )
 
   const toggleTool = (server: string, name: string, write: boolean) => {
     const entry = entryFor(access, server)
@@ -45,7 +49,9 @@ export function McpAccessPanel({ repositoryPath, access, onChange }: Props) {
     const entry = entryFor(access, server)
     update({
       ...entry,
-      stages: entry.stages.includes(stage) ? entry.stages.filter((item) => item !== stage) : [...entry.stages, stage],
+      stages: entry.stages.includes(stage)
+        ? entry.stages.filter((item) => item !== stage)
+        : [...entry.stages, stage],
     })
   }
 
@@ -54,15 +60,22 @@ export function McpAccessPanel({ repositoryPath, access, onChange }: Props) {
     ...(servers ?? []),
     ...access
       .filter((entry) => !known.has(entry.server))
-      .map((entry) => ({ name: entry.server, readerId: '', type: 'remote' as const, enabled: true, tools: [], error: 'Not rediscovered yet.' })),
+      .map((entry) => ({
+        name: entry.server,
+        readerId: '',
+        type: 'remote' as const,
+        enabled: true,
+        tools: [],
+        error: 'Not rediscovered yet.',
+      })),
   ]
 
   return (
     <section className="panel mcp-access">
       <h3>MCP access</h3>
       <p className="hint">
-        Stage agents never call MCP tools directly. Each server gets a quarantined reader that alone holds
-        the granted tools; its results are sanitized before the stage sees them. Tools without a read-only
+        Stage agents never call MCP tools directly. Each server gets a quarantined reader that alone holds the
+        granted tools; its results are sanitized before the stage sees them. Tools without a read-only
         declaration count as writes, and any stage that used a write tool waits for human review.
       </p>
       <button type="button" onClick={discover} disabled={loading}>
@@ -76,7 +89,11 @@ export function McpAccessPanel({ repositoryPath, access, onChange }: Props) {
           ...server.tools,
           ...entry.tools
             .filter((tool) => !server.tools.some((item) => item.name === tool.name))
-            .map((tool) => ({ name: tool.name, description: 'Added manually.', readOnly: tool.write ? false : true })),
+            .map((tool) => ({
+              name: tool.name,
+              description: 'Added manually.',
+              readOnly: tool.write ? false : true,
+            })),
         ]
         return (
           <div key={server.name} className="mcp-server">
@@ -97,7 +114,9 @@ export function McpAccessPanel({ repositoryPath, access, onChange }: Props) {
                         onChange={() => toggleTool(server.name, tool.name, write)}
                       />
                       <span className="skill-id">{tool.name}</span>
-                      <span className={`source ${write ? 'write' : 'read'}`}>{write ? 'write: human review' : 'read-only'}</span>
+                      <span className={`source ${write ? 'write' : 'read'}`}>
+                        {write ? 'write: human review' : 'read-only'}
+                      </span>
                     </label>
                     {tool.description && <p className="hint">{tool.description}</p>}
                   </li>

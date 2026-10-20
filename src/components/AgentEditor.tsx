@@ -60,9 +60,7 @@ function PatternList({
             <button
               type="button"
               aria-label={`Remove ${pattern}`}
-              onClick={() =>
-                onChange({ ...policy, allow: policy.allow.filter((item) => item !== pattern) })
-              }
+              onClick={() => onChange({ ...policy, allow: policy.allow.filter((item) => item !== pattern) })}
             >
               ×
             </button>
@@ -85,9 +83,7 @@ export function AgentEditor({ agent, skills, revokedSkills, models, onChange }: 
 
   const toggleSkill = (id: string) =>
     set({
-      skills: agent.skills.includes(id)
-        ? agent.skills.filter((item) => item !== id)
-        : [...agent.skills, id],
+      skills: agent.skills.includes(id) ? agent.skills.filter((item) => item !== id) : [...agent.skills, id],
     })
 
   return (
@@ -113,17 +109,15 @@ export function AgentEditor({ agent, skills, revokedSkills, models, onChange }: 
         </select>
         {agent.id === 'reviewer' && (
           <p className="hint">
-            Required when auto review is on, and must differ from every reviewed stage's model.
-            A different vendor gives the most independent review.
+            Required when auto review is on, and must differ from every reviewed stage's model. A different
+            vendor gives the most independent review.
           </p>
         )}
       </div>
 
       <div className="field">
         <label>Skills</label>
-        <p className="hint">
-          Unselected skills are denied and hidden from the agent at runtime.
-        </p>
+        <p className="hint">Unselected skills are denied and hidden from the agent at runtime.</p>
         {skills.length === 0 ? (
           <p className="empty">No skills discovered for this repository.</p>
         ) : (

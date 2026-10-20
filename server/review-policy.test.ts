@@ -7,7 +7,12 @@ const patch = (...lines: string[]) => ['--- a/file', '+++ b/file', '@@ -1,3 +1,3
 describe('classifyChanges', () => {
   it('flags an existing assertion that was rewritten', () => {
     const [flag] = classifyChanges(
-      [{ file: 'tests/cart.spec.ts', patch: patch('-  expect(total).toBe(18)', '+  expect(total).toBe(20)') }],
+      [
+        {
+          file: 'tests/cart.spec.ts',
+          patch: patch('-  expect(total).toBe(18)', '+  expect(total).toBe(20)'),
+        },
+      ],
       policy,
     )
     expect(flag).toMatchObject({ kind: 'assertion_changed', file: 'tests/cart.spec.ts' })
@@ -33,23 +38,25 @@ describe('classifyChanges', () => {
   })
 
   it('does not treat the --- file header as a removed line', () => {
-    expect(classifyChanges([{ file: 'tests/a.test.ts', patch: '--- a/tests/expect.test.ts\n+++ b' }], policy)).toEqual([])
+    expect(
+      classifyChanges([{ file: 'tests/a.test.ts', patch: '--- a/tests/expect.test.ts\n+++ b' }], policy),
+    ).toEqual([])
   })
 
   it('respects the assertionChanges switch', () => {
     expect(
-      classifyChanges(
-        [{ file: 'tests/cart.spec.ts', patch: patch('-  expect(a).toBe(1)') }],
-        { assertionChanges: false, sensitivePaths: [] },
-      ),
+      classifyChanges([{ file: 'tests/cart.spec.ts', patch: patch('-  expect(a).toBe(1)') }], {
+        assertionChanges: false,
+        sensitivePaths: [],
+      }),
     ).toEqual([])
   })
 
   it('flags any change under a configured sensitive path', () => {
-    const [flag] = classifyChanges(
-      [{ file: 'src/checkout/pricing.ts', patch: patch('+const x = 1') }],
-      { assertionChanges: true, sensitivePaths: ['src/checkout/**'] },
-    )
+    const [flag] = classifyChanges([{ file: 'src/checkout/pricing.ts', patch: patch('+const x = 1') }], {
+      assertionChanges: true,
+      sensitivePaths: ['src/checkout/**'],
+    })
     expect(flag).toMatchObject({ kind: 'sensitive_path_changed', file: 'src/checkout/pricing.ts' })
   })
 })

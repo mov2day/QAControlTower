@@ -225,13 +225,7 @@ export interface DeploymentResult {
 }
 
 export type RunStatus =
-  | 'pending'
-  | 'running'
-  | 'awaiting_review'
-  | 'passed'
-  | 'failed'
-  | 'denied'
-  | 'cancelled'
+  'pending' | 'running' | 'awaiting_review' | 'passed' | 'failed' | 'denied' | 'cancelled'
 
 export type StageStatus =
   | 'pending'
@@ -359,15 +353,7 @@ export interface Run {
 }
 
 export type AuditKind =
-  | 'allow'
-  | 'deny'
-  | 'review'
-  | 'approval'
-  | 'revocation'
-  | 'deploy'
-  | 'system'
-  | 'error'
-  | 'alert'
+  'allow' | 'deny' | 'review' | 'approval' | 'revocation' | 'deploy' | 'system' | 'error' | 'alert'
 
 export interface AuditEvent {
   id: string

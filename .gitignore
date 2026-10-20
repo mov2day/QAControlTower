@@ -3,3 +3,8 @@ dist/
 data/
 playwright-report/
 test-results/
+
+.pnpm-store/
+.binding-id
+*.log
+.DS_Store

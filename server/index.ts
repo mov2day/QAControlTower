@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { dirname, join } from 'node:path'
-import { STAGES, type Binding, type McpAccess, type ReviewPolicy, type Stage, type TowerState } from '../src/types.js'
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
+import {
+  STAGES,
+  type Binding,
+  type McpAccess,
+  type ReviewPolicy,
+  type Stage,
+  type TowerState,
+} from '../src/types.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE, migrateBinding } from './catalog.js'
 import { COMPILER_VERSION } from './compile.js'
 import { deployBinding, revokeInRepo } from './deploy.js'
@@ -18,17 +27,29 @@ const TOWER_URL = `http://127.0.0.1:${PORT}`
 
 const DATA_FILE = process.env.CT_DATA_FILE ?? join(process.cwd(), 'data', 'control-tower.json')
 
-const store = new Store<TowerState>(
-  DATA_FILE,
-  () => ({
-    bindings: [],
-    runs: [],
-    audit: [],
-    settings: {
-      repositoryRoots: process.env.CT_REPOSITORY_ROOTS?.split(';').filter(Boolean) ?? ['C:\\GitHub'],
-    },
-  }),
-)
+/** CT_REPOSITORY_ROOTS uses the platform path delimiter; otherwise common clone folders under $HOME. */
+function defaultRepositoryRoots(): string[] {
+  const configured = process.env.CT_REPOSITORY_ROOTS?.split(delimiter).filter(Boolean)
+  if (configured?.length) return configured
+  const home = homedir()
+  const candidates = [
+    join(home, 'GitHub'),
+    join(home, 'Documents', 'GitHub'),
+    join(home, 'code'),
+    join(home, 'src'),
+  ]
+  const found = candidates.filter((path) => existsSync(path))
+  return found.length ? found : [home]
+}
+
+const store = new Store<TowerState>(DATA_FILE, () => ({
+  bindings: [],
+  runs: [],
+  audit: [],
+  settings: {
+    repositoryRoots: defaultRepositoryRoots(),
+  },
+}))
 
 // Per port: only this Tower's successor may reap its servers, never a sibling Tower.
 const registry = new ProcessRegistry(join(dirname(DATA_FILE), `opencode-processes.${PORT}.json`))
@@ -103,10 +124,13 @@ function parseMcpAccess(value: unknown): McpAccess[] {
   if (!Array.isArray(value)) throw new Error('mcpAccess must be an array.')
   return value.map((raw) => {
     const entry = raw as Partial<McpAccess>
-    if (typeof entry.server !== 'string' || !MCP_NAME.test(entry.server)) throw new Error('Invalid MCP server name.')
-    if (!Array.isArray(entry.tools) || !Array.isArray(entry.stages)) throw new Error('mcpAccess needs tools and stages.')
+    if (typeof entry.server !== 'string' || !MCP_NAME.test(entry.server))
+      throw new Error('Invalid MCP server name.')
+    if (!Array.isArray(entry.tools) || !Array.isArray(entry.stages))
+      throw new Error('mcpAccess needs tools and stages.')
     const tools = entry.tools.map((tool) => {
-      if (typeof tool?.name !== 'string' || !MCP_NAME.test(tool.name)) throw new Error('Invalid MCP tool name.')
+      if (typeof tool?.name !== 'string' || !MCP_NAME.test(tool.name))
+        throw new Error('Invalid MCP tool name.')
       return { name: tool.name, write: tool.write !== false }
     })
     const stages = entry.stages.filter((stage): stage is Stage => STAGES.includes(stage as Stage))
@@ -124,7 +148,10 @@ function parseReviewPolicy(value: unknown): ReviewPolicy {
   ) {
     throw new Error('reviewPolicy needs assertionChanges (boolean) and sensitivePaths (non-empty strings).')
   }
-  return { assertionChanges: input.assertionChanges, sensitivePaths: input.sensitivePaths.map((p) => p.trim()) }
+  return {
+    assertionChanges: input.assertionChanges,
+    sensitivePaths: input.sensitivePaths.map((p) => p.trim()),
+  }
 }
 
 function requireRevocationReason(payload: Record<string, unknown>): string {
@@ -269,9 +296,7 @@ const server = createServer(async (req, res) => {
       if (!repositoryPath || !repositoryName) {
         return send(res, 400, { error: 'repositoryPath and repositoryName are required.' })
       }
-      const existing = store
-        .get()
-        .bindings.find((binding) => binding.repositoryPath === repositoryPath)
+      const existing = store.get().bindings.find((binding) => binding.repositoryPath === repositoryPath)
       if (existing) return send(res, 200, existing)
       return send(res, 201, await createBinding(repositoryPath, repositoryName))
     }
@@ -421,7 +446,8 @@ const server = createServer(async (req, res) => {
       }
       if ((binding.lastDeployment.compilerVersion ?? 1) < COMPILER_VERSION) {
         return send(res, 409, {
-          error: 'The deployed policy was compiled by an older Tower and lacks current protections. Republish before running.',
+          error:
+            'The deployed policy was compiled by an older Tower and lacks current protections. Republish before running.',
         })
       }
       return send(res, 201, await orchestrator.startRun(binding, task))
@@ -431,19 +457,22 @@ const server = createServer(async (req, res) => {
     if (review) {
       const payload = await readBody(req)
       const decision = payload.decision === 'approved' ? 'approved' : 'rejected'
-      await orchestrator.review(
-        review[1],
-        payload.stage as Stage,
-        decision,
-        String(payload.note ?? ''),
+      await orchestrator.review(review[1], payload.stage as Stage, decision, String(payload.note ?? ''))
+      return send(
+        res,
+        200,
+        store.get().runs.find((run) => run.id === review[1]),
       )
-      return send(res, 200, store.get().runs.find((run) => run.id === review[1]))
     }
 
     const cancel = route('POST', /^\/api\/runs\/([^/]+)\/cancel$/, url, method)
     if (cancel) {
       await orchestrator.cancel(cancel[1], 'Cancelled by operator.')
-      return send(res, 200, store.get().runs.find((run) => run.id === cancel[1]))
+      return send(
+        res,
+        200,
+        store.get().runs.find((run) => run.id === cancel[1]),
+      )
     }
 
     return send(res, 404, { error: 'Not found' })

@@ -120,7 +120,7 @@ export const BUILT_IN_AGENTS: AgentConfig[] = [
       '',
       'State facts you verified by reading files. Never speculate as if it were fact.',
       'Report facts only. Do not design solutions, write test plans or example code: that is the',
-      'planner\'s job, and doing it here only creates work the reviewer has to send back.',
+      "planner's job, and doing it here only creates work the reviewer has to send back.",
       '',
       'You have no direct web access. For anything on the internet, delegate to the',
       'web-reader subagent with the task tool, giving it the URL or a precise question.',
@@ -315,7 +315,12 @@ export function migrateBinding(binding: Binding): boolean {
   let changed = false
   for (const agent of binding.agents) {
     const current = BUILT_IN_AGENTS.find((entry) => entry.id === agent.id)
-    if (agent.builtIn && current && agent.prompt !== current.prompt && LEGACY_PROMPTS[agent.id]?.includes(fingerprint(agent.prompt))) {
+    if (
+      agent.builtIn &&
+      current &&
+      agent.prompt !== current.prompt &&
+      LEGACY_PROMPTS[agent.id]?.includes(fingerprint(agent.prompt))
+    ) {
       agent.prompt = current.prompt
       changed = true
     }

@@ -117,7 +117,9 @@ export class OpenCodeInstance {
       headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
     })
     if (!response.ok) {
-      throw new Error(`OpenCode ${init?.method ?? 'GET'} ${path} failed: ${response.status} ${await response.text()}`)
+      throw new Error(
+        `OpenCode ${init?.method ?? 'GET'} ${path} failed: ${response.status} ${await response.text()}`,
+      )
     }
     if (response.status === 204) return undefined as T
     return (await response.json()) as T
@@ -148,9 +150,7 @@ export class OpenCodeInstance {
     })
     const error = message.info?.error
     if (error) {
-      throw new Error(
-        `${error.name ?? 'Model error'}: ${error.data?.message ?? 'no detail supplied'}`,
-      )
+      throw new Error(`${error.name ?? 'Model error'}: ${error.data?.message ?? 'no detail supplied'}`)
     }
     return message
   }

@@ -32,8 +32,10 @@ const PLUGIN_FILES = [
 
 /** Human gates for manual sessions; the plugin replaces the text, so only the name matters. */
 const GENERATED_FILES: Record<string, string> = {
-  'command/approve.md': '---\ndescription: Approve a governed pipeline stage (human gate). Usage: /approve <stage>\n---\nApprove stage $ARGUMENTS\n',
-  'command/reject.md': '---\ndescription: Reject a governed pipeline stage and stop. Usage: /reject <stage>\n---\nReject stage $ARGUMENTS\n',
+  'command/approve.md':
+    '---\ndescription: Approve a governed pipeline stage (human gate). Usage: /approve <stage>\n---\nApprove stage $ARGUMENTS\n',
+  'command/reject.md':
+    '---\ndescription: Reject a governed pipeline stage and stop. Usage: /reject <stage>\n---\nReject stage $ARGUMENTS\n',
   'control-tower/.gitignore': 'state/\n',
 }
 
@@ -86,8 +88,7 @@ async function verifyAgent(
   const problems = [
     ...pluginProblems,
     ...askRules.map(
-      (rule) =>
-        `"${rule.permission}" on "${rule.pattern}" resolves to ask and would stall a headless run.`,
+      (rule) => `"${rule.permission}" on "${rule.pattern}" resolves to ask and would stall a headless run.`,
     ),
   ]
   return { agentId, tools: parsed.tools ?? {}, rules, askRules, problems }
@@ -161,11 +162,7 @@ export async function deployBinding(
 
   const files: string[] = []
 
-  await writeFile(
-    join(openCodeDir, 'opencode.json'),
-    `${JSON.stringify(config, null, 2)}\n`,
-    'utf8',
-  )
+  await writeFile(join(openCodeDir, 'opencode.json'), `${JSON.stringify(config, null, 2)}\n`, 'utf8')
   files.push('.opencode/opencode.json')
 
   await writeFile(
@@ -190,7 +187,12 @@ export async function deployBinding(
   const selected = new Set(
     binding.agents.flatMap((agent) => agent.skills).filter((id) => !revoked.includes(id)),
   )
-  files.push(...(await installSkills(repositoryPath, skills.filter((s) => selected.has(s.id)))))
+  files.push(
+    ...(await installSkills(
+      repositoryPath,
+      skills.filter((s) => selected.has(s.id)),
+    )),
+  )
   const unmounted = await unmountRevokedSkills(repositoryPath, revoked)
 
   const agentIds = Object.keys(config.agent)

@@ -24,9 +24,17 @@ describe('stageChecks', () => {
   })
 
   it('blocks a plan stage that wrote no plan, and notes a missing verification command', () => {
-    const checks = stageChecks({ ...base, stage: 'plan', output: 'We will run jest', executerCommands: ['npm test*'] })
+    const checks = stageChecks({
+      ...base,
+      stage: 'plan',
+      output: 'We will run jest',
+      executerCommands: ['npm test*'],
+    })
     expect(checks.find((c) => c.id === 'plan-written')).toMatchObject({ passed: false, blocking: true })
-    expect(checks.find((c) => c.id === 'verification-command')).toMatchObject({ passed: false, blocking: false })
+    expect(checks.find((c) => c.id === 'verification-command')).toMatchObject({
+      passed: false,
+      blocking: false,
+    })
   })
 
   it('accepts a plan naming an allowlisted command', () => {
@@ -59,7 +67,8 @@ describe('stageChecks', () => {
 
 describe('parseVerdict', () => {
   it('reads a fenced JSON verdict', () => {
-    const text = 'Here:\n```json\n{"verdict":"revise","findings":[{"severity":"major","claim":"c","evidence":"e","problem":"p"}],"feedback":"do x"}\n```'
+    const text =
+      'Here:\n```json\n{"verdict":"revise","findings":[{"severity":"major","claim":"c","evidence":"e","problem":"p"}],"feedback":"do x"}\n```'
     expect(parseVerdict(text)).toEqual({
       verdict: 'revise',
       findings: [{ severity: 'major', claim: 'c', evidence: 'e', problem: 'p' }],
@@ -83,14 +92,18 @@ describe('decideVerdict', () => {
   const pass = { verdict: 'pass' as const, findings: [], feedback: '' }
 
   it('overrides a model pass when a blocking check failed', () => {
-    const decided = decideVerdict(pass, [{ id: 'verdict-line', passed: false, blocking: true, detail: 'no PASS line' }])
+    const decided = decideVerdict(pass, [
+      { id: 'verdict-line', passed: false, blocking: true, detail: 'no PASS line' },
+    ])
     expect(decided.verdict).toBe('revise')
     expect(decided.findings[0]).toMatchObject({ severity: 'blocker', claim: 'verdict-line' })
     expect(decided.feedback).toContain('no PASS line')
   })
 
   it('keeps a pass when only non-blocking checks failed', () => {
-    expect(decideVerdict(pass, [{ id: 'x', passed: false, blocking: false, detail: '' }]).verdict).toBe('pass')
+    expect(decideVerdict(pass, [{ id: 'x', passed: false, blocking: false, detail: '' }]).verdict).toBe(
+      'pass',
+    )
   })
 
   it('never softens a fail', () => {
@@ -119,18 +132,29 @@ describe('nextReviewAction', () => {
 })
 
 describe('decideVerdict severity rules', () => {
-  const finding = (severity: 'blocker' | 'major' | 'minor') => ({ severity, claim: 'c', evidence: 'e', problem: 'p' })
+  const finding = (severity: 'blocker' | 'major' | 'minor') => ({
+    severity,
+    claim: 'c',
+    evidence: 'e',
+    problem: 'p',
+  })
 
   it('passes a revise whose findings are all minor', () => {
-    expect(decideVerdict({ verdict: 'revise', findings: [finding('minor')], feedback: '' }, []).verdict).toBe('pass')
+    expect(decideVerdict({ verdict: 'revise', findings: [finding('minor')], feedback: '' }, []).verdict).toBe(
+      'pass',
+    )
   })
 
   it('keeps a revise with a major finding', () => {
-    expect(decideVerdict({ verdict: 'revise', findings: [finding('major')], feedback: '' }, []).verdict).toBe('revise')
+    expect(decideVerdict({ verdict: 'revise', findings: [finding('major')], feedback: '' }, []).verdict).toBe(
+      'revise',
+    )
   })
 
   it('does not accept a pass that lists a blocker', () => {
-    expect(decideVerdict({ verdict: 'pass', findings: [finding('blocker')], feedback: '' }, []).verdict).toBe('revise')
+    expect(decideVerdict({ verdict: 'pass', findings: [finding('blocker')], feedback: '' }, []).verdict).toBe(
+      'revise',
+    )
   })
 })
 

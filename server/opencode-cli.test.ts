@@ -4,9 +4,7 @@ import { assertSafeArguments } from './opencode-cli.js'
 describe('assertSafeArguments', () => {
   it('accepts the arguments the Tower actually uses', () => {
     expect(() => assertSafeArguments(['debug', 'agent', 'implementer'])).not.toThrow()
-    expect(() =>
-      assertSafeArguments(['serve', '--port', '8799', '--hostname', '127.0.0.1']),
-    ).not.toThrow()
+    expect(() => assertSafeArguments(['serve', '--port', '8799', '--hostname', '127.0.0.1'])).not.toThrow()
   })
 
   it.each([

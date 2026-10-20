@@ -1,0 +1,7 @@
+dist
+node_modules
+data
+pnpm-lock.yaml
+server/assets
+playwright-report
+test-results

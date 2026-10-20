@@ -8,7 +8,11 @@ const sanitize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_')
 export const mcpToolKey = (server: string, tool: string) => `${sanitize(server)}_${sanitize(tool)}`
 
 export const mcpReaderId = (server: string) =>
-  `mcp-${server.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '')}`
+  `mcp-${server
+    .replace(/([a-z])([A-Z])/g, '$1-$2')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')}`
 
 /** Quarantined, like the web-reader: its only authority is the granted tools of one server. */
 export function mcpReaderAgent(access: McpAccess): AgentConfig {
@@ -79,7 +83,10 @@ export function listLocalTools(entry: McpConfigEntry, cwd: string): Promise<McpT
       if (error) reject(error)
       else resolveTools(tools)
     }
-    const timer = setTimeout(() => done(new Error(`No tools/list reply within ${LIST_TIMEOUT_MS / 1000}s.`)), LIST_TIMEOUT_MS)
+    const timer = setTimeout(
+      () => done(new Error(`No tools/list reply within ${LIST_TIMEOUT_MS / 1000}s.`)),
+      LIST_TIMEOUT_MS,
+    )
     const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`)
 
     child.on('error', (error) => done(error))
@@ -117,7 +124,12 @@ export function listLocalTools(entry: McpConfigEntry, cwd: string): Promise<McpT
             })
           }
           if (typeof result.nextCursor === 'string' && result.nextCursor) {
-            send({ jsonrpc: '2.0', id: message.id + 1, method: 'tools/list', params: { cursor: result.nextCursor } })
+            send({
+              jsonrpc: '2.0',
+              id: message.id + 1,
+              method: 'tools/list',
+              params: { cursor: result.nextCursor },
+            })
           } else {
             done(null)
           }
@@ -149,7 +161,11 @@ export async function discoverMcpServers(repositoryPath: string): Promise<McpSer
       enabled: entry.enabled !== false,
     }
     if (base.type === 'remote') {
-      servers.push({ ...base, tools: [], error: 'Remote servers cannot be listed by the Tower; add tool names manually.' })
+      servers.push({
+        ...base,
+        tools: [],
+        error: 'Remote servers cannot be listed by the Tower; add tool names manually.',
+      })
       continue
     }
     if (!base.enabled) {

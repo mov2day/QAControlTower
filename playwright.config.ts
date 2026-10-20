@@ -16,14 +16,14 @@ export default defineConfig({
   use: { baseURL: `http://127.0.0.1:${UI_PORT}`, trace: 'retain-on-failure' },
   webServer: [
     {
-      command: '.\\node_modules\\.bin\\tsx.cmd e2e/fixture.ts && .\\node_modules\\.bin\\tsx.cmd server/index.ts',
+      command: 'pnpm exec tsx e2e/fixture.ts && pnpm exec tsx server/index.ts',
       port: API_PORT,
       reuseExistingServer: false,
       timeout: 60_000,
       env: { PORT: String(API_PORT), CT_DATA_FILE: E2E_DATA_FILE, CT_REPOSITORY_ROOTS: E2E_REPOSITORIES },
     },
     {
-      command: `.\\node_modules\\.bin\\vite.cmd --host 127.0.0.1 --port ${UI_PORT} --strictPort`,
+      command: `pnpm exec vite --host 127.0.0.1 --port ${UI_PORT} --strictPort`,
       port: UI_PORT,
       reuseExistingServer: false,
       env: { VITE_API_URL: `http://127.0.0.1:${API_PORT}` },

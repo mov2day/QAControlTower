@@ -18,7 +18,12 @@ describe('commandsRun', () => {
           {
             type: 'tool',
             tool: 'bash',
-            state: { status: 'completed', input: { command: 'npm run lint' }, metadata: { exit: 0 }, output: 'ok' },
+            state: {
+              status: 'completed',
+              input: { command: 'npm run lint' },
+              metadata: { exit: 0 },
+              output: 'ok',
+            },
           },
         ],
       },
@@ -44,7 +49,11 @@ describe('commandsRun', () => {
 
   it('reports a missing exit code as unknown rather than success', () => {
     const [command] = commandsRun([
-      { parts: [{ type: 'tool', tool: 'bash', state: { status: 'completed', input: { command: 'npm test' } } }] },
+      {
+        parts: [
+          { type: 'tool', tool: 'bash', state: { status: 'completed', input: { command: 'npm test' } } },
+        ],
+      },
     ])
     expect(command.exit).toBeNull()
   })
@@ -144,7 +153,10 @@ describe('failedToolCalls', () => {
             state: {
               status: 'error',
               error: 'denied',
-              input: { patchText: '*** Begin Patch\n*** Update File: C:\\repo\\src\\cart.js\n@@\n-a\n+b\n*** End Patch' },
+              input: {
+                patchText:
+                  '*** Begin Patch\n*** Update File: C:\\repo\\src\\cart.js\n@@\n-a\n+b\n*** End Patch',
+              },
             },
           },
         ],

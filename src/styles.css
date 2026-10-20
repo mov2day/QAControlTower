@@ -9,7 +9,7 @@
   --ok: #3fb950;
   --warn: #d29922;
   --bad: #f85149;
-  --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, monospace;
+  --mono: ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, monospace;
 }
 
 * {
@@ -20,7 +20,12 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.55 "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font:
+    14px/1.55 'Inter',
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
 }
 
 code,

@@ -81,7 +81,9 @@ describe('automated review setup', () => {
   })
 
   it('rejects a reviewer on the same model as a stage it reviews', () => {
-    const problems = validateReviewSetup(binding({ agents: withReviewerModel('github-copilot/claude-sonnet-5') }))
+    const problems = validateReviewSetup(
+      binding({ agents: withReviewerModel('github-copilot/claude-sonnet-5') }),
+    )
     expect(problems.join()).toMatch(/same model as the research stage/)
   })
 
@@ -114,7 +116,10 @@ describe('automated review setup', () => {
 
   it('migrates an older binding without overwriting user choices', () => {
     const agents = cloneBuiltInAgents().filter((agent) => agent.id !== 'reviewer')
-    const pipeline = DEFAULT_PIPELINE.map(({ autoReview: _ignored, ...gate }) => ({ ...gate, review: 'off' as const }))
+    const pipeline = DEFAULT_PIPELINE.map(({ autoReview: _ignored, ...gate }) => ({
+      ...gate,
+      review: 'off' as const,
+    }))
     const old = binding({ agents, pipeline, budgets: { maxRunMinutes: 7, maxRepairAttempts: 1 } })
     expect(migrateBinding(old)).toBe(true)
     expect(old.agents.some((agent) => agent.id === 'reviewer')).toBe(true)
@@ -195,8 +200,7 @@ describe('compileAgentPermissions', () => {
 
 describe('built-in authority defaults', () => {
   const agents = cloneBuiltInAgents()
-  const permissionsFor = (id: string) =>
-    compileAgentPermissions(agents.find((agent) => agent.id === id)!)
+  const permissionsFor = (id: string) => compileAgentPermissions(agents.find((agent) => agent.id === id)!)
 
   it('keeps research and verify read-only', () => {
     for (const id of ['research', 'verifier']) {
@@ -228,7 +232,12 @@ describe('compileConfig', () => {
   })
   it('opens every permission block with a catch-all deny so unconfigured MCP tools are removed', () => {
     const config = compileConfig(binding())
-    const blocks = [config.permission, ...Object.values(config.agent).map((agent) => (agent as { permission: Record<string, unknown> }).permission)]
+    const blocks = [
+      config.permission,
+      ...Object.values(config.agent).map(
+        (agent) => (agent as { permission: Record<string, unknown> }).permission,
+      ),
+    ]
     for (const block of blocks) {
       expect(Object.keys(block)[0]).toBe('*')
       expect(block['*']).toBe('deny')

@@ -63,7 +63,9 @@ export function assessExecution(
   const failed = commands.filter((command) => command.exit !== 0)
   if (failed.length === 0) return { kind: 'pass' }
   if (canRepair && repairsUsed < maxRepairs) return { kind: 'repair', failed }
-  const summary = failed.map((command) => `"${command.command}" (exit ${command.exit ?? 'unknown'})`).join(', ')
+  const summary = failed
+    .map((command) => `"${command.command}" (exit ${command.exit ?? 'unknown'})`)
+    .join(', ')
   return {
     kind: 'escalate',
     reason: 'repair_budget_exhausted',
@@ -131,10 +133,7 @@ export class Orchestrator {
     return this.sessions.get(sessionId) ?? null
   }
 
-  private audit(
-    state: TowerState,
-    input: Omit<AuditEvent, 'id' | 'at'> & { kind: AuditKind },
-  ): void {
+  private audit(state: TowerState, input: Omit<AuditEvent, 'id' | 'at'> & { kind: AuditKind }): void {
     state.audit.unshift({ ...input, id: `evt_${randomUUID().slice(0, 8)}`, at: new Date().toISOString() })
     if (state.audit.length > 1000) state.audit.length = 1000
   }
@@ -233,9 +232,9 @@ export class Orchestrator {
       }
 
       // A human sees suspected injection before any model reviews content it may have tainted.
-      const injected = (this.currentRun(runId)?.stages.find((entry) => entry.stage === next.stage)?.flags ?? []).filter(
-        (flag) => flag.kind === 'injection_suspected',
-      )
+      const injected = (
+        this.currentRun(runId)?.stages.find((entry) => entry.stage === next.stage)?.flags ?? []
+      ).filter((flag) => flag.kind === 'injection_suspected')
       if (injected.length > 0) {
         await this.escalate(
           runId,
@@ -366,7 +365,10 @@ export class Orchestrator {
       const session = await instance.createSession(`Review ${STAGE_TITLES[stage]} #${round} — ${run.id}`)
       sessionId = session.id
       this.sessions.set(session.id, { runId, agentId: REVIEWER_ID, stage })
-      const timer = setTimeout(() => void instance.abort(session.id), Math.max(1, binding.budgets.maxRunMinutes) * 60_000)
+      const timer = setTimeout(
+        () => void instance.abort(session.id),
+        Math.max(1, binding.budgets.maxRunMinutes) * 60_000,
+      )
       try {
         parsed = parseVerdict(textOf(await instance.prompt(session.id, REVIEWER_ID, prompt, reviewer.model)))
         // One reminder only: a reviewer that cannot follow the format is a human's problem.
@@ -392,7 +394,13 @@ export class Orchestrator {
     }
     if (this.cancelled.has(runId)) return 'aborted'
     if (!parsed) {
-      await this.escalate(runId, binding, stage, 'review_failed', 'The reviewer did not return a valid verdict.')
+      await this.escalate(
+        runId,
+        binding,
+        stage,
+        'review_failed',
+        'The reviewer did not return a valid verdict.',
+      )
       return 'escalated'
     }
 
@@ -408,7 +416,9 @@ export class Orchestrator {
       sessionId,
     }
     const maxRounds = binding.budgets.maxReviewRounds ?? 2
-    const reworks = [...(stageRun.autoReviews ?? []), record].filter((entry) => entry.verdict !== 'pass').length
+    const reworks = [...(stageRun.autoReviews ?? []), record].filter(
+      (entry) => entry.verdict !== 'pass',
+    ).length
     const humanGate = binding.pipeline.find((gate) => gate.stage === stage)?.review === 'blocking'
     const action = nextReviewAction(decided.verdict, reworks, maxRounds, humanGate)
 
@@ -418,7 +428,9 @@ export class Orchestrator {
       target.stages = target.stages.map((entry) => {
         if (entry.stage !== stage) return entry
         const reviews = [...(entry.autoReviews ?? []), record]
-        return action === 'rework' ? { ...freshStage(entry), autoReviews: reviews } : { ...entry, autoReviews: reviews }
+        return action === 'rework'
+          ? { ...freshStage(entry), autoReviews: reviews }
+          : { ...entry, autoReviews: reviews }
       })
       this.audit(state, {
         kind: decided.verdict === 'pass' ? 'approval' : 'review',
@@ -512,7 +524,9 @@ export class Orchestrator {
           .filter((finding) => finding.severity !== 'minor')
           .map((finding) => `- [${finding.severity}] ${finding.problem} (${finding.evidence})`)
           .join('\n')
-        sections.push(`# Open findings from ${STAGE_TITLES[previous.stage]} (account for these)\n\n${open || unresolved.feedback}`)
+        sections.push(
+          `# Open findings from ${STAGE_TITLES[previous.stage]} (account for these)\n\n${open || unresolved.feedback}`,
+        )
       }
     }
     const repair = run.repairs.at(-1)
@@ -527,7 +541,9 @@ export class Orchestrator {
     const lastReview = run.stages.find((entry) => entry.stage === stage)?.autoReviews?.at(-1)
     if (lastReview?.verdict === 'revise') {
       const findings = lastReview.findings
-        .map((finding) => `- [${finding.severity}] ${finding.claim}: ${finding.problem} (${finding.evidence})`)
+        .map(
+          (finding) => `- [${finding.severity}] ${finding.claim}: ${finding.problem} (${finding.evidence})`,
+        )
         .join('\n')
       sections.push(
         `# Independent review feedback (round ${lastReview.round})\n\nYour previous attempt at this stage was sent back. Address every point.\n\n${lastReview.feedback}\n\n${findings}`,
@@ -611,13 +627,13 @@ export class Orchestrator {
           const fromPlugin = current.denials.some(
             (denial) =>
               denial.tool === failure.tool &&
-              failure.detail.includes(`Control Tower denied ${denial.tool} on '${denial.target}' (rule ${denial.ruleId})`),
+              failure.detail.includes(
+                `Control Tower denied ${denial.tool} on '${denial.target}' (rule ${denial.ruleId})`,
+              ),
           )
           const alreadyRecorded =
             fromPlugin ||
-            current.denials.some(
-              (denial) => denial.tool === failure.tool && denial.target === failure.target,
-            )
+            current.denials.some((denial) => denial.tool === failure.tool && denial.target === failure.target)
           if (alreadyRecorded) continue
           current.denials.push({
             at: new Date().toISOString(),
@@ -632,7 +648,9 @@ export class Orchestrator {
         current.diff = diff
         current.commands = commands
         current.flags = [
-          ...current.flags.filter((flag) => flag.kind === 'injection_suspected' || flag.kind === 'mcp_write_used'),
+          ...current.flags.filter(
+            (flag) => flag.kind === 'injection_suspected' || flag.kind === 'mcp_write_used',
+          ),
           ...flags,
         ]
         current.changedFiles = files.map((file) => file.file)
@@ -712,11 +730,18 @@ export class Orchestrator {
   /** Called by the in-repo plugin for every decision it makes, including those of subagents. */
   async recordDecision(
     sessionId: string,
-    input: { kind: AuditKind | 'fetch' | 'mcp-write' | 'pipeline'; tool: string; target: string; ruleId: string; detail: string },
+    input: {
+      kind: AuditKind | 'fetch' | 'mcp-write' | 'pipeline'
+      tool: string
+      target: string
+      ruleId: string
+      detail: string
+    },
     ancestors: string[] = [],
   ) {
     const owner =
-      [sessionId, ...ancestors].map((id) => this.sessions.get(id)).find((entry) => entry !== undefined) ?? null
+      [sessionId, ...ancestors].map((id) => this.sessions.get(id)).find((entry) => entry !== undefined) ??
+      null
     await this.store.update((state) => {
       const run = owner ? state.runs.find((entry) => entry.id === owner.runId) : undefined
       const stage = run?.stages.find((entry) => entry.stage === owner?.stage)
@@ -741,7 +766,11 @@ export class Orchestrator {
       }
       if (input.kind === 'pipeline') {
         this.audit(state, {
-          kind: input.ruleId.startsWith('HUMAN-') ? 'approval' : input.ruleId.startsWith('REVIEW-') ? 'review' : 'system',
+          kind: input.ruleId.startsWith('HUMAN-')
+            ? 'approval'
+            : input.ruleId.startsWith('REVIEW-')
+              ? 'review'
+              : 'system',
           title: `Manual session: ${input.target} ${input.ruleId.toLowerCase().replace(/-/g, ' ')}`,
           detail: input.detail,
           bindingId: null,
@@ -751,7 +780,12 @@ export class Orchestrator {
           ruleId: input.ruleId,
         })
       }
-      if (input.kind === 'deny' || input.kind === 'error' || input.kind === 'alert' || input.kind === 'mcp-write') {
+      if (
+        input.kind === 'deny' ||
+        input.kind === 'error' ||
+        input.kind === 'alert' ||
+        input.kind === 'mcp-write'
+      ) {
         this.audit(state, {
           kind: input.kind === 'mcp-write' ? 'review' : input.kind,
           title:

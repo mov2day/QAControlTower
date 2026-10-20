@@ -10,7 +10,10 @@ const readDeployed = <T>(file: string): T =>
 
 async function openRepository(page: Page) {
   await page.goto('/')
-  await page.locator('.repositories').getByRole('button', { name: /governed-shop/ }).click()
+  await page
+    .locator('.repositories')
+    .getByRole('button', { name: /governed-shop/ })
+    .click()
   await expect(page.locator('.binding-header h2')).toHaveText('governed-shop')
 }
 
@@ -22,7 +25,16 @@ test('binds a discovered repository with the default governed pipeline', async (
   await expect(header.getByText('draft')).toBeVisible()
   await expect(header.getByText('policy v0')).toBeVisible()
 
-  for (const name of ['Orchestrator', 'Research', 'Planner', 'Implementer', 'Executer', 'Verifier', 'Reviewer', 'Web reader']) {
+  for (const name of [
+    'Orchestrator',
+    'Research',
+    'Planner',
+    'Implementer',
+    'Executer',
+    'Verifier',
+    'Reviewer',
+    'Web reader',
+  ]) {
     await expect(page.locator('nav.tabs').getByRole('button', { name, exact: true })).toBeVisible()
   }
 
@@ -66,7 +78,9 @@ test('configures skills, authority and gates, and persists them', async ({ page 
   await openRepository(page)
   await expect(page.locator('.sensitive-paths').getByText('src/checkout/**')).toBeVisible()
   await expect(
-    page.getByRole('checkbox', { name: 'Require review when an existing test assertion is removed or rewritten' }),
+    page.getByRole('checkbox', {
+      name: 'Require review when an existing test assertion is removed or rewritten',
+    }),
   ).toBeChecked()
   await page.locator('nav.tabs').getByRole('button', { name: 'Implementer', exact: true }).click()
   await expect(page.getByRole('checkbox', { name: new RegExp(E2E_SKILL) })).toBeChecked()
@@ -77,7 +91,9 @@ test('configures skills, authority and gates, and persists them', async ({ page 
 test('refuses to publish until the reviewer has its own model', async ({ page }) => {
   await openRepository(page)
   await page.getByRole('button', { name: 'Publish and enforce' }).click()
-  await expect(page.getByRole('alert')).toContainText('Choose a model for the Reviewer agent', { timeout: 30_000 })
+  await expect(page.getByRole('alert')).toContainText('Choose a model for the Reviewer agent', {
+    timeout: 30_000,
+  })
   await expect(page.locator('.binding-header').getByText('draft')).toBeVisible()
 
   await page.locator('nav.tabs').getByRole('button', { name: 'Reviewer', exact: true }).click()
@@ -150,7 +166,9 @@ test('revokes a single skill, republishes, and blocks reselecting it', async ({ 
 
   page.once('dialog', (dialog) => dialog.accept('Reviewed and re-approved by QA'))
   await governance.getByRole('button', { name: `Restore ${E2E_SKILL}` }).click()
-  await expect(page.locator('.audit').getByText(`Skill ${E2E_SKILL} restored for governed-shop`)).toBeVisible()
+  await expect(
+    page.locator('.audit').getByText(`Skill ${E2E_SKILL} restored for governed-shop`),
+  ).toBeVisible()
   // Restoring does not re-enable anything until it is selected and published again.
   await expect(page.locator('.binding-header').getByText('policy v2')).toBeVisible()
   await expect(checkbox).toBeEnabled()

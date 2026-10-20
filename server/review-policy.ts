@@ -9,8 +9,10 @@ export interface ChangedFile {
   patch: string
 }
 
-const TEST_FILE = /(^|\/)(tests?|__tests__|e2e|specs?)\/|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]+\.py$|_test\.(py|go)$/
-const ASSERTION = /\b(expect|assert\w*|should)\b|\.(to\w+|not\.to\w+)\(|\bt\.(is|deepEqual|truthy|falsy|throws)\(/
+const TEST_FILE =
+  /(^|\/)(tests?|__tests__|e2e|specs?)\/|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]+\.py$|_test\.(py|go)$/
+const ASSERTION =
+  /\b(expect|assert\w*|should)\b|\.(to\w+|not\.to\w+)\(|\bt\.(is|deepEqual|truthy|falsy|throws)\(/
 
 /** Same glob semantics as the in-repo plugin: ** crosses separators, * does not. */
 export function matchGlob(pattern: string, value: string): boolean {

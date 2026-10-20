@@ -4,7 +4,15 @@ import { AgentEditor } from './components/AgentEditor'
 import { EffectivePermissions } from './components/EffectivePermissions'
 import { McpAccessPanel } from './components/McpAccessPanel'
 import { RunTimeline } from './components/RunTimeline'
-import { STAGES, type Binding, type ProviderModel, type Repository, type SkillRef, type Stage, type TowerState } from './types'
+import {
+  STAGES,
+  type Binding,
+  type ProviderModel,
+  type Repository,
+  type SkillRef,
+  type Stage,
+  type TowerState,
+} from './types'
 
 const EMPTY: TowerState = {
   bindings: [],
@@ -43,15 +51,24 @@ export default function App() {
 
   useEffect(() => {
     void refresh()
-    void api.repositories().then(setRepositories).catch(() => undefined)
+    void api
+      .repositories()
+      .then(setRepositories)
+      .catch(() => undefined)
     const timer = setInterval(refresh, 2000)
     return () => clearInterval(timer)
   }, [refresh])
 
   useEffect(() => {
     if (!binding) return
-    void api.skills(binding.repositoryPath).then(setSkills).catch(() => setSkills([]))
-    void api.models(binding.repositoryPath).then(setModels).catch(() => setModels([]))
+    void api
+      .skills(binding.repositoryPath)
+      .then(setSkills)
+      .catch(() => setSkills([]))
+    void api
+      .models(binding.repositoryPath)
+      .then(setModels)
+      .catch(() => setModels([]))
   }, [binding?.repositoryPath])
 
   const guard = async (label: string, action: () => Promise<unknown>) => {
@@ -78,9 +95,7 @@ export default function App() {
     // Applied locally first so the next edit builds on this one, not on stale server state.
     setState((current) => ({
       ...current,
-      bindings: current.bindings.map((entry) =>
-        entry.id === binding.id ? { ...entry, ...changes } : entry,
-      ),
+      bindings: current.bindings.map((entry) => (entry.id === binding.id ? { ...entry, ...changes } : entry)),
     }))
     return guard('save', () => {
       pendingSaves.current += 1
@@ -97,8 +112,7 @@ export default function App() {
 
   const runs = state.runs.filter((run) => run.bindingId === bindingId)
   const deployment = binding?.lastDeployment ?? null
-  const stale =
-    deployment !== null && (deployment.compilerVersion ?? 1) < (state.compilerVersion ?? 1)
+  const stale = deployment !== null && (deployment.compilerVersion ?? 1) < (state.compilerVersion ?? 1)
   const canRun = binding?.status === 'published' && deployment?.verification.ok === true && !stale
   const reviewPolicy = binding?.reviewPolicy ?? { assertionChanges: true, sensitivePaths: [] }
   const revokedSkills = binding?.revokedSkills ?? []
@@ -312,8 +326,8 @@ export default function App() {
               <section className="panel">
                 <h3>Review policy</h3>
                 <p className="hint">
-                  These triggers pause the run for a human even when the stage gate is off. They are
-                  detected from the diff, not from what the agent says it did.
+                  These triggers pause the run for a human even when the stage gate is off. They are detected
+                  from the diff, not from what the agent says it did.
                 </p>
                 <label className="inline">
                   <input
@@ -350,7 +364,9 @@ export default function App() {
                             patch({
                               reviewPolicy: {
                                 ...reviewPolicy,
-                                sensitivePaths: reviewPolicy.sensitivePaths.filter((item) => item !== pattern),
+                                sensitivePaths: reviewPolicy.sensitivePaths.filter(
+                                  (item) => item !== pattern,
+                                ),
                               },
                             })
                           }
@@ -366,8 +382,8 @@ export default function App() {
               <section className="panel skill-governance">
                 <h3>Skill governance</h3>
                 <p className="hint">
-                  Revoking a skill denies it to every agent and republishes immediately. Restoring it
-                  takes a separate selection and publish.
+                  Revoking a skill denies it to every agent and republishes immediately. Restoring it takes a
+                  separate selection and publish.
                 </p>
                 <ul>
                   {governedSkills.map((skill) => {
@@ -382,7 +398,9 @@ export default function App() {
                               type="button"
                               disabled={busy !== null || binding.status === 'revoked'}
                               onClick={() => {
-                                const reason = window.prompt(`Reason for restoring ${skill.id} (8+ characters):`)
+                                const reason = window.prompt(
+                                  `Reason for restoring ${skill.id} (8+ characters):`,
+                                )
                                 if (reason && reason.trim().length >= 8) {
                                   void guard('restore-skill', () =>
                                     api.restoreSkill(binding.id, skill.id, reason.trim()),
@@ -450,9 +468,7 @@ export default function App() {
                       models={models}
                       onChange={(next) =>
                         patch({
-                          agents: binding.agents.map((entry) =>
-                            entry.id === next.id ? next : entry,
-                          ),
+                          agents: binding.agents.map((entry) => (entry.id === next.id ? next : entry)),
                         })
                       }
                     />
@@ -489,14 +505,12 @@ export default function App() {
                 <h3>Run a task</h3>
                 {stale && binding.status === 'published' && (
                   <p className="banner warn">
-                    This repository runs a policy compiled by an older Tower. Publish again to
-                    apply current protections before starting a run.
+                    This repository runs a policy compiled by an older Tower. Publish again to apply current
+                    protections before starting a run.
                   </p>
                 )}
                 {!canRun && !stale && (
-                  <p className="hint">
-                    Publish the binding and pass verification before starting a run.
-                  </p>
+                  <p className="hint">Publish the binding and pass verification before starting a run.</p>
                 )}
                 <div className="row">
                   <input

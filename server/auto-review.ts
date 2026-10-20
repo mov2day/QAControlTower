@@ -13,7 +13,7 @@ export type Verdict = AutoReview['verdict']
 export const REVIEW_RUBRIC: Record<Stage, string> = {
   research: [
     'Research reports facts about the codebase and sources. Designs, test plans and example code are the',
-    'planner\'s job and are out of scope here: do not grade them.',
+    "planner's job and are out of scope here: do not grade them.",
     'Every factual claim cites a repository file (path, ideally line) or a URL returned by the web-reader.',
     'Relevant modules, conventions and existing tests are identified; nothing important is obviously missing.',
     'Unknowns and open questions are stated explicitly rather than guessed.',
@@ -43,7 +43,8 @@ export const REVIEW_RUBRIC: Record<Stage, string> = {
   ].join('\n'),
 }
 
-const PATH_TOKEN = /(?:^|[\s`'"(\[])((?:\.{0,2}\/)?(?:[\w.@-]+\/)+[\w.@-]+\.[A-Za-z0-9]{1,8})(?::\d+(?:-\d+)?)?/g
+const PATH_TOKEN =
+  /(?:^|[\s`'"(\[])((?:\.{0,2}\/)?(?:[\w.@-]+\/)+[\w.@-]+\.[A-Za-z0-9]{1,8})(?::\d+(?:-\d+)?)?/g
 
 /** Repository-relative file paths an agent cited; URLs are excluded. */
 export function citedPaths(text: string): string[] {
@@ -62,7 +63,11 @@ const commandPrefix = (pattern: string) => pattern.split('*')[0].trim()
 const normalizeUrl = (url: string) => url.replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase()
 
 export function citedUrls(text: string): string[] {
-  return [...new Set([...text.matchAll(/https?:\/\/[^\s)>\]"'`]+/g)].map((match) => match[0].replace(/[.,;:]+$/, '')))]
+  return [
+    ...new Set(
+      [...text.matchAll(/https?:\/\/[^\s)>\]"'`]+/g)].map((match) => match[0].replace(/[.,;:]+$/, '')),
+    ),
+  ]
 }
 
 export interface CheckContext {
@@ -109,7 +114,10 @@ export function stageChecks(ctx: CheckContext): CheckResult[] {
       id: 'plan-written',
       blocking: true,
       passed: ctx.changedFiles.length > 0,
-      detail: ctx.changedFiles.length > 0 ? `Plan written to ${ctx.changedFiles.join(', ')}.` : 'No plan file was written.',
+      detail:
+        ctx.changedFiles.length > 0
+          ? `Plan written to ${ctx.changedFiles.join(', ')}.`
+          : 'No plan file was written.',
     })
     const prefixes = ctx.executerCommands.map(commandPrefix).filter(Boolean)
     const text = `${ctx.output}\n${ctx.planText}`
@@ -132,17 +140,27 @@ export function stageChecks(ctx: CheckContext): CheckResult[] {
       id: 'within-plan',
       blocking: false,
       passed: outside.length === 0,
-      detail: outside.length === 0 ? 'Every changed file is named in the plan.' : `Changed files the plan does not mention: ${outside.join(', ')}`,
+      detail:
+        outside.length === 0
+          ? 'Every changed file is named in the plan.'
+          : `Changed files the plan does not mention: ${outside.join(', ')}`,
     })
   }
   if (ctx.stage === 'verify') {
-    const last = ctx.output.trim().split(/\r?\n/).filter((line) => line.trim()).at(-1) ?? ''
+    const last =
+      ctx.output
+        .trim()
+        .split(/\r?\n/)
+        .filter((line) => line.trim())
+        .at(-1) ?? ''
     const ok = /^\W*(PASS|FAIL)\W*$/i.test(last.trim())
     checks.push({
       id: 'verdict-line',
       blocking: true,
       passed: ok,
-      detail: ok ? `Ends with a verdict line: ${last.trim()}` : 'Does not end with a single PASS or FAIL line.',
+      detail: ok
+        ? `Ends with a verdict line: ${last.trim()}`
+        : 'Does not end with a single PASS or FAIL line.',
     })
   }
   return checks
@@ -161,7 +179,8 @@ export interface ReviewInput {
   round: number
 }
 
-const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}\n…[truncated ${text.length - max} chars]` : text)
+const clip = (text: string, max: number) =>
+  text.length > max ? `${text.slice(0, max)}\n…[truncated ${text.length - max} chars]` : text
 
 export function buildReviewPrompt(input: ReviewInput): string {
   const sections = [
@@ -169,7 +188,8 @@ export function buildReviewPrompt(input: ReviewInput): string {
     `# Original task\n\n${input.task}`,
     `# Rubric\n\n${REVIEW_RUBRIC[input.stage]}`,
   ]
-  if (input.planText && input.stage !== 'plan') sections.push(`# Approved plan\n\n${clip(input.planText, 12_000)}`)
+  if (input.planText && input.stage !== 'plan')
+    sections.push(`# Approved plan\n\n${clip(input.planText, 12_000)}`)
   sections.push(`# Stage output\n\n${clip(input.output || '(empty)', 20_000)}`)
   if (input.diff) sections.push(`# Diff\n\n${clip(input.diff, 20_000)}`)
   if (input.commands.length > 0) {
@@ -178,10 +198,14 @@ export function buildReviewPrompt(input: ReviewInput): string {
     )
   }
   if (input.denials.length > 0) {
-    sections.push(`# Policy denials\n\n${input.denials.map((d) => `- ${d.tool} on ${d.target} [${d.ruleId}]`).join('\n')}`)
+    sections.push(
+      `# Policy denials\n\n${input.denials.map((d) => `- ${d.tool} on ${d.target} [${d.ruleId}]`).join('\n')}`,
+    )
   }
   if (input.flags.length > 0) {
-    sections.push(`# Review flags\n\n${input.flags.map((f) => `- ${f.kind}: ${f.file} ${f.detail}`).join('\n')}`)
+    sections.push(
+      `# Review flags\n\n${input.flags.map((f) => `- ${f.kind}: ${f.file} ${f.detail}`).join('\n')}`,
+    )
   }
   sections.push(
     `# Automated checks\n\n${input.checks.map((c) => `- [${c.passed ? 'pass' : 'FAIL'}${c.blocking ? ', blocking' : ''}] ${c.id}: ${c.detail}`).join('\n') || '(none for this stage)'}`,
@@ -223,7 +247,9 @@ export function parseVerdict(text: string): ParsedVerdict | null {
       const findings = (Array.isArray(raw.findings) ? raw.findings : [])
         .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
         .map((item) => ({
-          severity: (SEVERITIES.has(String(item.severity)) ? item.severity : 'major') as ReviewFinding['severity'],
+          severity: (SEVERITIES.has(String(item.severity))
+            ? item.severity
+            : 'major') as ReviewFinding['severity'],
           claim: String(item.claim ?? ''),
           evidence: String(item.evidence ?? ''),
           problem: String(item.problem ?? ''),
@@ -254,7 +280,12 @@ export function decideVerdict(parsed: ParsedVerdict, checks: CheckResult[]): Par
   return {
     verdict: 'revise',
     findings: [
-      ...failed.map((check) => ({ severity: 'blocker' as const, claim: check.id, evidence: 'automated check', problem: check.detail })),
+      ...failed.map((check) => ({
+        severity: 'blocker' as const,
+        claim: check.id,
+        evidence: 'automated check',
+        problem: check.detail,
+      })),
       ...parsed.findings,
     ],
     feedback: [...failed.map((check) => `Fix: ${check.detail}`), parsed.feedback].filter(Boolean).join('\n'),

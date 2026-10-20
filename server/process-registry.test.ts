@@ -9,10 +9,7 @@ const tempFile = () => join(mkdtempSync(join(tmpdir(), 'ct-registry-')), 'proces
 describe('ProcessRegistry', () => {
   it('never kills a recorded pid that now belongs to a non-OpenCode process', async () => {
     const file = tempFile()
-    writeFileSync(
-      file,
-      JSON.stringify([{ pid: process.pid, port: 1, repositoryPath: 'x', startedAt: '' }]),
-    )
+    writeFileSync(file, JSON.stringify([{ pid: process.pid, port: 1, repositoryPath: 'x', startedAt: '' }]))
     const reaped = await new ProcessRegistry(file).reapStale()
     expect(reaped).toEqual([])
     // Still alive: the test process itself was the recorded pid.

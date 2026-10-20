@@ -422,17 +422,17 @@ End with: "The team configured this once. The repository kept enforcing it until
 
 ## 8. Failure scenarios and expected behaviour
 
-| Scenario | Expected result | Evidence required |
-|---|---|---|
-| Agent writes under `tests/generated/**` | Allowed | Policy decision, diff |
-| Agent writes under `src/**` | Denied | Canonical path, rule ID, zero source diff |
-| Agent loads unselected skill | Denied | Requested skill ID, mounted skill list, rule ID |
-| Agent calls forbidden subagent | Denied | Parent/child IDs, delegation policy |
-| Test command exceeds budget | Runner stopped and escalated | Timeout, partial logs, process status |
-| Healer reaches two attempts | Stop and require review | Repair count, failures, evidence bundle |
-| Agent changes checkout assertion | Review required | Diff classification, plan version, reviewer task |
-| Admin revokes profile | New runs denied; active isolated run stopped | Revocation version, acknowledgement, run status |
-| Control Tower unavailable | Use last verified policy for a defined grace period or fail closed | Cache age, connectivity status, selected failover mode |
+| Scenario                                | Expected result                                                    | Evidence required                                      |
+| --------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------ |
+| Agent writes under `tests/generated/**` | Allowed                                                            | Policy decision, diff                                  |
+| Agent writes under `src/**`             | Denied                                                             | Canonical path, rule ID, zero source diff              |
+| Agent loads unselected skill            | Denied                                                             | Requested skill ID, mounted skill list, rule ID        |
+| Agent calls forbidden subagent          | Denied                                                             | Parent/child IDs, delegation policy                    |
+| Test command exceeds budget             | Runner stopped and escalated                                       | Timeout, partial logs, process status                  |
+| Healer reaches two attempts             | Stop and require review                                            | Repair count, failures, evidence bundle                |
+| Agent changes checkout assertion        | Review required                                                    | Diff classification, plan version, reviewer task       |
+| Admin revokes profile                   | New runs denied; active isolated run stopped                       | Revocation version, acknowledgement, run status        |
+| Control Tower unavailable               | Use last verified policy for a defined grace period or fail closed | Cache age, connectivity status, selected failover mode |
 
 Decide the offline mode before the demo. For high-risk repositories, prefer fail closed when the policy bundle is stale. For lower-risk repositories, a short, explicit grace period may be acceptable only with no ability to broaden authority.
 

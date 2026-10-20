@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Binding } from '../src/types.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
-import { compileConfig, compilePluginPolicy, effectiveBinding, mcpToolKeys, validateCompiledConfig } from './compile.js'
+import {
+  compileConfig,
+  compilePluginPolicy,
+  effectiveBinding,
+  mcpToolKeys,
+  validateCompiledConfig,
+} from './compile.js'
 import { mcpReaderId, mcpToolKey } from './mcp.js'
 
 const binding = (overrides: Partial<Binding> = {}): Binding => ({
@@ -40,7 +46,9 @@ const permissionOf = (config: ReturnType<typeof compileConfig>, id: string) =>
 
 describe('MCP naming', () => {
   it('matches the tool ids OpenCode produced in the spike', () => {
-    expect(mcpToolKey('ariaAndroidQa', 'analyze_android_compose_repo')).toBe('ariaAndroidQa_analyze_android_compose_repo')
+    expect(mcpToolKey('ariaAndroidQa', 'analyze_android_compose_repo')).toBe(
+      'ariaAndroidQa_analyze_android_compose_repo',
+    )
   })
 
   it('derives a valid agent id for the reader', () => {
@@ -64,7 +72,11 @@ describe('MCP readers', () => {
 
   it('lets only granted stages delegate to the reader', () => {
     const config = compileConfig(binding())
-    expect(permissionOf(config, 'research').task).toEqual({ '*': 'deny', 'web-reader': 'allow', 'mcp-aria-android-qa': 'allow' })
+    expect(permissionOf(config, 'research').task).toEqual({
+      '*': 'deny',
+      'web-reader': 'allow',
+      'mcp-aria-android-qa': 'allow',
+    })
     expect(permissionOf(config, 'planner').task).toEqual({ '*': 'deny', 'mcp-aria-android-qa': 'allow' })
     expect(permissionOf(config, 'implementer').task).toBe('deny')
   })
@@ -77,7 +89,9 @@ describe('MCP readers', () => {
   it('validates with the granted MCP keys and rejects stray ones', () => {
     const config = compileConfig(binding())
     expect(validateCompiledConfig(config, mcpToolKeys(binding()))).toEqual([])
-    expect(validateCompiledConfig(config).join()).toMatch(/unknown permission key "ariaAndroidQa_create_ticket"/)
+    expect(validateCompiledConfig(config).join()).toMatch(
+      /unknown permission key "ariaAndroidQa_create_ticket"/,
+    )
   })
 
   it('lists write tools for the plugin and adds no reader without grants', () => {

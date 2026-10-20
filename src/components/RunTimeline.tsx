@@ -40,11 +40,13 @@ function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onRe
                   Round {review.round}: {review.verdict}
                 </strong>{' '}
                 <span className="meta">{review.model}</span>
-                {review.checks.filter((check) => !check.passed).map((check) => (
-                  <p key={check.id} className="hint">
-                    check {check.id}: {check.detail}
-                  </p>
-                ))}
+                {review.checks
+                  .filter((check) => !check.passed)
+                  .map((check) => (
+                    <p key={check.id} className="hint">
+                      check {check.id}: {check.detail}
+                    </p>
+                  ))}
                 {review.findings.length > 0 && (
                   <ul>
                     {review.findings.map((finding, index) => (
@@ -136,18 +138,10 @@ function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onRe
             onChange={(event) => setNote(event.target.value)}
           />
           <div className="row">
-            <button
-              type="button"
-              className="primary"
-              onClick={() => onReview(stage.stage, 'approved', note)}
-            >
+            <button type="button" className="primary" onClick={() => onReview(stage.stage, 'approved', note)}>
               Approve and continue
             </button>
-            <button
-              type="button"
-              className="danger"
-              onClick={() => onReview(stage.stage, 'rejected', note)}
-            >
+            <button type="button" className="danger" onClick={() => onReview(stage.stage, 'rejected', note)}>
               Reject and stop
             </button>
           </div>
