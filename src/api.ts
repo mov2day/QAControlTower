@@ -54,9 +54,27 @@ export const setToken = (token: string | null) => {
 
 export class AuthError extends Error {}
 
+/** The browser could not talk to the API at all (not running, blocked, or an origin it refuses). */
+export class NetworkError extends Error {}
+
+export const networkMessage = (origin: string, base: string) =>
+  `Cannot reach the Control Tower API at ${base || origin}. Check that it is running, and that this page is open at ` +
+  `${origin.includes('5173') ? origin : 'http://localhost:5173'} (the API only accepts pages from its allowed origins; ` +
+  `add yours with CT_ALLOWED_ORIGINS).`
+
+/** fetch that turns the browser's opaque "Failed to fetch" into something a person can act on. */
+async function request(input: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init)
+  } catch (error) {
+    if (error instanceof TypeError) throw new NetworkError(networkMessage(location.origin, BASE))
+    throw error
+  }
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken()
-  const response = await fetch(`${BASE}${path}`, {
+  const response = await request(`${BASE}${path}`, {
     ...init,
     headers: {
       'content-type': 'application/json',
@@ -74,7 +92,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 /** Authenticated download: a plain link cannot carry the bearer token. */
 export async function downloadFile(path: string, filename: string) {
   const token = getToken()
-  const response = await fetch(`${BASE}${path}`, {
+  const response = await request(`${BASE}${path}`, {
     headers: token ? { authorization: `Bearer ${token}` } : {},
   })
   if (response.status === 401) throw new AuthError('Authentication required.')

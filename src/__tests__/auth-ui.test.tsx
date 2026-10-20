@@ -111,6 +111,26 @@ describe('sign-in', () => {
   })
 })
 
+describe('sign-in when the API cannot be reached', () => {
+  it('explains what to check instead of the browser’s “Failed to fetch”', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      }),
+    )
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(await screen.findByLabelText('API token'), 'ct_whatever')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Cannot reach the Control Tower API')
+    expect(alert).toHaveTextContent('http://localhost:5173')
+    expect(alert).toHaveTextContent('CT_ALLOWED_ORIGINS')
+    expect(alert).not.toHaveTextContent('Failed to fetch')
+  })
+})
+
 describe('AuditIntegrity', () => {
   const verify = (ok: boolean) => () => ({
     body: { ok, checked: 4, unchained: 0, problems: ok ? [] : ['evt_1: content does not match its hash'] },
