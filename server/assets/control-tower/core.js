@@ -374,3 +374,109 @@ export function policyTrust(policy, secret, now) {
   if (graceUntil !== null && now <= graceUntil) return { state: "grace", graceUntil: bundle.graceUntil }
   return { state: "expired", expiredAt: bundle.expiresAt }
 }
+
+/** Tools the plugin gates itself; anything else is an MCP tool injected by an MCP server. */
+export const BUILT_IN_TOOLS = new Set([
+  "invalid", "question", "bash", "read", "glob", "grep", "list", "edit", "write", "patch",
+  "multiedit", "apply_patch", "task", "webfetch", "websearch", "todowrite", "todoread",
+  "skill", "lsp", "codesearch", "batch", "plan_enter", "plan_exit",
+])
+
+/**
+ * The stateless part of the plugin's decision for one tool call: may this agent do this, and
+ * under which rule? Shared by the live plugin and the Tower's policy dry-run so they cannot
+ * disagree. Pipeline ordering and gates depend on session state and stay in the plugin.
+ *
+ * Returns { allowed, ruleId, target, detail, report? }, where report is the evidence the plugin
+ * should record for an allowed call.
+ */
+export function evaluateToolCall(policy, rules, root, tool, args) {
+  args = args || {}
+  const refuse = (target, ruleId, detail) => ({ allowed: false, target, ruleId, detail })
+  const permit = (target, ruleId, detail, report) => ({ allowed: true, target, ruleId, detail, report })
+
+  if (!BUILT_IN_TOOLS.has(tool)) {
+    if (rules.role !== "mcp-reader" || !(rules.mcpTools || []).includes(tool)) {
+      return refuse(tool, "MCP-READER-ONLY", "MCP tools are reachable only through the quarantined reader granted this tool.")
+    }
+    const write = (policy.mcpWriteTools || []).includes(tool)
+    return permit(tool, write ? "MCP-WRITE" : "MCP-READ", write ? "MCP write tool used; the stage requires human review." : "MCP read tool used.", {
+      kind: write ? "mcp-write" : "allow",
+      ruleId: write ? "MCP-WRITE" : "MCP-READ",
+      detail: write ? "MCP write tool used; the stage requires human review." : "MCP read tool used.",
+    })
+  }
+
+  if (tool === "apply_patch") {
+    const targets = patchTargets(args.patchText || args.patch)
+    if (targets.length === 0) return refuse("(unparseable patch)", "PATCH-UNREADABLE", "Patch targets could not be determined.")
+    for (const target of targets) {
+      const { rel, inside, absolute } = toRelative(root, target)
+      if (!inside) return refuse(absolute, "PATH-OUTSIDE-REPOSITORY", "Writes are confined to the repository.")
+      const { decision, rule } = decide(rules.edit, rel, matchPath)
+      if (decision !== "allow") return refuse(rel, rule, "Path is not in the agent's edit allowlist.")
+    }
+    return permit(targets.join(", "), "PATCH-ALLOWED", "Patch permitted.", { kind: "allow", ruleId: "PATCH-ALLOWED", detail: "Patch permitted." })
+  }
+
+  if (tool === "edit" || tool === "write" || tool === "patch" || tool === "multiedit") {
+    const { rel, inside, absolute } = toRelative(root, args.filePath || args.path || "")
+    if (!inside) return refuse(absolute, "PATH-OUTSIDE-REPOSITORY", "Writes are confined to the repository.")
+    const { decision, rule } = decide(rules.edit, rel, matchPath)
+    if (decision !== "allow") return refuse(rel, rule, "Path is not in the agent's edit allowlist.")
+    return permit(rel, rule, "Edit permitted.", { kind: "allow", ruleId: rule, detail: "Edit permitted." })
+  }
+
+  if (tool === "read") {
+    const { rel, inside, absolute } = toRelative(root, args.filePath || args.path || "")
+    const subject = inside ? rel : absolute.replace(/\\/g, "/")
+    if (!inside) {
+      const allowed = (rules.externalDirectories || []).some((dir) =>
+        matchPath(dir.replace(/\\/g, "/").replace(/\/?$/, "/**"), subject),
+      )
+      if (!allowed) return refuse(subject, "EXTERNAL-DIRECTORY-DENIED", "Path is outside the repository.")
+      return permit(subject, "EXTERNAL-DIRECTORY-ALLOWED", "External directory read permitted.")
+    }
+    const { decision, rule } = decide(rules.read, rel, matchPath)
+    if (decision !== "allow") return refuse(rel, rule, "Path is not readable by this agent.")
+    return permit(rel, rule, "Read permitted.")
+  }
+
+  if (tool === "bash") {
+    const command = args.command || ""
+    const { decision, rule } = decide(rules.bash, command, matchCommand)
+    if (decision !== "allow") return refuse(command, rule, "Command is not on the agent's allowlist.")
+    return permit(command, rule, "Command permitted.", { kind: "allow", ruleId: rule, detail: "Command permitted." })
+  }
+
+  if (tool === "webfetch" || tool === "websearch") {
+    if (rules.role !== "web-reader") {
+      return refuse(args.url || args.query || "", "WEB-READER-ONLY", "Only the quarantined web-reader may access the web.")
+    }
+    if (tool === "websearch") return permit(args.query || "", "WEB-READER", "Search permitted for the web-reader.")
+    const url = args.url || ""
+    const { decision, rule } = decide(rules.webfetch, url, matchCommand)
+    if (decision !== "allow") return refuse(url, rule, "Network destination is not allowed.")
+    return permit(url, rule, "Fetch permitted.", { kind: "fetch", ruleId: rule, detail: "Fetched by web-reader." })
+  }
+
+  if (tool === "task") {
+    const child = args.subagent_type || args.agent || ""
+    if (!rules.delegation.enabled) return refuse(child, "DELEGATION-DISABLED", "This agent may not delegate.")
+    if (!rules.delegation.allowedAgents.includes(child)) {
+      return refuse(child, "DELEGATION-NOT-ALLOWED", "Target agent is not in the allowlist.")
+    }
+    return permit(child, "DELEGATION-ALLOWED", "Delegation permitted.")
+  }
+
+  if (tool === "skill") {
+    const name = args.name || ""
+    if ((policy.revokedSkills || []).includes(name)) {
+      return refuse(name, "SKILL-REVOKED", "Skill has been revoked for this repository.")
+    }
+    if (!rules.skills.includes(name)) return refuse(name, "SKILL-NOT-SELECTED", "Skill is not selected for this agent.")
+    return permit(name, "SKILL-ALLOWED", "Skill loaded.", { kind: "allow", ruleId: "SKILL-ALLOWED", detail: "Skill loaded." })
+  }
+
+  return permit(tool, "NOT-PLUGIN-GATED", "The plugin does not gate this tool; OpenCode's own permission applies.")
+}

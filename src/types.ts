@@ -514,3 +514,12 @@ export interface GovernanceTemplate {
   description: string
   defaults: { testPath: string; command: string; stagingHost: string }
 }
+
+export interface ProbeResult {
+  allowed: boolean
+  layer: 'organisation' | 'binding' | 'opencode' | 'plugin' | 'allowed'
+  ruleId: string
+  detail: string
+  target: string
+  note?: string
+}

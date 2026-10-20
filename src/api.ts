@@ -4,6 +4,7 @@ import type {
   GovernanceTemplate,
   InstructionVersion,
   PolicyFileStatus,
+  ProbeResult,
   OrgPolicy,
   Principal,
   Role,
@@ -78,6 +79,8 @@ export async function downloadFile(path: string, filename: string) {
 }
 
 export const api = {
+  probe: (bindingId: string, request: { agentId: string; tool: string; target: string }) =>
+    call<ProbeResult>(`/api/bindings/${bindingId}/probe`, { method: 'POST', body: JSON.stringify(request) }),
   templates: () => call<GovernanceTemplate[]>('/api/templates'),
   applyTemplate: (bindingId: string, template: string, params: GovernanceTemplate['defaults']) =>
     call<Binding>(`/api/bindings/${bindingId}/apply-template`, {

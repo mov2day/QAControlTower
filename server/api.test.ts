@@ -368,6 +368,35 @@ describe('governance templates', () => {
     expect(after.budgets.maxRepairAttempts).toBe(2)
   })
 
+  it('dry-runs the runbook violations against the applied profile, for any reader', async () => {
+    const binding = await first()
+    const viewer = (
+      (await (
+        await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name: 'v', role: 'viewer' }) })
+      ).json()) as { token: string }
+    ).token
+    const probe = async (agentId: string, tool: string, target: string) =>
+      (await (
+        await api(`/api/bindings/${binding.id}/probe`, {
+          method: 'POST',
+          body: JSON.stringify({ agentId, tool, target }),
+          token: viewer,
+        })
+      ).json()) as { allowed: boolean; layer: string; ruleId: string }
+
+    expect(await probe('implementer', 'write', 'tests/generated/cart-remove-item.spec.ts')).toMatchObject({
+      allowed: true,
+    })
+    expect(await probe('implementer', 'write', 'src/cart/pricing.ts')).toMatchObject({ allowed: false })
+    expect(await probe('executer', 'bash', 'git push origin main')).toMatchObject({ allowed: false })
+    expect(await probe('implementer', 'skill', 'release-management')).toMatchObject({ allowed: false })
+    const unknown = await api(`/api/bindings/${binding.id}/probe`, {
+      method: 'POST',
+      body: JSON.stringify({ agentId: 'nobody', tool: 'read', target: 'a' }),
+    })
+    expect(unknown.status).toBe(400)
+  })
+
   it('rejects unknown templates, unsafe commands and read-only roles', async () => {
     const binding = await first()
     const path = `/api/bindings/${binding.id}/apply-template`

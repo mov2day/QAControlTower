@@ -13,14 +13,11 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import {
   buildManualReviewPrompt,
-  decide,
   detectInjection,
+  evaluateToolCall,
   extractTaskResult,
   freshPipelineState,
-  matchCommand,
-  matchPath,
   nextStepHint,
-  patchTargets,
   pipelineDecision,
   policyTrust,
   recordHumanDecision,
@@ -28,7 +25,6 @@ import {
   recordStageRun,
   resolveStage,
   sanitizeUntrusted,
-  toRelative,
 } from "../control-tower/core.js"
 
 const POLICY_FILE = "control-tower.policy.json"
@@ -40,13 +36,6 @@ function loadPolicy(root) {
 
 // The only export: OpenCode invokes every export of this file as a plugin.
 const READER_ROLES = new Set(["web-reader", "mcp-reader"])
-
-/** Anything else is an MCP tool injected by an MCP server. */
-const BUILT_IN_TOOLS = new Set([
-  "invalid", "question", "bash", "read", "glob", "grep", "list", "edit", "write", "patch",
-  "multiedit", "apply_patch", "task", "webfetch", "websearch", "todowrite", "todoread",
-  "skill", "lsp", "codesearch", "batch", "plan_enter", "plan_exit",
-])
 
 export const ControlTowerPlugin = async ({ worktree, directory }) => {
   const root = resolve(worktree || directory)
@@ -240,132 +229,27 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
       const args = output.args || {}
       const tool = input.tool
 
-      if (!BUILT_IN_TOOLS.has(tool)) {
-        if (rules.role !== "mcp-reader" || !(rules.mcpTools || []).includes(tool)) {
-          deny(sessionID, tool, tool, "MCP-READER-ONLY", "MCP tools are reachable only through the quarantined reader granted this tool.")
-        }
-        const write = (policy.mcpWriteTools || []).includes(tool)
-        report({
-          sessionID,
-          kind: write ? "mcp-write" : "allow",
-          tool,
-          target: tool,
-          ruleId: write ? "MCP-WRITE" : "MCP-READ",
-          detail: write ? "MCP write tool used; the stage requires human review." : "MCP read tool used.",
-        })
-        return
+      // Everything stateless is decided by one shared function (also used by the Tower's dry-run).
+      const verdict = evaluateToolCall(policy, rules, root, tool, args)
+      if (!verdict.allowed) deny(sessionID, tool, verdict.target, verdict.ruleId, verdict.detail)
+      if (verdict.report) report({ sessionID, tool, target: verdict.target, ...verdict.report })
+
+      if (tool === "webfetch" && output.args) {
+        // Raw HTML lets the sanitizer see and drop hidden elements before conversion hides them.
+        output.args.format = "html"
       }
 
-      if (tool === "apply_patch") {
-        const targets = patchTargets(args.patchText || args.patch)
-        if (targets.length === 0) {
-          deny(sessionID, tool, "(unparseable patch)", "PATCH-UNREADABLE", "Patch targets could not be determined.")
-        }
-        for (const target of targets) {
-          const { rel, inside, absolute } = toRelative(root, target)
-          if (!inside) {
-            deny(sessionID, tool, absolute, "PATH-OUTSIDE-REPOSITORY", "Writes are confined to the repository.")
-          }
-          const { decision, rule } = decide(rules.edit, rel, matchPath)
-          if (decision !== "allow") {
-            deny(sessionID, tool, rel, rule, "Path is not in the agent's edit allowlist.")
-          }
-        }
-        report({ sessionID, kind: "allow", tool, target: targets.join(", "), ruleId: "PATCH-ALLOWED", detail: "Patch permitted." })
-        return
-      }
-
-      if (tool === "edit" || tool === "write" || tool === "patch" || tool === "multiedit") {
-        const target = args.filePath || args.path || ""
-        const { rel, inside, absolute } = toRelative(root, target)
-        if (!inside) {
-          deny(sessionID, tool, absolute, "PATH-OUTSIDE-REPOSITORY", "Writes are confined to the repository.")
-        }
-        const { decision, rule } = decide(rules.edit, rel, matchPath)
-        if (decision !== "allow") {
-          deny(sessionID, tool, rel, rule, "Path is not in the agent's edit allowlist.")
-        }
-        report({ sessionID, kind: "allow", tool, target: rel, ruleId: rule, detail: "Edit permitted." })
-        return
-      }
-
-      if (tool === "read") {
-        const target = args.filePath || args.path || ""
-        const { rel, inside, absolute } = toRelative(root, target)
-        const subject = inside ? rel : absolute.replace(/\\/g, "/")
-        if (!inside) {
-          const allowed = (rules.externalDirectories || []).some((dir) =>
-            matchPath(dir.replace(/\\/g, "/").replace(/\/?$/, "/**"), subject),
-          )
-          if (!allowed) {
-            deny(sessionID, tool, subject, "EXTERNAL-DIRECTORY-DENIED", "Path is outside the repository.")
-          }
-          return
-        }
-        const { decision, rule } = decide(rules.read, rel, matchPath)
-        if (decision !== "allow") {
-          deny(sessionID, tool, rel, rule, "Path is not readable by this agent.")
-        }
-        return
-      }
-
-      if (tool === "bash") {
-        const command = args.command || ""
-        const { decision, rule } = decide(rules.bash, command, matchCommand)
-        if (decision !== "allow") {
-          deny(sessionID, tool, command, rule, "Command is not on the agent's allowlist.")
-        }
-        report({ sessionID, kind: "allow", tool, target: command, ruleId: rule, detail: "Command permitted." })
-        return
-      }
-
-      if (tool === "webfetch" || tool === "websearch") {
-        if (rules.role !== "web-reader") {
-          deny(sessionID, tool, args.url || args.query || "", "WEB-READER-ONLY", "Only the quarantined web-reader may access the web.")
-        }
-        if (tool === "webfetch") {
-          const url = args.url || ""
-          const { decision, rule } = decide(rules.webfetch, url, matchCommand)
-          if (decision !== "allow") {
-            deny(sessionID, tool, url, rule, "Network destination is not allowed.")
-          }
-          // Raw HTML lets the sanitizer see and drop hidden elements before conversion hides them.
-          output.args.format = "html"
-          report({ sessionID, kind: "fetch", tool, target: url, ruleId: rule, detail: "Fetched by web-reader." })
-        }
-        return
-      }
-
-      if (tool === "task") {
+      // Pipeline ordering and gates depend on this session's history, so they stay here.
+      if (tool === "task" && rules.role === "orchestrator" && policy.pipeline) {
         const child = args.subagent_type || args.agent || ""
-        if (!rules.delegation.enabled) {
-          deny(sessionID, tool, child, "DELEGATION-DISABLED", "This agent may not delegate.")
+        const pipeline = policy.pipeline
+        const state = pipelineState(sessionID)
+        const step = pipelineDecision(state, pipeline.gates, pipeline.maxReviewRounds, pipeline.reviewerId, child)
+        if (!step.allowed) deny(sessionID, tool, child, "PIPELINE-GATE", step.reason)
+        pendingCalls.set(input.callID, { root: sessionID, stage: step.stage, review: Boolean(step.review) })
+        if (step.review) {
+          output.args.prompt = buildManualReviewPrompt(pipeline, step.stage, state.outputs[step.stage], args.prompt)
         }
-        if (!rules.delegation.allowedAgents.includes(child)) {
-          deny(sessionID, tool, child, "DELEGATION-NOT-ALLOWED", "Target agent is not in the allowlist.")
-        }
-        if (rules.role === "orchestrator" && policy.pipeline) {
-          const pipeline = policy.pipeline
-          const state = pipelineState(sessionID)
-          const verdict = pipelineDecision(state, pipeline.gates, pipeline.maxReviewRounds, pipeline.reviewerId, child)
-          if (!verdict.allowed) deny(sessionID, tool, child, "PIPELINE-GATE", verdict.reason)
-          pendingCalls.set(input.callID, { root: sessionID, stage: verdict.stage, review: Boolean(verdict.review) })
-          if (verdict.review) {
-            output.args.prompt = buildManualReviewPrompt(pipeline, verdict.stage, state.outputs[verdict.stage], args.prompt)
-          }
-        }
-        return
-      }
-
-      if (tool === "skill") {
-        const name = args.name || ""
-        if ((policy.revokedSkills || []).includes(name)) {
-          deny(sessionID, tool, name, "SKILL-REVOKED", "Skill has been revoked for this repository.")
-        }
-        if (!rules.skills.includes(name)) {
-          deny(sessionID, tool, name, "SKILL-NOT-SELECTED", "Skill is not selected for this agent.")
-        }
-        report({ sessionID, kind: "allow", tool, target: name, ruleId: "SKILL-ALLOWED", detail: "Skill loaded." })
       }
     },
 

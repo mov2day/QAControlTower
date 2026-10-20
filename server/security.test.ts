@@ -31,6 +31,7 @@ describe('roles', () => {
     expect(requiredPermission('POST', '/api/bindings/bnd_1/instructions/planner/approve')).toBe(
       'instruction:approve',
     )
+    expect(requiredPermission('POST', '/api/bindings/bnd_1/probe')).toBe('read')
     expect(requiredPermission('POST', '/api/runs')).toBe('run:start')
     expect(requiredPermission('POST', '/api/runs/r1/review')).toBe('run:review')
     expect(requiredPermission('GET', '/api/tokens')).toBe('admin')

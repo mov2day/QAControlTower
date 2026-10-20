@@ -240,6 +240,28 @@ test('organisation policy narrows a repository only once it is published again',
   ).toEqual(['https://staging.example.test/*'])
 })
 
+test('policy dry run answers what an agent could do without running anything', async ({ page }) => {
+  await openRepository(page)
+  const probe = page.locator('.probe-panel')
+  await probe.locator('summary').click()
+  await probe.getByLabel('Probe agent').selectOption({ label: 'Implementer' })
+  await probe.getByLabel('Probe action').selectOption({ label: 'Write a file' })
+
+  await probe.getByLabel('Probe target').fill('tests/generated/cart.spec.ts')
+  await probe.getByRole('button', { name: 'Check' }).click()
+  await expect(probe.getByRole('status')).toContainText('Allowed')
+
+  // Denied by the organisation policy set in the previous test, even though the repository allows tests/**.
+  await probe.getByLabel('Probe target').fill('infra/deploy.yml')
+  await probe.getByRole('button', { name: 'Check' }).click()
+  await expect(probe.getByRole('status')).toContainText('Denied')
+
+  await probe.getByLabel('Probe action').selectOption({ label: 'Run a command' })
+  await probe.getByLabel('Probe target').fill('git push origin main')
+  await probe.getByRole('button', { name: 'Check' }).click()
+  await expect(probe.getByRole('status')).toContainText('Denied')
+})
+
 test('revokes the binding with a reason and flips the in-repo policy', async ({ page }) => {
   await openRepository(page)
 

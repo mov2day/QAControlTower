@@ -157,3 +157,9 @@ export const applyTemplateBody = z.object({
     .partial()
     .default({}),
 })
+
+export const probeBody = z.object({
+  agentId: z.string().min(1).max(100),
+  tool: z.string().regex(/^[A-Za-z0-9_.:-]{1,100}$/),
+  target: z.string().max(2000).default(''),
+})

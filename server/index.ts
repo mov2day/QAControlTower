@@ -25,6 +25,7 @@ import {
   type Actor,
 } from './instructions.js'
 import { approveReinstatement, cancelReinstatement, requestReinstatement } from './reinstatement.js'
+import { probePolicy } from './probe.js'
 import { TEMPLATES, applyTemplate } from './templates.js'
 import { EMPTY_ORG_POLICY, applyOrgPolicy, orgPolicyHash } from './org-policy.js'
 import { buildEvidence, evidenceMarkdown } from './evidence.js'
@@ -43,6 +44,7 @@ import {
   emergencyDenyBody,
   orgPolicyBody,
   applyTemplateBody,
+  probeBody,
   parseBody,
   reasonBody,
   reviewBody,
@@ -581,6 +583,24 @@ const server = createServer(async (req, res) => {
         return send(res, 409, { error: 'A revoked binding cannot be published.' })
       }
       return send(res, 200, await publishBinding(publish[1], actor))
+    }
+
+    const probe = route('POST', /^\/api\/bindings\/([^/]+)\/probe$/, url, method)
+    if (probe) {
+      const request = parseBody(probeBody, await readBody(req))
+      return send(
+        res,
+        200,
+        probePolicy(
+          {
+            binding: findBinding(probe[1]),
+            org: store.get().settings.orgPolicy,
+            emergencyDeny: store.get().settings.emergencyDeny,
+            towerUrl: TOWER_URL,
+          },
+          request,
+        ),
+      )
     }
 
     const policyStatus = route('GET', /^\/api\/bindings\/([^/]+)\/policy-status$/, url, method)

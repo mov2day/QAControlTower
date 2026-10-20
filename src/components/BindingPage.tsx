@@ -6,6 +6,7 @@ import { InstructionHistory } from './InstructionHistory'
 import { OfflinePanel } from './OfflinePanel'
 import { ReinstatementPanel } from './ReinstatementPanel'
 import { TemplatePanel } from './TemplatePanel'
+import { ProbePanel } from './ProbePanel'
 import { PipelinePanel } from './PipelinePanel'
 import { ReviewPolicyPanel } from './ReviewPolicyPanel'
 import { SkillGovernancePanel } from './SkillGovernancePanel'
@@ -183,6 +184,8 @@ export function BindingPage({ binding, runs, compilerVersion, orgPolicyHash, rol
       </section>
 
       {deployment && <EffectivePermissions report={deployment.verification} />}
+
+      <ProbePanel binding={binding} />
 
       <section className="panel">
         <h3>Run a task</h3>

@@ -763,3 +763,15 @@ pre.diff {
   gap: 2px;
   margin: 6px 0;
 }
+
+.probe-result.allowed {
+  color: var(--ok);
+}
+
+.probe-result.denied {
+  color: var(--bad);
+}
+
+.row .grow {
+  flex: 1 1 200px;
+}
