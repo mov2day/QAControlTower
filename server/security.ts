@@ -46,11 +46,12 @@ export const can = (role: Role, permission: Permission) => GRANTS[role].includes
 
 /** Maps an API call to the permission it needs. Anything unrecognised needs admin. */
 export function requiredPermission(method: string, pathname: string): Permission {
-  if (pathname.startsWith('/api/tokens')) return 'admin'
+  if (pathname.startsWith('/api/tokens') || pathname.startsWith('/api/webhooks')) return 'admin'
   if (method === 'GET') return 'read'
   if (method === 'POST' && pathname === '/api/bindings') return 'bindings:write'
   if (method === 'PUT' && /^\/api\/bindings\/[^/]+$/.test(pathname)) return 'bindings:write'
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/publish$/.test(pathname)) return 'publish'
+  if (method === 'POST' && pathname === '/api/rollout') return 'publish'
   // A dry run reads configuration and changes nothing, so anyone who can read may ask.
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/probe$/.test(pathname)) return 'read'
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/apply-template$/.test(pathname)) return 'bindings:write'

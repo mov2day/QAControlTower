@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { spawn, type ChildProcess } from 'node:child_process'
 import { readFile, mkdir, mkdtemp } from 'node:fs/promises'
-import { request } from 'node:http'
+import { createServer as createHttpServer, request } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -62,6 +62,7 @@ beforeAll(async () => {
       CT_DATA_FILE: join(dataDir, 'tower.db'),
       CT_API_TOKEN: ADMIN,
       CT_REPOSITORY_ROOTS: dataDir,
+      CT_ALLOW_PRIVATE_WEBHOOKS: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -324,6 +325,115 @@ describe('emergency deny', () => {
         })
       ).status,
     ).toBe(409)
+  })
+})
+
+describe('notification webhooks', () => {
+  const received: { headers: Record<string, string | string[] | undefined>; body: string }[] = []
+  let receiver: ReturnType<typeof createHttpServer>
+  let hookUrl = ''
+
+  beforeAll(async () => {
+    receiver = createHttpServer((req, res) => {
+      let body = ''
+      req.on('data', (chunk) => (body += chunk))
+      req.on('end', () => {
+        received.push({ headers: req.headers, body })
+        res.writeHead(200).end('ok')
+      })
+    })
+    await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve))
+    hookUrl = `http://127.0.0.1:${(receiver.address() as { port: number }).port}/services/T000/B000/very-secret-token`
+  })
+  afterAll(() => receiver?.close())
+
+  const asRole = async (role: string) =>
+    (
+      (await (
+        await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name: role, role }) })
+      ).json()) as { token: string }
+    ).token
+
+  it('is admin-only, and never exposes the URL or secret', async () => {
+    const owner = await asRole('owner')
+    expect((await api('/api/webhooks', { token: owner })).status).toBe(403)
+    expect(
+      (await api('/api/webhooks', { method: 'POST', body: JSON.stringify({ url: hookUrl }), token: owner }))
+        .status,
+    ).toBe(403)
+
+    const created = await api('/api/webhooks', {
+      method: 'POST',
+      body: JSON.stringify({
+        url: hookUrl,
+        format: 'json',
+        events: ['emergency'],
+        secret: 'shared-secret-1',
+      }),
+    })
+    expect(created.status).toBe(201)
+    expect(JSON.stringify(await created.json())).not.toContain('very-secret-token')
+
+    const state = await (await api('/api/state')).text()
+    expect(state).not.toContain('very-secret-token')
+    expect(state).not.toContain('shared-secret-1')
+    const listed = JSON.stringify(await (await api('/api/webhooks')).json())
+    expect(listed).not.toContain('very-secret-token')
+    expect(listed).toContain('"hasSecret":true')
+  })
+
+  it('rejects an unusable URL', async () => {
+    const bad = await api('/api/webhooks', {
+      method: 'POST',
+      body: JSON.stringify({ url: 'ftp://x.example.com/' }),
+    })
+    expect(bad.status).toBe(400)
+  })
+
+  it('delivers a signed event when the audit log records one it subscribed to', async () => {
+    received.length = 0
+    const trigger = await api('/api/emergency/deny', {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'webhook delivery test', confirmation: 'DENY ALL' }),
+    })
+    expect(trigger.status).toBe(200)
+    for (let i = 0; i < 50 && received.length === 0; i++) await new Promise((done) => setTimeout(done, 50))
+    expect(received).toHaveLength(1)
+    const payload = JSON.parse(received[0].body) as { event: string; title: string }
+    expect(payload).toMatchObject({ event: 'emergency', title: expect.stringContaining('EMERGENCY DENY') })
+    const { createHmac } = await import('node:crypto')
+    expect(received[0].headers['x-ct-signature']).toBe(
+      `sha256=${createHmac('sha256', 'shared-secret-1').update(received[0].body).digest('hex')}`,
+    )
+    await api('/api/emergency/lift', {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'delivery test finished' }),
+    })
+  })
+
+  it('sends a test notification and can remove the hook', async () => {
+    const listed = (await (await api('/api/webhooks')).json()) as { webhooks: { id: string }[] }
+    const id = listed.webhooks[0].id
+    const tested = (await (await api(`/api/webhooks/${id}/test`, { method: 'POST', body: '{}' })).json()) as {
+      ok: boolean
+    }
+    expect(tested.ok).toBe(true)
+    expect((await api(`/api/webhooks/${id}`, { method: 'DELETE' })).status).toBe(200)
+    expect((await api(`/api/webhooks/${id}`, { method: 'DELETE' })).status).toBe(404)
+  })
+})
+
+describe('rollout', () => {
+  it('lists nothing stale when nothing is published, and a viewer cannot trigger it', async () => {
+    expect(await (await api('/api/rollout')).json()).toEqual([])
+    expect(await (await api('/api/rollout', { method: 'POST', body: '{}' })).json()).toEqual([])
+    const viewer = (
+      (await (
+        await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name: 'v', role: 'viewer' }) })
+      ).json()) as { token: string }
+    ).token
+    expect((await api('/api/rollout', { method: 'POST', body: '{}', token: viewer })).status).toBe(403)
+    expect((await api('/api/rollout', { token: viewer })).status).toBe(200)
   })
 })
 

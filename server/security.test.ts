@@ -32,6 +32,10 @@ describe('roles', () => {
       'instruction:approve',
     )
     expect(requiredPermission('POST', '/api/bindings/bnd_1/probe')).toBe('read')
+    expect(requiredPermission('POST', '/api/rollout')).toBe('publish')
+    expect(requiredPermission('GET', '/api/rollout')).toBe('read')
+    expect(requiredPermission('GET', '/api/webhooks')).toBe('admin')
+    expect(requiredPermission('DELETE', '/api/webhooks/wh_1')).toBe('admin')
     expect(requiredPermission('POST', '/api/runs')).toBe('run:start')
     expect(requiredPermission('POST', '/api/runs/r1/review')).toBe('run:review')
     expect(requiredPermission('GET', '/api/tokens')).toBe('admin')

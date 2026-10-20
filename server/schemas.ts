@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { STAGES } from '../src/types.js'
+import { NOTIFY_EVENTS, STAGES } from '../src/types.js'
 import { ROLES } from './security.js'
 
 const pattern = z.string().min(1).max(500)
@@ -163,3 +163,12 @@ export const probeBody = z.object({
   tool: z.string().regex(/^[A-Za-z0-9_.:-]{1,100}$/),
   target: z.string().max(2000).default(''),
 })
+
+export const webhookBody = z.object({
+  url: z.string().trim().max(2000),
+  format: z.enum(['json', 'slack']).default('json'),
+  events: z.array(z.enum(NOTIFY_EVENTS)).max(NOTIFY_EVENTS.length).default([]),
+  secret: z.string().min(8).max(200).optional(),
+})
+
+export const rolloutBody = z.object({ bindingIds: z.array(z.string().max(100)).max(500).optional() })

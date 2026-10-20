@@ -304,6 +304,28 @@ export interface DeploymentResult {
   orgPolicyHash?: string
 }
 
+export const NOTIFY_EVENTS = [
+  'review.needed',
+  'run.finished',
+  'emergency',
+  'revocation',
+  'security.alert',
+] as const
+export type NotifyEvent = (typeof NOTIFY_EVENTS)[number]
+
+export interface Webhook {
+  id: string
+  url: string
+  /** `slack` posts {text} for an incoming webhook; `json` posts a structured event. */
+  format: 'json' | 'slack'
+  /** Empty means every event. */
+  events: NotifyEvent[]
+  /** When set, `json` deliveries carry an HMAC of the body so the receiver can verify the sender. */
+  secret?: string
+  createdAt: string
+  createdBy: string
+}
+
 export type RunStatus =
   'pending' | 'running' | 'awaiting_review' | 'passed' | 'failed' | 'denied' | 'cancelled'
 
@@ -462,6 +484,7 @@ export interface TowerState {
     /** Organisation-wide emergency deny; while set, no governed agent may use any tool. */
     emergencyDeny?: { reason: string; at: string; by: string } | null
     orgPolicy?: OrgPolicy | null
+    webhooks?: Webhook[]
     /** Hash of the org policy in force; a deployment made under a different one must be republished. */
     orgPolicyHash?: string
   }
@@ -543,4 +566,36 @@ export interface Metrics {
   }
   autoReview: { pass: number; revise: number; fail: number }
   repositories: { name: string; runs: number; passed: number; denials: number }[]
+}
+
+export interface WebhookInfo {
+  id: string
+  format: Webhook['format']
+  events: NotifyEvent[]
+  host: string
+  hasSecret: boolean
+  createdAt: string
+  createdBy: string
+}
+
+export interface WebhookDelivery {
+  at: string
+  webhookId: string
+  event: string
+  ok: boolean
+  error?: string
+}
+
+export interface StaleBinding {
+  bindingId: string
+  repositoryName: string
+  reasons: string[]
+}
+
+export interface RolloutOutcome {
+  bindingId: string
+  repositoryName: string
+  ok: boolean
+  policyVersion?: number
+  error?: string
 }

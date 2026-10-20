@@ -4,13 +4,18 @@ import type {
   GovernanceTemplate,
   InstructionVersion,
   PolicyFileStatus,
+  RolloutOutcome,
+  StaleBinding,
   ProbeResult,
   OrgPolicy,
   Principal,
   Role,
   TokenInfo,
+  WebhookDelivery,
+  WebhookInfo,
   McpServerInfo,
   Metrics,
+  NotifyEvent,
   ProviderModel,
   Repository,
   Run,
@@ -80,6 +85,15 @@ export async function downloadFile(path: string, filename: string) {
 }
 
 export const api = {
+  stale: () => call<StaleBinding[]>('/api/rollout'),
+  rollout: (bindingIds?: string[]) =>
+    call<RolloutOutcome[]>('/api/rollout', { method: 'POST', body: JSON.stringify({ bindingIds }) }),
+  webhooks: () => call<{ webhooks: WebhookInfo[]; recent: WebhookDelivery[] }>('/api/webhooks'),
+  addWebhook: (hook: { url: string; format: 'json' | 'slack'; events: NotifyEvent[]; secret?: string }) =>
+    call<WebhookInfo>('/api/webhooks', { method: 'POST', body: JSON.stringify(hook) }),
+  testWebhook: (id: string) =>
+    call<{ ok: boolean; error?: string }>(`/api/webhooks/${id}/test`, { method: 'POST', body: '{}' }),
+  removeWebhook: (id: string) => call(`/api/webhooks/${id}`, { method: 'DELETE' }),
   metrics: (days = 30) => call<Metrics>(`/api/metrics?days=${days}`),
   probe: (bindingId: string, request: { agentId: string; tool: string; target: string }) =>
     call<ProbeResult>(`/api/bindings/${bindingId}/probe`, { method: 'POST', body: JSON.stringify(request) }),

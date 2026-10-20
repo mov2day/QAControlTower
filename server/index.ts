@@ -5,6 +5,8 @@ import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import {
   STAGES,
+  type AuditEvent,
+  type Webhook,
   type Binding,
   type McpAccess,
   type ReviewPolicy,
@@ -25,6 +27,15 @@ import {
   type Actor,
 } from './instructions.js'
 import { approveReinstatement, cancelReinstatement, requestReinstatement } from './reinstatement.js'
+import {
+  NotifyingStore,
+  classifyAudit,
+  checkWebhookUrl,
+  deliver,
+  redactHook,
+  toNotification,
+} from './notify.js'
+import { findStale, rollout } from './rollout.js'
 import { computeMetrics } from './metrics.js'
 import { probePolicy } from './probe.js'
 import { TEMPLATES, applyTemplate } from './templates.js'
@@ -46,6 +57,8 @@ import {
   orgPolicyBody,
   applyTemplateBody,
   probeBody,
+  webhookBody,
+  rolloutBody,
   parseBody,
   reasonBody,
   reviewBody,
@@ -104,9 +117,39 @@ const seedState = (): TowerState => ({
 })
 
 // SQLite by default (a previous control-tower.json beside it is imported once); a .json path keeps the file store.
-const store: StateStore<TowerState> = DATA_FILE.endsWith('.json')
+const baseStore: StateStore<TowerState> = DATA_FILE.endsWith('.json')
   ? new Store<TowerState>(DATA_FILE, seedState)
   : new SqliteTowerStore(DATA_FILE, seedState, DATA_FILE.replace(/\.db$/, '.json'))
+
+// Notifications follow the audit log: whatever a mutation records can be forwarded to a webhook.
+const deliveryLog: { at: string; webhookId: string; event: string; ok: boolean; error?: string }[] = []
+const allowPrivateHooks = process.env.CT_ALLOW_PRIVATE_WEBHOOKS === '1'
+
+function dispatch(events: AuditEvent[], hooks: Webhook[]) {
+  for (const audit of events) {
+    const event = classifyAudit(audit)
+    if (!event) continue
+    for (const hook of hooks) {
+      if (hook.events.length > 0 && !hook.events.includes(event)) continue
+      void deliver(hook, toNotification(event, audit), {
+        allowPrivate: allowPrivateHooks,
+        towerUrl: process.env.CT_PUBLIC_URL,
+      }).then((result) => {
+        deliveryLog.unshift({
+          at: new Date().toISOString(),
+          webhookId: hook.id,
+          event,
+          ok: result.ok,
+          error: result.error,
+        })
+        deliveryLog.length = Math.min(deliveryLog.length, 50)
+        if (!result.ok) console.error(`[notify] ${event} to ${redactHook(hook).host} failed: ${result.error}`)
+      })
+    }
+  }
+}
+
+const store: StateStore<TowerState> = new NotifyingStore(baseStore, dispatch)
 
 const auth = new AuthStore(join(dirname(DATA_FILE), 'auth.json'), process.env.CT_API_TOKEN)
 
@@ -395,7 +438,12 @@ const server = createServer(async (req, res) => {
       const runLimit = pageParam(url, 'runLimit', 50, 500)
       return send(res, 200, {
         ...state,
-        settings: { ...state.settings, orgPolicyHash: orgPolicyHash(state.settings.orgPolicy) },
+        // Webhook URLs and secrets never leave the admin-only /api/webhooks.
+        settings: {
+          ...state.settings,
+          webhooks: undefined,
+          orgPolicyHash: orgPolicyHash(state.settings.orgPolicy),
+        },
         bindings: state.bindings.map(withoutPromptBodies),
         audit: state.audit.slice(0, auditLimit),
         runs: state.runs.slice(0, runLimit),
@@ -413,8 +461,8 @@ const server = createServer(async (req, res) => {
       const limit = pageParam(url, 'limit', 100, 1000)
       const offset = pageParam(url, 'offset', 0, 1_000_000)
       const events =
-        store instanceof SqliteTowerStore
-          ? store.auditPage(limit, offset)
+        baseStore instanceof SqliteTowerStore
+          ? baseStore.auditPage(limit, offset)
           : store.get().audit.slice(offset, offset + limit)
       return send(res, 200, { events, total: store.get().audit.length })
     }
@@ -739,6 +787,102 @@ const server = createServer(async (req, res) => {
       }
       await pool.release(binding.repositoryPath)
       return send(res, 200, saved)
+    }
+
+    // --- multi-repository rollout ---------------------------------------------------
+    if (route('GET', /^\/api\/rollout$/, url, method)) {
+      const state = store.get()
+      return send(res, 200, findStale(state.bindings, orgPolicyHash(state.settings.orgPolicy)))
+    }
+
+    if (route('POST', /^\/api\/rollout$/, url, method)) {
+      const { bindingIds } = parseBody(rolloutBody, await readBody(req))
+      const state = store.get()
+      const stale = findStale(state.bindings, orgPolicyHash(state.settings.orgPolicy))
+      const wanted = bindingIds ? stale.filter((entry) => bindingIds.includes(entry.bindingId)) : stale
+      const outcomes = await rollout(
+        wanted.map((entry) => ({ id: entry.bindingId, repositoryName: entry.repositoryName })),
+        (bindingId) => publishBinding(bindingId, actor),
+      )
+      return send(res, 200, outcomes)
+    }
+
+    // --- notification webhooks (admin only: Slack URLs are bearer secrets) -----------
+    if (route('GET', /^\/api\/webhooks$/, url, method)) {
+      return send(res, 200, {
+        webhooks: (store.get().settings.webhooks ?? []).map(redactHook),
+        recent: deliveryLog,
+      })
+    }
+
+    if (route('POST', /^\/api\/webhooks$/, url, method)) {
+      const parsed = parseBody(webhookBody, await readBody(req))
+      const problem = await checkWebhookUrl(parsed.url, { allowPrivate: allowPrivateHooks })
+      if (problem) return send(res, 400, { error: problem })
+      const hook: Webhook = {
+        id: `wh_${randomUUID().slice(0, 8)}`,
+        ...parsed,
+        createdAt: new Date().toISOString(),
+        createdBy: actor,
+      }
+      await store.update((state) => {
+        state.settings.webhooks = [...(state.settings.webhooks ?? []), hook]
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: `Notification webhook added (${redactHook(hook).host})`,
+          detail: `${hook.format}, ${hook.events.length ? hook.events.join(', ') : 'all events'}`,
+          bindingId: null,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: null,
+        })
+      })
+      return send(res, 201, redactHook(hook))
+    }
+
+    const hookTest = route('POST', /^\/api\/webhooks\/([^/]+)\/test$/, url, method)
+    if (hookTest) {
+      const hook = (store.get().settings.webhooks ?? []).find((entry) => entry.id === hookTest[1])
+      if (!hook) return send(res, 404, { error: 'Unknown webhook.' })
+      const result = await deliver(
+        hook,
+        {
+          event: 'run.finished',
+          at: new Date().toISOString(),
+          title: 'Test notification from the Control Tower',
+          detail: `Sent by ${actor}. If you can read this, the webhook works.`,
+          runId: null,
+          bindingId: null,
+          ruleId: null,
+        },
+        { allowPrivate: allowPrivateHooks, towerUrl: process.env.CT_PUBLIC_URL, retries: 0 },
+      )
+      return send(res, 200, result)
+    }
+
+    const hookRemove = route('DELETE', /^\/api\/webhooks\/([^/]+)$/, url, method)
+    if (hookRemove) {
+      const existing = (store.get().settings.webhooks ?? []).find((entry) => entry.id === hookRemove[1])
+      if (!existing) return send(res, 404, { error: 'Unknown webhook.' })
+      await store.update((state) => {
+        state.settings.webhooks = (state.settings.webhooks ?? []).filter(
+          (entry) => entry.id !== hookRemove[1],
+        )
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: `Notification webhook removed (${redactHook(existing).host})`,
+          detail: '',
+          bindingId: null,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: null,
+        })
+      })
+      return send(res, 200, { removed: hookRemove[1] })
     }
 
     // --- governance templates --------------------------------------------------

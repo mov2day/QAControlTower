@@ -262,6 +262,29 @@ test('policy dry run answers what an agent could do without running anything', a
   await expect(probe.getByRole('status')).toContainText('Denied')
 })
 
+test('bulk rollout republishes every repository the organisation policy has left behind', async ({
+  page,
+}) => {
+  await page.goto('/')
+  const org = page.locator('.org-policy')
+  await org.locator('summary').click()
+  await org.getByLabel('Never readable').fill('**/customer-data/**')
+  await org.getByRole('button', { name: 'Save organisation policy' }).click()
+
+  const rollout = page.getByRole('region', { name: 'Rollout' })
+  await expect(rollout).toContainText('governed-shop: organisation policy changed')
+  await rollout.getByRole('button', { name: /Republish 1 repository/ }).click()
+  await expect(rollout.locator('.outcomes .ok')).toContainText('governed-shop: published v', {
+    timeout: 90_000,
+  })
+  await expect(rollout).not.toContainText('organisation policy changed')
+
+  const config = readDeployed<{ agent: Record<string, { permission: Record<string, unknown> }> }>(
+    'opencode.json',
+  )
+  expect(config.agent.research.permission.read).toMatchObject({ '**/customer-data/**': 'deny' })
+})
+
 test('revokes the binding with a reason and flips the in-repo policy', async ({ page }) => {
   await openRepository(page)
 

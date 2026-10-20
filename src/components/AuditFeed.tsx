@@ -3,6 +3,7 @@ import type { Principal } from '../types'
 import { AccessPanel } from './AccessPanel'
 import { EmergencyPanel } from './EmergencyPanel'
 import { OrgPolicyPanel } from './OrgPolicyPanel'
+import { WebhooksPanel } from './WebhooksPanel'
 
 export function AuditFeed({ tower, me }: { tower: Tower; me: Principal }) {
   const { audit, auditTotal } = tower.state
@@ -10,6 +11,7 @@ export function AuditFeed({ tower, me }: { tower: Tower; me: Principal }) {
     <aside className="audit">
       <AccessPanel me={me} />
       <OrgPolicyPanel me={me} tower={tower} />
+      {me.role === 'admin' && <WebhooksPanel />}
       {me.role === 'admin' && <EmergencyPanel tower={tower} />}
       <h2>Audit</h2>
       <ul>

@@ -855,3 +855,48 @@ pre.diff {
   padding: 4px 8px;
   text-align: left;
 }
+
+.webhooks {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+}
+
+.webhooks label {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0;
+}
+
+.webhooks label.inline {
+  display: flex;
+}
+
+.webhooks .hooks {
+  list-style: none;
+  padding: 0;
+}
+
+.webhooks .hooks li {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+}
+
+.hint.failed {
+  color: var(--bad);
+}
+
+.rollout .outcomes {
+  list-style: none;
+  padding: 0;
+}
+
+.rollout .outcomes .ok {
+  color: var(--ok);
+}
+
+.rollout .outcomes .failed {
+  color: var(--bad);
+}
