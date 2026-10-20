@@ -1,15 +1,56 @@
+/*
+ * Design tokens. Light is the default; dark follows the system. Colour carries meaning only:
+ * green = enforced and healthy, amber = needs a person, red = blocked or revoked.
+ */
 :root {
-  --bg: #0b0f14;
-  --panel: #131a22;
-  --panel-2: #1a232d;
-  --line: #24303d;
-  --text: #dbe4ee;
-  --muted: #8395a8;
-  --accent: #4da3ff;
-  --ok: #3fb950;
-  --warn: #d29922;
-  --bad: #f85149;
-  --mono: ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, monospace;
+  --bg: #eef1f0;
+  --panel: #ffffff;
+  --panel-2: #f5f7f6;
+  --line: #d3dad8;
+  --line-strong: #aeb9b6;
+  --text: #16222b;
+  --muted: #566870;
+  --accent: #0b5fa5;
+  --ink: #16222b;
+  --on-ink: #ffffff;
+  --ok: #1b7f55;
+  --warn: #9a5b00;
+  --bad: #b3261e;
+  --ok-wash: rgba(27, 127, 85, 0.09);
+  --warn-wash: rgba(154, 91, 0, 0.1);
+  --bad-wash: rgba(179, 38, 30, 0.08);
+  --bad-ink: #8c1d18;
+  --warn-ink: #6e4200;
+  --code-bg: #f1f4f3;
+  --radius: 8px;
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, monospace;
+  --sans: 'Avenir Next', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1417;
+    --panel: #151d21;
+    --panel-2: #1b252a;
+    --line: #2a373d;
+    --line-strong: #44565d;
+    --text: #e3ebea;
+    --muted: #93a4a9;
+    --accent: #6fb1e8;
+    --ink: #e3ebea;
+    --on-ink: #0e1417;
+    --ok: #4cc38a;
+    --warn: #e0a94b;
+    --bad: #f0746b;
+    --ok-wash: rgba(76, 195, 138, 0.12);
+    --warn-wash: rgba(224, 169, 75, 0.12);
+    --bad-wash: rgba(240, 116, 107, 0.12);
+    --bad-ink: var(--bad-ink);
+    --warn-ink: var(--warn-ink);
+    --code-bg: #101719;
+    color-scheme: dark;
+  }
 }
 
 * {
@@ -20,12 +61,8 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font:
-    14px/1.55 'Inter',
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    sans-serif;
+  font: 14.5px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
 }
 
 code,
@@ -41,13 +78,14 @@ pre {
 .top {
   padding: 18px 24px;
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(180deg, #121a23, #0d1319);
+  background: var(--panel);
 }
 
 .top h1 {
   margin: 0;
-  font-size: 18px;
-  letter-spacing: 0.02em;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
 .top p {
@@ -71,15 +109,14 @@ pre {
 }
 
 h2 {
-  font-size: 13px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 650;
+  margin: 0 0 8px;
 }
 
 h3 {
-  font-size: 14px;
+  font-size: 14.5px;
+  font-weight: 650;
   margin: 0 0 6px;
 }
 
@@ -90,8 +127,8 @@ h3 {
 .verification {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 14px 16px;
+  border-radius: var(--radius);
+  padding: 16px 18px;
   margin-bottom: 16px;
 }
 
@@ -129,7 +166,7 @@ main > * {
 }
 
 .repositories button.active {
-  border-color: var(--accent);
+  border-color: var(--line-strong);
   background: var(--panel-2);
 }
 
@@ -180,15 +217,15 @@ main > * {
 }
 
 .banner.error {
-  background: rgba(248, 81, 73, 0.12);
+  background: var(--bad-wash);
   border: 1px solid var(--bad);
-  color: #ffb3ae;
+  color: var(--bad-ink);
 }
 
 .banner.warn {
-  background: rgba(210, 153, 34, 0.12);
+  background: var(--warn-wash);
   border: 1px solid var(--warn);
-  color: #f0cd7a;
+  color: var(--warn-ink);
 }
 
 .hint,
@@ -232,8 +269,8 @@ textarea {
   font-size: 12px;
 }
 
-.row input:not([type='checkbox']),
-.row select {
+.row > input:not([type='checkbox']),
+.row > select {
   flex: 1 1 180px;
   min-width: 0;
 }
@@ -243,7 +280,16 @@ button {
 }
 
 button:hover:not(:disabled) {
-  border-color: var(--accent);
+  border-color: var(--line-strong);
+}
+
+button.primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 button:disabled {
@@ -252,9 +298,9 @@ button:disabled {
 }
 
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #06131f;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
   font-weight: 600;
 }
 
@@ -279,18 +325,16 @@ td {
 
 th {
   color: var(--muted);
-  font-weight: 500;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-weight: 600;
+  font-size: 12.5px;
 }
 
 tr.deny td {
-  color: #ffb3ae;
+  color: var(--bad-ink);
 }
 
 tr.ask td {
-  color: #f0cd7a;
+  color: var(--warn-ink);
 }
 
 .field {
@@ -335,11 +379,11 @@ label.inline {
 }
 
 .tag.allow {
-  border-color: rgba(63, 185, 80, 0.5);
+  border-color: var(--ok);
 }
 
 .tag.deny {
-  border-color: rgba(248, 81, 73, 0.45);
+  border-color: var(--bad);
   opacity: 0.75;
 }
 
@@ -386,8 +430,9 @@ label.inline {
 }
 
 .tabs button.active {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--on-ink);
 }
 
 .binding-header {
@@ -399,9 +444,9 @@ label.inline {
 
 .binding-header h2 {
   color: var(--text);
-  font-size: 18px;
-  text-transform: none;
-  letter-spacing: 0;
+  font-size: 22px;
+  letter-spacing: -0.015em;
+  margin: 0;
 }
 
 .actions {
@@ -418,7 +463,7 @@ label.inline {
 }
 
 .problems {
-  color: #ffb3ae;
+  color: var(--bad-ink);
   font-size: 12px;
   padding-left: 18px;
 }
@@ -474,7 +519,7 @@ label.inline {
 }
 
 pre {
-  background: #0a0e13;
+  background: var(--code-bg);
   border: 1px solid var(--line);
   border-radius: 7px;
   padding: 10px;
@@ -485,8 +530,8 @@ pre {
 }
 
 .denials {
-  border: 1px solid rgba(248, 81, 73, 0.4);
-  background: rgba(248, 81, 73, 0.07);
+  border: 1px solid var(--bad);
+  background: var(--bad-wash);
   border-radius: 7px;
   padding: 8px 10px;
   margin: 8px 0;
@@ -522,7 +567,7 @@ pre {
 }
 
 .commands li.bad .exit {
-  color: rgb(248, 81, 73);
+  color: var(--bad);
 }
 
 .commands li.ok .exit {
@@ -545,7 +590,7 @@ pre {
 
 .auto-reviews .verdict.revise strong,
 .auto-reviews .verdict.fail strong {
-  color: rgb(248, 81, 73);
+  color: var(--bad);
 }
 
 .flags {
@@ -596,7 +641,7 @@ pre {
 }
 
 .error {
-  color: #ffb3ae;
+  color: var(--bad-ink);
 }
 
 .audit li {
@@ -785,7 +830,7 @@ pre.diff {
 .tiles {
   display: grid;
   gap: 8px;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   margin: 0;
 }
 
@@ -899,4 +944,368 @@ pre.diff {
 
 .rollout .outcomes .failed {
   color: var(--bad);
+}
+
+/* ---- shell ---------------------------------------------------------------------- */
+
+.top {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 24px;
+}
+
+.top h1 a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.top .whoami {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+}
+
+.layout {
+  grid-template-columns: 264px minmax(0, 1fr) 340px;
+}
+
+.layout > .repositories,
+.layout > .audit {
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  position: sticky;
+  top: 16px;
+}
+
+@media (max-width: 1200px) {
+  .layout > .repositories,
+  .layout > .audit {
+    max-height: none;
+    position: static;
+  }
+}
+
+/* ---- repository list ------------------------------------------------------------ */
+
+.repositories input[type='search'] {
+  margin: 4px 0 12px;
+  width: 100%;
+}
+
+.repositories h3 {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  margin: 14px 0 4px;
+}
+
+.repositories a,
+.repositories button {
+  align-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  gap: 8px;
+  padding: 6px 8px;
+  text-align: left;
+  text-decoration: none;
+  width: 100%;
+}
+
+.repositories a:hover,
+.repositories button:hover {
+  background: var(--panel-2);
+}
+
+.repositories a.active {
+  background: var(--panel-2);
+  border-color: var(--line-strong);
+  font-weight: 600;
+}
+
+.repositories .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dot {
+  background: var(--line-strong);
+  border-radius: 50%;
+  flex: none;
+  height: 9px;
+  width: 9px;
+}
+
+.dot.published {
+  background: var(--ok);
+}
+
+.dot.draft {
+  background: var(--warn);
+}
+
+.dot.revoked {
+  background: var(--bad);
+}
+
+.dot.none {
+  background: transparent;
+  border: 1.5px solid var(--line-strong);
+}
+
+/* ---- readiness strip: the one place the page spends its emphasis ---------------- */
+
+.status-strip {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--ink);
+  border-radius: var(--radius);
+  margin: 12px 0;
+  padding: 14px 18px;
+}
+
+.lamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+}
+
+.lamp {
+  align-items: center;
+  display: flex;
+  font-size: 13.5px;
+  gap: 7px;
+}
+
+.lamp .dot {
+  background: var(--line-strong);
+}
+
+.lamp.ok .dot {
+  background: var(--ok);
+}
+
+.lamp.attention .dot {
+  background: var(--warn);
+}
+
+.lamp.blocked .dot {
+  background: var(--bad);
+}
+
+.lamp.idle .dot {
+  background: transparent;
+  border: 1.5px solid var(--line-strong);
+}
+
+.lamp.attention,
+.lamp.blocked {
+  font-weight: 600;
+}
+
+.status-strip .next {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 0;
+  max-width: 70ch;
+}
+
+button.link {
+  background: none;
+  border: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.sr-only {
+  border: 0;
+  clip: rect(0 0 0 0);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+/* ---- page tabs ------------------------------------------------------------------ */
+
+.page-tabs {
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  gap: 4px;
+  margin: 0 0 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.page-tabs button {
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+  font-weight: 600;
+  margin-bottom: -1px;
+  padding: 9px 14px;
+  white-space: nowrap;
+}
+
+.page-tabs button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.page-tabs button.active {
+  border-bottom-color: var(--ink);
+  color: var(--text);
+}
+
+.tab-panel > * {
+  margin-bottom: 16px;
+}
+
+/* ---- activity feed and admin ---------------------------------------------------- */
+
+.audit-head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+}
+
+.audit-head label {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.audit li {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+
+.audit .kind {
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  margin-left: 6px;
+  padding: 1px 6px;
+}
+
+.audit .kind.deny,
+.audit .kind.alert,
+.audit .kind.revocation,
+.audit .kind.error {
+  background: var(--bad-wash);
+  color: var(--bad-ink);
+}
+
+.audit .kind.review {
+  background: var(--warn-wash);
+  color: var(--warn-ink);
+}
+
+.audit .kind.approval,
+.audit .kind.deploy {
+  background: var(--ok-wash);
+  color: var(--ok);
+}
+
+.admin {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+}
+
+.admin > summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.admin > * + * {
+  margin-top: 14px;
+}
+
+.admin .access,
+.admin .emergency,
+.admin .org-policy,
+.admin .webhooks {
+  border-bottom: 0;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+.integrity {
+  font-size: 12.5px;
+  margin: 2px 0 8px;
+}
+
+/* ---- empty and quiet states ----------------------------------------------------- */
+
+.empty {
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  text-align: left;
+}
+
+.audit li.empty,
+.repositories .empty {
+  border-left: 0;
+  border-right: 0;
+  border-radius: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .repositories a,
+  .repositories button,
+  .page-tabs button {
+    transition:
+      background-color 0.12s ease,
+      color 0.12s ease;
+  }
+}
+
+/* ---- narrow screens: one column, list capped so the repository stays in reach ---- */
+
+@media (max-width: 1200px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 14px 40px;
+  }
+
+  .layout > .repositories {
+    max-height: 240px;
+    overflow: auto;
+  }
+
+  .top {
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    padding: 10px 14px;
+  }
+
+  .status-strip .next {
+    font-size: 15px;
+  }
+
+  .lamps {
+    gap: 6px 14px;
+  }
 }

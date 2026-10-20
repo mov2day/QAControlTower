@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react'
-import { api } from '../api'
 import { DEFAULT_OFFLINE, type Binding, type PolicyFileStatus } from '../types'
 
 interface Props {
   binding: Binding
+  status: PolicyFileStatus | null
   patch: (changes: Partial<Binding>) => unknown
 }
 
@@ -17,25 +16,8 @@ const LABEL: Record<PolicyFileStatus['state'], string> = {
 }
 
 /** What a governed repository does if the Tower stops renewing its signed policy. */
-export function OfflinePanel({ binding, patch }: Props) {
+export function OfflinePanel({ binding, status, patch }: Props) {
   const offline = { ...DEFAULT_OFFLINE, ...binding.offline }
-  const [status, setStatus] = useState<PolicyFileStatus | null>(null)
-
-  useEffect(() => {
-    if (binding.status === 'draft') return
-    let live = true
-    const load = () =>
-      api
-        .policyStatus(binding.id)
-        .then((next) => live && setStatus(next))
-        .catch(() => live && setStatus(null))
-    void load()
-    const timer = setInterval(load, 15_000)
-    return () => {
-      live = false
-      clearInterval(timer)
-    }
-  }, [binding.id, binding.status, binding.policyVersion])
 
   const set = (changes: Partial<typeof offline>) => patch({ offline: { ...offline, ...changes } })
 

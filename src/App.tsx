@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BrowserRouter, Route, Routes, useParams } from 'react-router'
+import { BrowserRouter, Link, Route, Routes, useParams } from 'react-router'
 import { api, setToken } from './api'
 import { AuditFeed } from './components/AuditFeed'
 import { Dashboard } from './components/Dashboard'
@@ -44,8 +44,9 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
   return (
     <div className="shell">
       <header className="top">
-        <h1>QA Control Tower</h1>
-        <p>Govern OpenCode agents per repository: instruction, skills, authority, review gates.</p>
+        <h1>
+          <Link to="/">QA Control Tower</Link>
+        </h1>
         <p className="whoami">
           {me.name} · {me.role}{' '}
           <button type="button" onClick={() => onSignOut()}>
@@ -102,6 +103,7 @@ function BindingRoute({ tower, role }: { tower: Tower; role: Role }) {
       runs={tower.state.runs.filter((run) => run.bindingId === binding.id)}
       compilerVersion={tower.state.compilerVersion}
       orgPolicyHash={tower.state.settings.orgPolicyHash}
+      emergency={Boolean(tower.state.settings.emergencyDeny)}
       role={role}
       tower={tower}
     />

@@ -8,6 +8,7 @@ const EMPTY: TowerState = { bindings: [], runs: [], audit: [], settings: { repos
 export function useTower(onSignOut: (reason?: string) => void) {
   const [state, setState] = useState<TowerState>(EMPTY)
   const [repositories, setRepositories] = useState<Repository[]>([])
+  const [repositoriesLoaded, setRepositoriesLoaded] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const saves = useRef<Promise<unknown>>(Promise.resolve())
@@ -29,6 +30,7 @@ export function useTower(onSignOut: (reason?: string) => void) {
       .repositories()
       .then(setRepositories)
       .catch(() => undefined)
+      .finally(() => setRepositoriesLoaded(true))
     const timer = setInterval(refresh, 2000)
     return () => clearInterval(timer)
   }, [refresh])
@@ -73,7 +75,7 @@ export function useTower(onSignOut: (reason?: string) => void) {
     [guard],
   )
 
-  return { state, repositories, busy, error, guard, patchBinding, refresh }
+  return { state, repositories, repositoriesLoaded, busy, error, guard, patchBinding, refresh }
 }
 
 export type Tower = ReturnType<typeof useTower>

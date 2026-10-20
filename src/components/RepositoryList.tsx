@@ -1,11 +1,15 @@
+import { useMemo, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router'
 import { api } from '../api'
 import type { Tower } from '../hooks/useTower'
 import type { Repository } from '../types'
 
+const ORDER: Record<string, number> = { published: 0, draft: 1, revoked: 2 }
+
 export function RepositoryList({ tower }: { tower: Tower }) {
   const navigate = useNavigate()
-  const { state, repositories, guard } = tower
+  const { state, repositories, repositoriesLoaded, guard } = tower
+  const [query, setQuery] = useState('')
 
   const open = (repository: Repository) =>
     guard('open', async () => {
@@ -13,36 +17,82 @@ export function RepositoryList({ tower }: { tower: Tower }) {
       navigate(`/bindings/${created.id}`)
     })
 
+  const rows = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return repositories
+      .filter((repository) => !needle || repository.name.toLowerCase().includes(needle))
+      .map((repository) => ({
+        repository,
+        bound: state.bindings.find((entry) => entry.repositoryPath === repository.path),
+      }))
+      .sort(
+        (a, b) =>
+          (a.bound ? ORDER[a.bound.status] : 3) - (b.bound ? ORDER[b.bound.status] : 3) ||
+          a.repository.name.localeCompare(b.repository.name),
+      )
+  }, [repositories, state.bindings, query])
+
+  const governed = rows.filter((row) => row.bound)
+  const others = rows.filter((row) => !row.bound)
+
+  const item = ({ repository, bound }: (typeof rows)[number]) => (
+    <li key={repository.path}>
+      {/* A governed repository is a real link, so it can be bookmarked and survives a reload. */}
+      {bound ? (
+        <NavLink
+          to={`/bindings/${bound.id}`}
+          role="button"
+          className={({ isActive }) => (isActive ? 'active' : '')}
+        >
+          <span className={`dot ${bound.status}`} aria-hidden="true" />
+          <span className="name">{repository.name}</span>
+          <span className={`badge ${bound.status}`}>
+            {bound.status === 'published' ? `v${bound.policyVersion}` : bound.status}
+          </span>
+        </NavLink>
+      ) : (
+        <button
+          type="button"
+          onClick={() => open(repository)}
+          title="Create a governed binding for this repository"
+        >
+          <span className="dot none" aria-hidden="true" />
+          <span className="name">{repository.name}</span>
+        </button>
+      )}
+    </li>
+  )
+
   return (
     <aside className="repositories">
       <h2>Repositories</h2>
-      <ul>
-        {repositories.map((repository) => {
-          const bound = state.bindings.find((entry) => entry.repositoryPath === repository.path)
-          return (
-            <li key={repository.path}>
-              {/* A bound repository is a real link, so it can be bookmarked and survives a reload. */}
-              {bound ? (
-                <NavLink
-                  to={`/bindings/${bound.id}`}
-                  role="button"
-                  className={({ isActive }) => (isActive ? 'active' : '')}
-                >
-                  <span className="name">{repository.name}</span>
-                  <span className={`badge ${bound.status}`}>
-                    {bound.status === 'published' ? `v${bound.policyVersion}` : bound.status}
-                  </span>
-                </NavLink>
-              ) : (
-                <button type="button" onClick={() => open(repository)}>
-                  <span className="name">{repository.name}</span>
-                </button>
-              )}
-            </li>
-          )
-        })}
-        {repositories.length === 0 && <li className="empty">No git repositories found.</li>}
-      </ul>
+      <input
+        type="search"
+        aria-label="Find a repository"
+        placeholder="Find a repository"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      {governed.length > 0 && (
+        <>
+          <h3>Governed</h3>
+          <ul>{governed.map(item)}</ul>
+        </>
+      )}
+      {others.length > 0 && (
+        <>
+          <h3>Not governed yet</h3>
+          <ul>{others.map(item)}</ul>
+        </>
+      )}
+      {!repositoriesLoaded && <p className="hint">Looking for repositories…</p>}
+      {repositoriesLoaded && rows.length === 0 && (
+        <p className="empty">
+          {repositories.length === 0
+            ? 'No git repositories found. Start the Tower with CT_REPOSITORY_ROOTS pointing at your clones.'
+            : `Nothing matches "${query}".`}
+        </p>
+      )}
     </aside>
   )
 }

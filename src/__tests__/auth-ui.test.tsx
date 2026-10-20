@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import { AccessPanel } from '../components/AccessPanel'
+import { AuditIntegrity } from '../components/AuditIntegrity'
 
 type Handler = (init: RequestInit | undefined) => { status?: number; body: unknown }
 
@@ -110,28 +111,34 @@ describe('sign-in', () => {
   })
 })
 
-describe('AccessPanel', () => {
+describe('AuditIntegrity', () => {
   const verify = (ok: boolean) => () => ({
     body: { ok, checked: 4, unchained: 0, problems: ok ? [] : ['evt_1: content does not match its hash'] },
   })
 
-  it('reports an intact audit chain and hides token management from non-admins', async () => {
+  it('reports an intact audit chain', async () => {
     mockApi({ '/api/audit/verify': verify(true) })
-    render(<AccessPanel me={{ id: 'u', name: 'bob', role: 'reviewer' }} />)
-    expect(await screen.findByRole('status')).toHaveTextContent('Audit chain intact (4 events checked)')
-    expect(screen.queryByLabelText('Token name')).not.toBeInTheDocument()
+    render(<AuditIntegrity refreshKey={0} />)
+    expect(await screen.findByRole('status')).toHaveTextContent('Log verified (4 events)')
   })
 
-  it('flags a broken chain', async () => {
+  it('flags a broken chain in plain words', async () => {
     mockApi({ '/api/audit/verify': verify(false) })
-    render(<AccessPanel me={{ id: 'u', name: 'bob', role: 'viewer' }} />)
-    expect(await screen.findByRole('status')).toHaveTextContent('Audit chain broken: evt_1')
+    render(<AuditIntegrity refreshKey={0} />)
+    expect(await screen.findByRole('status')).toHaveTextContent('Log was altered: evt_1')
+  })
+})
+
+describe('AccessPanel', () => {
+  it('shows nothing to anyone but an admin', () => {
+    mockApi({})
+    const { container } = render(<AccessPanel me={{ id: 'u', name: 'bob', role: 'reviewer' }} />)
+    expect(container).toBeEmptyDOMElement()
   })
 
   it('lets an admin issue a token and shows it once', async () => {
     const tokens = [{ id: 'tok_1', name: 'admin', role: 'admin', createdAt: '' }]
     mockApi({
-      '/api/audit/verify': verify(true),
       '/api/tokens': (init) => {
         if (init?.method === 'POST') {
           const created = { id: 'tok_2', name: 'qa', role: 'viewer', createdAt: '', token: 'ct_secret_value' }
@@ -147,5 +154,7 @@ describe('AccessPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Issue token' }))
     expect(await screen.findByText('ct_secret_value')).toBeInTheDocument()
     expect(await screen.findByText('qa')).toBeInTheDocument()
+    // The role picker explains what each role can do.
+    expect(screen.getByText(/can look, not change/)).toBeInTheDocument()
   })
 })

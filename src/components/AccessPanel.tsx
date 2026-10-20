@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
-import type { AuditVerification, Principal, Role, TokenInfo } from '../types'
+import type { Principal, Role, TokenInfo } from '../types'
 
 const ROLES: Role[] = ['viewer', 'reviewer', 'owner', 'admin']
 
+const ROLE_HELP: Record<Role, string> = {
+  viewer: 'can look, not change',
+  reviewer: 'can approve gates and instruction changes',
+  owner: 'can edit, publish, revoke and start runs',
+  admin: 'can also manage people, notifications and emergency deny',
+}
+
+/** Admin-only: who can sign in, and as what. */
 export function AccessPanel({ me }: { me: Principal }) {
-  const [integrity, setIntegrity] = useState<AuditVerification | null>(null)
   const [tokens, setTokens] = useState<TokenInfo[]>([])
   const [name, setName] = useState('')
   const [role, setRole] = useState<Role>('viewer')
@@ -14,9 +21,9 @@ export function AccessPanel({ me }: { me: Principal }) {
   const isAdmin = me.role === 'admin'
 
   const load = useCallback(async () => {
+    if (!isAdmin) return
     try {
-      setIntegrity(await api.auditVerify())
-      if (isAdmin) setTokens(await api.tokens())
+      setTokens(await api.tokens())
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Request failed.')
     }
@@ -26,22 +33,12 @@ export function AccessPanel({ me }: { me: Principal }) {
     void load()
   }, [load])
 
-  const create = async () => {
-    setError(null)
-    try {
-      const result = await api.createToken(name.trim(), role)
-      setCreated(result.token)
-      setName('')
-      await load()
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Request failed.')
-    }
-  }
+  if (!isAdmin) return null
 
-  const revoke = async (id: string) => {
+  const run = async (action: () => Promise<unknown>) => {
     setError(null)
     try {
-      await api.revokeToken(id)
+      await action()
       await load()
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Request failed.')
@@ -50,62 +47,61 @@ export function AccessPanel({ me }: { me: Principal }) {
 
   return (
     <section className="access">
-      <h2>Access</h2>
-      <p className="hint">
-        Signed in as <strong>{me.name}</strong> · role <strong>{me.role}</strong>
-      </p>
-      {integrity && (
-        <p className={integrity.ok ? 'integrity ok' : 'integrity bad'} role="status">
-          {integrity.ok
-            ? `Audit chain intact (${integrity.checked} events checked)`
-            : `Audit chain broken: ${integrity.problems[0]}`}
-        </p>
-      )}
+      <h3>People and tokens</h3>
       {error && (
         <div className="banner error" role="alert">
           {error}
         </div>
       )}
-      {isAdmin && (
-        <>
-          <ul className="tokens">
-            {tokens.map((token) => (
-              <li key={token.id}>
-                <span>
-                  {token.name} <em>{token.role}</em>
-                </span>
-                <button type="button" onClick={() => void revoke(token.id)}>
-                  Revoke
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="token-form">
-            <input
-              placeholder="Token name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              aria-label="Token name"
-            />
-            <select
-              value={role}
-              onChange={(event) => setRole(event.target.value as Role)}
-              aria-label="Token role"
-            >
-              {ROLES.map((entry) => (
-                <option key={entry}>{entry}</option>
-              ))}
-            </select>
-            <button type="button" disabled={name.trim().length === 0} onClick={() => void create()}>
-              Issue token
+      <ul className="tokens">
+        {tokens.map((token) => (
+          <li key={token.id}>
+            <span>
+              {token.name} <em>{token.role}</em>
+            </span>
+            <button type="button" onClick={() => void run(() => api.revokeToken(token.id))}>
+              Revoke
             </button>
-          </div>
-          {created && (
-            <div className="banner">
-              Copy this token now; it is not shown again: <code>{created}</code>
-            </div>
-          )}
-        </>
+          </li>
+        ))}
+      </ul>
+      <div className="token-form">
+        <input
+          placeholder="Who is it for?"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          aria-label="Token name"
+        />
+        <select
+          value={role}
+          onChange={(event) => setRole(event.target.value as Role)}
+          aria-label="Token role"
+        >
+          {ROLES.map((entry) => (
+            <option key={entry}>{entry}</option>
+          ))}
+        </select>
+        <button
+          type="button"
+          disabled={name.trim().length === 0}
+          onClick={() =>
+            void run(async () => {
+              const result = await api.createToken(name.trim(), role)
+              setCreated(result.token)
+              setName('')
+            })
+          }
+        >
+          Issue token
+        </button>
+      </div>
+      <p className="hint">
+        A {role} {ROLE_HELP[role]}.
+      </p>
+      {created && (
+        <div className="banner">
+          Copy this token now. It is not shown again: <code>{created}</code>
+        </div>
       )}
     </section>
   )
