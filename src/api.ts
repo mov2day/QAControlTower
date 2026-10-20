@@ -1,5 +1,9 @@
 import type {
+  AuditVerification,
   Binding,
+  Principal,
+  Role,
+  TokenInfo,
   McpServerInfo,
   ProviderModel,
   Repository,
@@ -11,18 +15,58 @@ import type {
 
 const BASE = import.meta.env.DEV ? (import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8787') : ''
 
+const TOKEN_KEY = 'ct.token'
+
+/** Storage can throw in private windows or with blocked site data; sign-in then lasts one page load. */
+let memoryToken: string | null = null
+
+export const getToken = (): string | null => {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? memoryToken
+  } catch {
+    return memoryToken
+  }
+}
+
+export const setToken = (token: string | null) => {
+  memoryToken = token
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token)
+    else localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // keep the in-memory copy
+  }
+}
+
+export class AuthError extends Error {}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getToken()
   const response = await fetch(`${BASE}${path}`, {
     ...init,
-    headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers ?? {}),
+    },
   })
   const text = await response.text()
   const data = text ? JSON.parse(text) : null
+  if (response.status === 401) throw new AuthError(data?.error ?? 'Authentication required.')
   if (!response.ok) throw new Error(data?.error ?? `Request failed: ${response.status}`)
   return data as T
 }
 
 export const api = {
+  me: () => call<Principal>('/api/me'),
+  auditVerify: () => call<AuditVerification>('/api/audit/verify'),
+  tokens: () => call<TokenInfo[]>('/api/tokens'),
+  createToken: (name: string, role: Role) =>
+    call<TokenInfo & { token: string }>('/api/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ name, role }),
+    }),
+  revokeToken: (id: string) => call<{ revoked: string }>(`/api/tokens/${id}`, { method: 'DELETE' }),
   state: () => call<TowerState>('/api/state'),
   repositories: () => call<Repository[]>('/api/repositories'),
   skills: (repositoryPath: string) =>

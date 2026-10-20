@@ -25,6 +25,9 @@ export const HARD_DENY_READ = [
   '**/*.key',
   'id_rsa*',
   '**/id_rsa*',
+  // The Tower's plugin secret lives here; an agent must never be able to read it.
+  '.opencode/control-tower/secret.json',
+  '**/.opencode/control-tower/secret.json',
 ]
 export const HARD_DENY_EDIT = [
   '.opencode/**',

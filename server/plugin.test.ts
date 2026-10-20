@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   decide,
   detectInjection,
@@ -37,6 +37,7 @@ describe('plugin module shape', () => {
 })
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
 import { compilePluginPolicy } from './compile.js'
+import { verifyPluginRequest } from './security.js'
 
 const ROOT = process.platform === 'win32' ? 'C:\\GitHub\\demo' : '/repo/demo'
 
@@ -143,9 +144,14 @@ describe('toRelative', () => {
 })
 
 describe('ControlTowerPlugin in a manually launched session', () => {
-  const setup = async () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const setup = async (secret?: string) => {
     const root = mkdtempSync(join(tmpdir(), 'ct-plugin-'))
-    mkdirSync(join(root, '.opencode'), { recursive: true })
+    mkdirSync(join(root, '.opencode', 'control-tower'), { recursive: true })
+    if (secret) {
+      writeFileSync(join(root, '.opencode', 'control-tower', 'secret.json'), JSON.stringify({ secret }))
+    }
     const agents = cloneBuiltInAgents()
     const policy = compilePluginPolicy(
       {
@@ -181,6 +187,47 @@ describe('ControlTowerPlugin in a manually launched session', () => {
     await hooks['chat.message']({ sessionID: 'ses_1', agent: 'implementer' })
     await expect(call('ses_1', 'write', { filePath: 'tests/cart.test.js' })).resolves.toBeUndefined()
     await expect(call('ses_1', 'write', { filePath: '.opencode/opencode.json' })).rejects.toThrow(/denied/)
+  })
+
+  it('signs every callback to the Tower so it can reject forgeries', async () => {
+    const calls: { url: string; init: RequestInit }[] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push({ url, init })
+      return new Response('{}', { status: 202 })
+    })
+    const { hooks, call } = await setup('plugin-secret')
+    await hooks['chat.message']({ sessionID: 'ses_s', agent: 'implementer' })
+    await expect(call('ses_s', 'write', { filePath: '.opencode/opencode.json' })).rejects.toThrow(/denied/)
+
+    const event = calls.find((entry) => entry.url.endsWith('/api/plugin/event'))!
+    const headers = event.init.headers as Record<string, string>
+    expect(headers['x-ct-binding']).toBe('bnd_test')
+    expect(
+      verifyPluginRequest(
+        'plugin-secret',
+        { timestamp: headers['x-ct-timestamp'], signature: headers['x-ct-signature'] },
+        'POST',
+        '/api/plugin/event',
+        String(event.init.body),
+      ),
+    ).toBe(true)
+    expect(
+      verifyPluginRequest(
+        'a-different-secret',
+        { timestamp: headers['x-ct-timestamp'], signature: headers['x-ct-signature'] },
+        'POST',
+        '/api/plugin/event',
+        String(event.init.body),
+      ),
+    ).toBe(false)
+  })
+
+  it('refuses agents any read of the Tower secret', async () => {
+    const { hooks, call } = await setup('plugin-secret')
+    await hooks['chat.message']({ sessionID: 'ses_k', agent: 'research' })
+    await expect(call('ses_k', 'read', { filePath: '.opencode/control-tower/secret.json' })).rejects.toThrow(
+      /denied/,
+    )
   })
 
   it('gives an agent the Tower never configured read-only floor authority', async () => {

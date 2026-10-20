@@ -36,7 +36,7 @@ const GENERATED_FILES: Record<string, string> = {
     '---\ndescription: Approve a governed pipeline stage (human gate). Usage: /approve <stage>\n---\nApprove stage $ARGUMENTS\n',
   'command/reject.md':
     '---\ndescription: Reject a governed pipeline stage and stop. Usage: /reject <stage>\n---\nReject stage $ARGUMENTS\n',
-  'control-tower/.gitignore': 'state/\n',
+  'control-tower/.gitignore': 'state/\nsecret.json\n',
 }
 
 /** OpenCode skips a plugin that throws on load and only logs it, so read the log back. */
@@ -146,6 +146,7 @@ export async function deployBinding(
   binding: Binding,
   skills: SkillRef[],
   towerUrl: string,
+  pluginSecret: string,
 ): Promise<DeploymentResult> {
   const repositoryPath = resolve(binding.repositoryPath)
   await access(repositoryPath, constants.R_OK | constants.W_OK)
@@ -171,6 +172,15 @@ export async function deployBinding(
     'utf8',
   )
   files.push('.opencode/control-tower.policy.json')
+
+  // Signs the plugin's callbacks. Git-ignored, and denied to every agent's read tools.
+  await mkdir(join(openCodeDir, 'control-tower'), { recursive: true })
+  await writeFile(
+    join(openCodeDir, 'control-tower', 'secret.json'),
+    `${JSON.stringify({ secret: pluginSecret })}\n`,
+    { encoding: 'utf8', mode: 0o600 },
+  )
+  files.push('.opencode/control-tower/secret.json')
 
   for (const [target, source] of PLUGIN_FILES) {
     await mkdir(dirname(join(openCodeDir, target)), { recursive: true })

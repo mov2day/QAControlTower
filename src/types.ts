@@ -366,6 +366,11 @@ export interface AuditEvent {
   stage: Stage | null
   policyVersion: number | null
   ruleId: string | null
+  /** Who caused it: an API principal, "system" or "plugin". */
+  actor?: string
+  /** Hash chain over the log; see server/audit.ts. */
+  prevHash?: string
+  hash?: string
 }
 
 export interface TowerState {
@@ -381,4 +386,26 @@ export interface ProviderModel {
   id: string
   provider: string
   name: string
+}
+
+export type Role = 'viewer' | 'reviewer' | 'owner' | 'admin'
+
+export interface Principal {
+  id: string
+  name: string
+  role: Role
+}
+
+export interface TokenInfo {
+  id: string
+  name: string
+  role: Role
+  createdAt: string
+}
+
+export interface AuditVerification {
+  ok: boolean
+  checked: number
+  unchained: number
+  problems: string[]
 }

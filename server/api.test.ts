@@ -1,0 +1,227 @@
+// @vitest-environment node
+import { spawn, type ChildProcess } from 'node:child_process'
+import { readFile, mkdtemp } from 'node:fs/promises'
+import { request } from 'node:http'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { signPluginRequest } from './security.js'
+
+const ADMIN = 'ct_test_admin_token'
+let child: ChildProcess
+let base = ''
+let dataDir = ''
+let port = 0
+
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const probe = createServer().listen(0, '127.0.0.1', () => {
+      const { port: found } = probe.address() as { port: number }
+      probe.close(() => resolve(found))
+    })
+  })
+
+/** fetch() cannot override Host, so DNS-rebinding probes go through node:http. */
+const statusWithHost = (host: string) =>
+  new Promise<number>((resolve, reject) => {
+    const req = request(
+      { host: '127.0.0.1', port, path: '/api/state', headers: { host, authorization: `Bearer ${ADMIN}` } },
+      (res) => {
+        res.resume()
+        resolve(res.statusCode ?? 0)
+      },
+    )
+    req.on('error', reject)
+    req.end()
+  })
+
+const api = (
+  path: string,
+  init: RequestInit & { token?: string | null; headers?: Record<string, string> } = {},
+) => {
+  const { token = ADMIN, headers, ...rest } = init
+  return fetch(`${base}${path}`, {
+    ...rest,
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+  })
+}
+
+beforeAll(async () => {
+  port = await freePort()
+  base = `http://127.0.0.1:${port}`
+  dataDir = await mkdtemp(join(tmpdir(), 'ct-api-'))
+  child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      CT_DATA_FILE: join(dataDir, 'tower.json'),
+      CT_API_TOKEN: ADMIN,
+      CT_REPOSITORY_ROOTS: dataDir,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Tower did not start')), 20_000)
+    child.stdout!.on('data', (chunk: Buffer) => {
+      if (String(chunk).includes('listening')) {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
+    child.on('exit', () => reject(new Error('Tower exited early')))
+  })
+}, 30_000)
+
+afterAll(() => {
+  child?.kill('SIGTERM')
+})
+
+describe('API security', () => {
+  it('rejects requests without a valid token', async () => {
+    expect((await api('/api/state', { token: null })).status).toBe(401)
+    expect((await api('/api/state', { token: 'ct_nope' })).status).toBe(401)
+    expect((await api('/api/bindings', { token: null, method: 'POST', body: '{}' })).status).toBe(401)
+  })
+
+  it('serves an authenticated state read', async () => {
+    const res = await api('/api/state')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toHaveProperty('bindings')
+  })
+
+  it('refuses unknown hosts (DNS rebinding) and foreign origins, and never answers with a wildcard CORS', async () => {
+    expect(await statusWithHost('evil.example:80')).toBe(403)
+    expect(await statusWithHost(`localhost:${port}`)).toBe(200)
+    const foreign = await api('/api/state', { headers: { origin: 'https://evil.example' } })
+    expect(foreign.status).toBe(403)
+
+    const ok = await api('/api/state', { headers: { origin: 'http://localhost:5173' } })
+    expect(ok.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
+    const preflight = await fetch(`${base}/api/state`, {
+      method: 'OPTIONS',
+      headers: { origin: 'http://localhost:5173' },
+    })
+    expect(preflight.status).toBe(204)
+    expect(preflight.headers.get('access-control-allow-headers')).toContain('authorization')
+  })
+
+  it('enforces roles', async () => {
+    const created = await api('/api/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'v', role: 'viewer' }),
+    })
+    expect(created.status).toBe(201)
+    const { token } = (await created.json()) as { token: string }
+
+    expect((await api('/api/state', { token })).status).toBe(200)
+    const write = await api('/api/bindings', {
+      token,
+      method: 'POST',
+      body: JSON.stringify({ repositoryPath: dataDir, repositoryName: 'x' }),
+    })
+    expect(write.status).toBe(403)
+    expect((await api('/api/tokens', { token })).status).toBe(403)
+    expect(await (await api('/api/me', { token })).json()).toMatchObject({ role: 'viewer' })
+  })
+
+  it('validates request bodies', async () => {
+    const bad = await api('/api/bindings', { method: 'POST', body: JSON.stringify({ repositoryPath: '' }) })
+    expect(bad.status).toBe(400)
+
+    const made = await api('/api/bindings', {
+      method: 'POST',
+      body: JSON.stringify({ repositoryPath: join(dataDir, 'repo-a'), repositoryName: 'repo-a' }),
+    })
+    const binding = (await made.json()) as { id: string }
+    const wrong = await api(`/api/bindings/${binding.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ budgets: { maxRunMinutes: -5, maxRepairAttempts: 2 } }),
+    })
+    expect(wrong.status).toBe(400)
+    expect(((await wrong.json()) as { error: string }).error).toContain('budgets')
+
+    const badAgents = await api(`/api/bindings/${binding.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ agents: [{ id: 'x' }] }),
+    })
+    expect(badAgents.status).toBe(400)
+  })
+
+  it('records the acting principal and keeps the audit chain intact', async () => {
+    const made = await api('/api/runs', {
+      method: 'POST',
+      body: JSON.stringify({ bindingId: 'missing', task: 'a long enough task' }),
+    })
+    expect(made.status).toBe(400)
+    const verify = await (await api('/api/audit/verify')).json()
+    expect(verify).toMatchObject({ ok: true })
+    const state = (await (await api('/api/state')).json()) as { audit: { actor?: string; title: string }[] }
+    expect(state.audit.find((event) => event.title.startsWith('API token created'))?.actor).toBe(
+      'admin (env) (admin)',
+    )
+  })
+})
+
+describe('plugin callbacks', () => {
+  const bindingId = async () => {
+    const state = (await (await api('/api/state')).json()) as { bindings: { id: string }[] }
+    return state.bindings[0].id
+  }
+  const post = (id: string, body: string, headers: Record<string, string>) =>
+    fetch(`${base}/api/plugin/event`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-ct-binding': id, ...headers },
+      body,
+    })
+
+  it('rejects unsigned and wrongly signed events', async () => {
+    const id = await bindingId()
+    const body = JSON.stringify({
+      bindingId: id,
+      sessionID: 's',
+      kind: 'deny',
+      tool: 'edit',
+      target: 'x',
+      ruleId: 'R',
+      detail: 'd',
+    })
+    expect((await post(id, body, {})).status).toBe(401)
+
+    const timestamp = String(Date.now())
+    const forged = signPluginRequest('not-the-secret', timestamp, 'POST', '/api/plugin/event', body)
+    expect((await post(id, body, { 'x-ct-timestamp': timestamp, 'x-ct-signature': forged })).status).toBe(401)
+  })
+
+  it('accepts an event signed with the binding secret and rejects a binding mismatch', async () => {
+    const id = await bindingId()
+    const auth = JSON.parse(await readFile(join(dataDir, 'auth.json'), 'utf8')) as { signingKey: string }
+    const { createHmac } = await import('node:crypto')
+    const secret = createHmac('sha256', auth.signingKey).update(`plugin:${id}`).digest('hex')
+
+    const body = JSON.stringify({
+      bindingId: id,
+      sessionID: 's',
+      kind: 'deny',
+      tool: 'edit',
+      target: 'x',
+      ruleId: 'R',
+      detail: 'd',
+    })
+    const timestamp = String(Date.now())
+    const signature = signPluginRequest(secret, timestamp, 'POST', '/api/plugin/event', body)
+    expect((await post(id, body, { 'x-ct-timestamp': timestamp, 'x-ct-signature': signature })).status).toBe(
+      202,
+    )
+
+    const other = JSON.stringify({ bindingId: 'someone-else', sessionID: 's', kind: 'deny' })
+    const otherSig = signPluginRequest(secret, timestamp, 'POST', '/api/plugin/event', other)
+    expect((await post(id, other, { 'x-ct-timestamp': timestamp, 'x-ct-signature': otherSig })).status).toBe(
+      401,
+    )
+  })
+})

@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { access } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type {
-  AuditEvent,
   AuditKind,
   AutoReview,
   Binding,
@@ -22,6 +21,7 @@ import {
   parseVerdict,
   stageChecks,
 } from './auto-review.js'
+import { appendAudit, type AuditInput } from './audit.js'
 import { REVIEWER_ID } from './catalog.js'
 import type { Store } from './store.js'
 import { InstancePool, commandsRun, failedToolCalls, textOf } from './opencode-server.js'
@@ -133,12 +133,11 @@ export class Orchestrator {
     return this.sessions.get(sessionId) ?? null
   }
 
-  private audit(state: TowerState, input: Omit<AuditEvent, 'id' | 'at'> & { kind: AuditKind }): void {
-    state.audit.unshift({ ...input, id: `evt_${randomUUID().slice(0, 8)}`, at: new Date().toISOString() })
-    if (state.audit.length > 1000) state.audit.length = 1000
+  private audit(state: TowerState, input: AuditInput): void {
+    appendAudit(state, { actor: 'system', ...input })
   }
 
-  async startRun(binding: Binding, task: string): Promise<Run> {
+  async startRun(binding: Binding, task: string, actor = 'system'): Promise<Run> {
     const stages: StageRun[] = binding.pipeline
       .filter((gate) => gate.enabled)
       .map((gate) => ({
@@ -178,6 +177,7 @@ export class Orchestrator {
       state.runs.unshift(run)
       this.audit(state, {
         kind: 'system',
+        actor,
         title: 'Run accepted',
         detail: task,
         bindingId: binding.id,
@@ -696,7 +696,13 @@ export class Orchestrator {
     }
   }
 
-  async review(runId: string, stage: Stage, decision: 'approved' | 'rejected', note: string) {
+  async review(
+    runId: string,
+    stage: Stage,
+    decision: 'approved' | 'rejected',
+    note: string,
+    actor = 'system',
+  ) {
     await this.store.update((state) => {
       const run = state.runs.find((entry) => entry.id === runId)
       if (!run) throw new Error('Run not found.')
@@ -711,6 +717,7 @@ export class Orchestrator {
       if (decision === 'rejected') run.endedAt = new Date().toISOString()
       this.audit(state, {
         kind: 'approval',
+        actor,
         title: `${STAGE_TITLES[stage]} ${decision}`,
         detail: note || 'No reviewer note supplied.',
         bindingId: run.bindingId,
@@ -766,6 +773,7 @@ export class Orchestrator {
       }
       if (input.kind === 'pipeline') {
         this.audit(state, {
+          actor: 'plugin',
           kind: input.ruleId.startsWith('HUMAN-')
             ? 'approval'
             : input.ruleId.startsWith('REVIEW-')
@@ -787,6 +795,7 @@ export class Orchestrator {
         input.kind === 'mcp-write'
       ) {
         this.audit(state, {
+          actor: 'plugin',
           kind: input.kind === 'mcp-write' ? 'review' : input.kind,
           title:
             input.kind === 'alert'
@@ -807,7 +816,7 @@ export class Orchestrator {
     })
   }
 
-  async cancel(runId: string, reason: string) {
+  async cancel(runId: string, reason: string, actor = 'system') {
     this.cancelled.add(runId)
     const run = this.currentRun(runId)
     if (!run) return
@@ -820,10 +829,10 @@ export class Orchestrator {
         // session may already be finished
       }
     }
-    await this.finish(runId, 'cancelled', reason)
+    await this.finish(runId, 'cancelled', reason, actor)
   }
 
-  private async finish(runId: string, status: Run['status'], detail: string) {
+  private async finish(runId: string, status: Run['status'], detail: string, actor = 'system') {
     await this.store.update((state) => {
       const run = state.runs.find((entry) => entry.id === runId)
       if (!run) return
@@ -834,6 +843,7 @@ export class Orchestrator {
       }
       this.audit(state, {
         kind: status === 'passed' ? 'system' : 'revocation',
+        actor,
         title: `Run ${status}`,
         detail,
         bindingId: run.bindingId,

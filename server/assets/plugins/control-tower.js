@@ -8,6 +8,7 @@
  * Throwing inside tool.execute.before is a hard denial.
  */
 
+import { createHmac } from "node:crypto"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import {
@@ -91,16 +92,45 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
     return chain
   }
 
+  /** Callback signing secret, written by the Tower at publish; denied to every agent. */
+  function towerSecret() {
+    try {
+      return JSON.parse(readFileSync(join(root, ".opencode", "control-tower", "secret.json"), "utf8")).secret
+    } catch {
+      return null
+    }
+  }
+
+  /** Every callback is HMAC-signed so the Tower can reject forged events and session lookups. */
+  function towerFetch(policy, method, path, bodyText, timeoutMs) {
+    const timestamp = String(Date.now())
+    const headers = { "x-ct-binding": policy.bindingId, "x-ct-timestamp": timestamp }
+    const secret = towerSecret()
+    if (secret) {
+      headers["x-ct-signature"] = createHmac("sha256", secret)
+        .update(timestamp + "\n" + method + "\n" + path + "\n" + bodyText)
+        .digest("hex")
+    }
+    if (bodyText) headers["content-type"] = "application/json"
+    return fetch(policy.towerUrl + path, {
+      method,
+      headers,
+      body: bodyText || undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  }
+
   async function report(body) {
     const policy = safePolicy()
     if (!policy) return
     try {
-      await fetch(policy.towerUrl + "/api/plugin/event", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ bindingId: policy.bindingId, ancestors: ancestorsOf(body.sessionID), ...body }),
-        signal: AbortSignal.timeout(3000),
-      })
+      await towerFetch(
+        policy,
+        "POST",
+        "/api/plugin/event",
+        JSON.stringify({ bindingId: policy.bindingId, ancestors: ancestorsOf(body.sessionID), ...body }),
+        3000,
+      )
     } catch {
       // Audit delivery is best effort; enforcement never depends on it.
     }
@@ -134,9 +164,12 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
   async function agentFor(policy, sessionID) {
     if (sessionAgents.has(sessionID)) return sessionAgents.get(sessionID)
     try {
-      const response = await fetch(
-        policy.towerUrl + "/api/plugin/session/" + encodeURIComponent(sessionID),
-        { signal: AbortSignal.timeout(2000) },
+      const response = await towerFetch(
+        policy,
+        "GET",
+        "/api/plugin/session/" + encodeURIComponent(sessionID),
+        "",
+        2000,
       )
       if (response.ok) {
         const data = await response.json()

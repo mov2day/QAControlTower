@@ -630,3 +630,62 @@ pre {
 .audit li.review strong {
   color: var(--warn);
 }
+
+.whoami {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+
+.signin {
+  max-width: 420px;
+  margin: 24px auto;
+}
+
+.signin label {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0;
+}
+
+.access {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+}
+
+.access .tokens {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.access .tokens li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.access .token-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.access .token-form input {
+  flex: 1 1 120px;
+}
+
+.integrity.ok {
+  color: var(--ok);
+}
+
+.integrity.bad {
+  color: var(--bad);
+}
+
+.audit .actor {
+  color: var(--muted);
+  font-size: 11px;
+}

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api } from './api'
+import { api, AuthError, setToken } from './api'
 import { AgentEditor } from './components/AgentEditor'
+import { AccessPanel } from './components/AccessPanel'
 import { EffectivePermissions } from './components/EffectivePermissions'
 import { McpAccessPanel } from './components/McpAccessPanel'
 import { RunTimeline } from './components/RunTimeline'
+import { SignIn } from './components/SignIn'
 import {
   STAGES,
   type Binding,
+  type Principal,
   type ProviderModel,
   type Repository,
   type SkillRef,
@@ -22,6 +25,30 @@ const EMPTY: TowerState = {
 }
 
 export default function App() {
+  const [me, setMe] = useState<Principal | null>(null)
+  const [checked, setChecked] = useState(false)
+  const [notice, setNotice] = useState<string | undefined>()
+
+  useEffect(() => {
+    api
+      .me()
+      .then(setMe)
+      .catch(() => undefined)
+      .finally(() => setChecked(true))
+  }, [])
+
+  const signOut = useCallback((reason?: string) => {
+    setToken(null)
+    setMe(null)
+    setNotice(reason)
+  }, [])
+
+  if (!checked) return null
+  if (!me) return <SignIn onSignedIn={setMe} notice={notice} />
+  return <Tower me={me} onSignOut={signOut} />
+}
+
+function Tower({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) => void }) {
   const [state, setState] = useState<TowerState>(EMPTY)
   const [repositories, setRepositories] = useState<Repository[]>([])
   const [skills, setSkills] = useState<SkillRef[]>([])
@@ -45,9 +72,10 @@ export default function App() {
       const next = await api.state()
       if (pendingSaves.current === 0) setState(next)
     } catch (caught) {
+      if (caught instanceof AuthError) return onSignOut('Your token is no longer valid. Sign in again.')
       setError(caught instanceof Error ? caught.message : 'Cannot reach the Control Tower API.')
     }
-  }, [])
+  }, [onSignOut])
 
   useEffect(() => {
     void refresh()
@@ -134,6 +162,12 @@ export default function App() {
       <header className="top">
         <h1>QA Control Tower</h1>
         <p>Govern OpenCode agents per repository: instruction, skills, authority, review gates.</p>
+        <p className="whoami">
+          {me.name} · {me.role}{' '}
+          <button type="button" onClick={() => onSignOut()}>
+            Sign out
+          </button>
+        </p>
       </header>
 
       {error && (
@@ -549,12 +583,14 @@ export default function App() {
         </main>
 
         <aside className="audit">
+          <AccessPanel me={me} />
           <h2>Audit</h2>
           <ul>
             {state.audit.slice(0, 60).map((entry) => (
               <li key={entry.id} className={entry.kind}>
                 <span className="when">{new Date(entry.at).toLocaleTimeString()}</span>
                 <strong>{entry.title}</strong>
+                {entry.actor && <span className="actor"> · {entry.actor}</span>}
                 <p>{entry.detail}</p>
                 {entry.ruleId && <code>{entry.ruleId}</code>}
               </li>

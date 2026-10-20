@@ -14,7 +14,7 @@ import { HARD_DENY_READ, ORCHESTRATOR_ID, REVIEWER_ID } from './catalog.js'
 import { mcpReaderAgent, mcpReaderId, mcpToolKey } from './mcp.js'
 
 /** Bump whenever compiled output changes meaning, so older deployments are forced to republish. */
-export const COMPILER_VERSION = 8
+export const COMPILER_VERSION = 9
 
 const grantedAccess = (binding: Binding) =>
   (binding.mcpAccess ?? []).filter((entry) => entry.tools.length > 0)

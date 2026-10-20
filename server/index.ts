@@ -11,6 +11,7 @@ import {
   type Stage,
   type TowerState,
 } from '../src/types.js'
+import { appendAudit, verifyAuditChain } from './audit.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE, migrateBinding } from './catalog.js'
 import { COMPILER_VERSION } from './compile.js'
 import { deployBinding, revokeInRepo } from './deploy.js'
@@ -20,10 +21,42 @@ import { InstancePool } from './opencode-server.js'
 import { Orchestrator } from './orchestrator.js'
 import { ProcessRegistry } from './process-registry.js'
 import { DEFAULT_REVIEW_POLICY } from './review-policy.js'
+import {
+  BadRequest,
+  bindingPatch,
+  createBindingBody,
+  createTokenBody,
+  parseBody,
+  reasonBody,
+  reviewBody,
+  revokeBody,
+  SKILL_ID,
+  startRunBody,
+} from './schemas.js'
+import {
+  allowedRequestOrigins,
+  AuthStore,
+  bearerToken,
+  can,
+  requiredPermission,
+  verifyPluginRequest,
+  type Principal,
+} from './security.js'
 import { Store } from './store.js'
 
 const PORT = Number(process.env.PORT ?? 8787)
+const HOST = process.env.CT_HOST ?? '127.0.0.1'
 const TOWER_URL = `http://127.0.0.1:${PORT}`
+const csv = (value: string | undefined) =>
+  value
+    ?.split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean) ?? []
+const allowed = allowedRequestOrigins(
+  PORT,
+  csv(process.env.CT_ALLOWED_HOSTS),
+  csv(process.env.CT_ALLOWED_ORIGINS),
+)
 
 const DATA_FILE = process.env.CT_DATA_FILE ?? join(process.cwd(), 'data', 'control-tower.json')
 
@@ -51,32 +84,36 @@ const store = new Store<TowerState>(DATA_FILE, () => ({
   },
 }))
 
+const auth = new AuthStore(join(dirname(DATA_FILE), 'auth.json'), process.env.CT_API_TOKEN)
+
 // Per port: only this Tower's successor may reap its servers, never a sibling Tower.
 const registry = new ProcessRegistry(join(dirname(DATA_FILE), `opencode-processes.${PORT}.json`))
 const pool = new InstancePool(registry)
 const orchestrator = new Orchestrator(store, pool)
 
-const readBody = (req: IncomingMessage) =>
-  new Promise<Record<string, unknown>>((resolve, reject) => {
+const readRaw = (req: IncomingMessage) =>
+  new Promise<string>((resolve, reject) => {
     let raw = ''
     req.on('data', (chunk) => {
       raw += chunk
-      if (raw.length > 5_000_000) reject(new Error('Request body too large.'))
+      if (raw.length > 5_000_000) reject(new BadRequest('Request body too large.'))
     })
-    req.on('end', () => {
-      try {
-        resolve(raw ? (JSON.parse(raw) as Record<string, unknown>) : {})
-      } catch {
-        reject(new Error('Invalid JSON body.'))
-      }
-    })
+    req.on('end', () => resolve(raw))
+    req.on('error', reject)
   })
 
+const parseJson = (raw: string): unknown => {
+  try {
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    throw new BadRequest('Invalid JSON body.')
+  }
+}
+
+const readBody = async (req: IncomingMessage) => parseJson(await readRaw(req))
+
 const send = (res: ServerResponse, status: number, value: unknown) => {
-  res.writeHead(status, {
-    'content-type': 'application/json',
-    'access-control-allow-origin': '*',
-  })
+  res.writeHead(status, { 'content-type': 'application/json' })
   res.end(JSON.stringify(value))
 }
 
@@ -113,9 +150,6 @@ async function createBinding(repositoryPath: string, repositoryName: string): Pr
 
 const route = (method: string, pattern: RegExp, url: URL, reqMethod: string) =>
   reqMethod === method ? pattern.exec(url.pathname) : null
-
-/** Skill ids reach the filesystem on unmount, so only OpenCode's own name shape is accepted. */
-const SKILL_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/
 
 /** MCP names become permission keys and agent ids, so only plain identifiers are accepted. */
 const MCP_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/
@@ -154,19 +188,12 @@ function parseReviewPolicy(value: unknown): ReviewPolicy {
   }
 }
 
-function requireRevocationReason(payload: Record<string, unknown>): string {
-  const reason = String(payload.reason ?? '').trim()
-  if (reason.length < 8) throw new Error('A reason of 8+ characters is required.')
-  if (payload.confirmation !== 'REVOKE') throw new Error('Confirmation must be the word REVOKE.')
-  return reason
-}
-
-async function publishBinding(bindingId: string): Promise<Binding> {
+async function publishBinding(bindingId: string, actor: string): Promise<Binding> {
   const binding = findBinding(bindingId)
   if (binding.status === 'revoked') throw new Error('A revoked binding cannot be published.')
   const next: Binding = { ...binding, policyVersion: binding.policyVersion + 1 }
   const skills = await discoverSkills(binding.repositoryPath)
-  const deployment = await deployBinding(next, skills, TOWER_URL)
+  const deployment = await deployBinding(next, skills, TOWER_URL, auth.pluginSecret(binding.id))
   const saved = await store.update((state) => {
     const target = state.bindings.find((entry) => entry.id === binding.id)
     if (!target) throw new Error('Binding not found.')
@@ -175,9 +202,8 @@ async function publishBinding(bindingId: string): Promise<Binding> {
     target.publishedAt = new Date().toISOString()
     target.updatedAt = target.publishedAt
     target.lastDeployment = deployment
-    state.audit.unshift({
-      id: `evt_${randomUUID().slice(0, 8)}`,
-      at: new Date().toISOString(),
+    appendAudit(state, {
+      actor,
       kind: 'deploy',
       title: `Policy v${next.policyVersion} published to ${target.repositoryName}`,
       detail: deployment.verification.ok
@@ -197,6 +223,12 @@ async function publishBinding(bindingId: string): Promise<Binding> {
 }
 
 await store.load()
+const bootstrapToken = await auth.load()
+if (bootstrapToken) {
+  console.log('[tower] No API tokens existed, so an admin token was created. It is shown once:')
+  console.log(`[tower]   ${bootstrapToken}`)
+  console.log('[tower] Paste it into the UI sign-in, or set CT_API_TOKEN to choose your own.')
+}
 if (store.get().bindings.some((binding) => migrateBinding(structuredClone(binding)))) {
   await store.update((state) => {
     for (const binding of state.bindings) migrateBinding(binding)
@@ -208,19 +240,50 @@ for (const stale of await registry.reapStale()) {
   console.log(`[tower] reaped orphaned opencode serve pid=${stale.pid} (${stale.repositoryPath})`)
 }
 
+/** Plugin callbacks carry a per-binding HMAC; the secret is derived, never stored with the binding. */
+function pluginAuthorised(req: IncomingMessage, method: string, target: string, body: string): boolean {
+  const binding = req.headers['x-ct-binding']
+  const timestamp = req.headers['x-ct-timestamp']
+  const signature = req.headers['x-ct-signature']
+  if (typeof binding !== 'string' || typeof timestamp !== 'string' || typeof signature !== 'string')
+    return false
+  if (!store.get().bindings.some((entry) => entry.id === binding)) return false
+  return verifyPluginRequest(auth.pluginSecret(binding), { timestamp, signature }, method, target, body)
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', TOWER_URL)
-  if (req.method === 'OPTIONS') {
+  const method = req.method ?? 'GET'
+
+  // DNS-rebinding guard: a hostile page resolving its own name to 127.0.0.1 still sends its own Host.
+  if (!allowed.hosts.has(String(req.headers.host ?? '')))
+    return send(res, 403, { error: 'Host not allowed.' })
+
+  const origin = req.headers.origin
+  if (origin) {
+    if (!allowed.origins.has(origin)) return send(res, 403, { error: 'Origin not allowed.' })
+    res.setHeader('access-control-allow-origin', origin)
+    res.setHeader('vary', 'Origin')
+  }
+  if (method === 'OPTIONS') {
     res.writeHead(204, {
-      'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'GET,POST,PUT,OPTIONS',
-      'access-control-allow-headers': 'content-type',
+      'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS',
+      'access-control-allow-headers': 'content-type,authorization',
     })
     return res.end()
   }
 
   try {
-    const method = req.method ?? 'GET'
+    let principal: Principal = { id: 'plugin', name: 'plugin', role: 'viewer' }
+    if (!url.pathname.startsWith('/api/plugin/')) {
+      const found = auth.authenticate(bearerToken(req.headers.authorization))
+      if (!found) return send(res, 401, { error: 'Authentication required.' })
+      if (!can(found.role, requiredPermission(method, url.pathname))) {
+        return send(res, 403, { error: `Your role (${found.role}) cannot do that.` })
+      }
+      principal = found
+    }
+    const actor = `${principal.name} (${principal.role})`
 
     if (route('GET', /^\/api\/state$/, url, method)) {
       return send(res, 200, { ...store.get(), compilerVersion: COMPILER_VERSION })
@@ -261,15 +324,23 @@ const server = createServer(async (req, res) => {
       return send(res, 200, models)
     }
 
-    // --- plugin callbacks -------------------------------------------------
+    // --- plugin callbacks (HMAC-signed by the deployed plugin) -------------
     const owner = route('GET', /^\/api\/plugin\/session\/(.+)$/, url, method)
     if (owner) {
+      if (!pluginAuthorised(req, method, req.url ?? '', ''))
+        return send(res, 401, { error: 'Invalid plugin signature.' })
       const found = orchestrator.ownerOf(decodeURIComponent(owner[1]))
       return send(res, found ? 200 : 404, found ?? { error: 'Unknown session.' })
     }
 
     if (route('POST', /^\/api\/plugin\/event$/, url, method)) {
-      const payload = await readBody(req)
+      const raw = await readRaw(req)
+      if (!pluginAuthorised(req, method, req.url ?? '', raw))
+        return send(res, 401, { error: 'Invalid plugin signature.' })
+      const payload = parseJson(raw) as Record<string, unknown>
+      if (payload.bindingId !== req.headers['x-ct-binding']) {
+        return send(res, 401, { error: 'Binding mismatch.' })
+      }
       const text = (key: string) => (typeof payload[key] === 'string' ? (payload[key] as string) : '')
       const ancestors = Array.isArray(payload.ancestors)
         ? payload.ancestors.filter((id): id is string => typeof id === 'string').slice(0, 5)
@@ -288,14 +359,57 @@ const server = createServer(async (req, res) => {
       return send(res, 202, { accepted: true })
     }
 
+    // --- identity, tokens, audit integrity -----------------------------------
+    if (route('GET', /^\/api\/me$/, url, method)) return send(res, 200, principal)
+
+    if (route('GET', /^\/api\/audit\/verify$/, url, method)) {
+      return send(res, 200, verifyAuditChain(store.get().audit))
+    }
+
+    if (route('GET', /^\/api\/tokens$/, url, method)) return send(res, 200, auth.list())
+
+    if (route('POST', /^\/api\/tokens$/, url, method)) {
+      const { name, role } = parseBody(createTokenBody, await readBody(req))
+      const created = await auth.createToken(name, role)
+      await store.update((state) => {
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: `API token created for ${name} (${role})`,
+          detail: created.record.id,
+          bindingId: null,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: null,
+        })
+      })
+      // The plaintext token is shown exactly once.
+      return send(res, 201, { ...created.record, token: created.token })
+    }
+
+    const tokenRevoke = route('DELETE', /^\/api\/tokens\/([^/]+)$/, url, method)
+    if (tokenRevoke) {
+      if (!(await auth.revokeToken(tokenRevoke[1]))) return send(res, 404, { error: 'Unknown token.' })
+      await store.update((state) => {
+        appendAudit(state, {
+          actor,
+          kind: 'revocation',
+          title: 'API token revoked',
+          detail: tokenRevoke[1],
+          bindingId: null,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: null,
+        })
+      })
+      return send(res, 200, { revoked: tokenRevoke[1] })
+    }
+
     // --- bindings ---------------------------------------------------------
     if (route('POST', /^\/api\/bindings$/, url, method)) {
-      const payload = await readBody(req)
-      const repositoryPath = String(payload.repositoryPath ?? '')
-      const repositoryName = String(payload.repositoryName ?? '')
-      if (!repositoryPath || !repositoryName) {
-        return send(res, 400, { error: 'repositoryPath and repositoryName are required.' })
-      }
+      const { repositoryPath, repositoryName } = parseBody(createBindingBody, await readBody(req))
       const existing = store.get().bindings.find((binding) => binding.repositoryPath === repositoryPath)
       if (existing) return send(res, 200, existing)
       return send(res, 201, await createBinding(repositoryPath, repositoryName))
@@ -303,7 +417,8 @@ const server = createServer(async (req, res) => {
 
     const update = route('PUT', /^\/api\/bindings\/([^/]+)$/, url, method)
     if (update) {
-      const payload = await readBody(req)
+      const raw = (await readBody(req)) as Record<string, unknown>
+      const payload = { ...raw, ...parseBody(bindingPatch, raw) }
       const result = await store.update((state) => {
         const binding = state.bindings.find((entry) => entry.id === update[1])
         if (!binding) throw new Error('Binding not found.')
@@ -317,9 +432,9 @@ const server = createServer(async (req, res) => {
         }
         if (payload.pipeline) binding.pipeline = payload.pipeline as Binding['pipeline']
         if (payload.budgets) binding.budgets = payload.budgets as Binding['budgets']
-        if (payload.reviewPolicy) binding.reviewPolicy = parseReviewPolicy(payload.reviewPolicy)
-        if (payload.mcpAccess) binding.mcpAccess = parseMcpAccess(payload.mcpAccess)
-        if ('defaultModel' in payload) binding.defaultModel = payload.defaultModel as string | null
+        if (raw.reviewPolicy) binding.reviewPolicy = parseReviewPolicy(raw.reviewPolicy)
+        if (raw.mcpAccess) binding.mcpAccess = parseMcpAccess(raw.mcpAccess)
+        if ('defaultModel' in raw) binding.defaultModel = payload.defaultModel as string | null
         binding.updatedAt = new Date().toISOString()
         return binding
       })
@@ -331,14 +446,14 @@ const server = createServer(async (req, res) => {
       if (findBinding(publish[1]).status === 'revoked') {
         return send(res, 409, { error: 'A revoked binding cannot be published.' })
       }
-      return send(res, 200, await publishBinding(publish[1]))
+      return send(res, 200, await publishBinding(publish[1], actor))
     }
 
     const skillRevoke = route('POST', /^\/api\/bindings\/([^/]+)\/skills\/([^/]+)\/revoke$/, url, method)
     if (skillRevoke) {
       const [, id, skillId] = skillRevoke
       if (!SKILL_ID.test(skillId)) return send(res, 400, { error: 'Invalid skill id.' })
-      const reason = requireRevocationReason(await readBody(req))
+      const { reason } = parseBody(revokeBody, await readBody(req))
       const binding = findBinding(id)
       if (binding.status === 'revoked') return send(res, 409, { error: 'The binding is already revoked.' })
       await store.update((state) => {
@@ -348,9 +463,8 @@ const server = createServer(async (req, res) => {
         target.revokedSkills.push({ id: skillId, reason, at: new Date().toISOString() })
         for (const agent of target.agents) agent.skills = agent.skills.filter((entry) => entry !== skillId)
         target.updatedAt = new Date().toISOString()
-        state.audit.unshift({
-          id: `evt_${randomUUID().slice(0, 8)}`,
-          at: target.updatedAt,
+        appendAudit(state, {
+          actor,
           kind: 'revocation',
           title: `Skill ${skillId} revoked for ${target.repositoryName}`,
           detail: reason,
@@ -362,15 +476,14 @@ const server = createServer(async (req, res) => {
         })
       })
       // A revocation only protects anything once the repository enforces it.
-      if (binding.status === 'published') return send(res, 200, await publishBinding(id))
+      if (binding.status === 'published') return send(res, 200, await publishBinding(id, actor))
       return send(res, 200, findBinding(id))
     }
 
     const skillRestore = route('POST', /^\/api\/bindings\/([^/]+)\/skills\/([^/]+)\/restore$/, url, method)
     if (skillRestore) {
       const [, id, skillId] = skillRestore
-      const reason = String((await readBody(req)).reason ?? '').trim()
-      if (reason.length < 8) return send(res, 400, { error: 'A reason of 8+ characters is required.' })
+      const { reason } = parseBody(reasonBody, await readBody(req))
       const saved = await store.update((state) => {
         const target = state.bindings.find((entry) => entry.id === id)
         if (!target) throw new Error('Binding not found.')
@@ -379,9 +492,8 @@ const server = createServer(async (req, res) => {
         }
         target.revokedSkills = target.revokedSkills.filter((entry) => entry.id !== skillId)
         target.updatedAt = new Date().toISOString()
-        state.audit.unshift({
-          id: `evt_${randomUUID().slice(0, 8)}`,
-          at: target.updatedAt,
+        appendAudit(state, {
+          actor,
           kind: 'system',
           title: `Skill ${skillId} restored for ${target.repositoryName}`,
           detail: `${reason} It stays unselected and unenforced until an agent selects it and the policy is republished.`,
@@ -398,7 +510,7 @@ const server = createServer(async (req, res) => {
 
     const revoke = route('POST', /^\/api\/bindings\/([^/]+)\/revoke$/, url, method)
     if (revoke) {
-      const reason = requireRevocationReason(await readBody(req))
+      const { reason } = parseBody(revokeBody, await readBody(req))
       const binding = findBinding(revoke[1])
       await revokeInRepo(binding, TOWER_URL)
       const saved = await store.update((state) => {
@@ -407,9 +519,8 @@ const server = createServer(async (req, res) => {
         target.status = 'revoked'
         target.revocation = { reason, at: new Date().toISOString() }
         target.updatedAt = target.revocation.at
-        state.audit.unshift({
-          id: `evt_${randomUUID().slice(0, 8)}`,
-          at: target.revocation.at,
+        appendAudit(state, {
+          actor,
           kind: 'revocation',
           title: `Binding revoked for ${target.repositoryName}`,
           detail: reason,
@@ -423,7 +534,7 @@ const server = createServer(async (req, res) => {
       })
       for (const run of store.get().runs) {
         if (run.bindingId === binding.id && (run.status === 'running' || run.status === 'awaiting_review')) {
-          await orchestrator.cancel(run.id, `Binding revoked: ${reason}`)
+          await orchestrator.cancel(run.id, `Binding revoked: ${reason}`, actor)
         }
       }
       await pool.release(binding.repositoryPath)
@@ -432,10 +543,8 @@ const server = createServer(async (req, res) => {
 
     // --- runs -------------------------------------------------------------
     if (route('POST', /^\/api\/runs$/, url, method)) {
-      const payload = await readBody(req)
-      const binding = findBinding(String(payload.bindingId ?? ''))
-      const task = String(payload.task ?? '').trim()
-      if (task.length < 8) return send(res, 400, { error: 'Describe the task in 8+ characters.' })
+      const { bindingId, task } = parseBody(startRunBody, await readBody(req))
+      const binding = findBinding(bindingId)
       if (binding.status !== 'published') {
         return send(res, 409, { error: 'Publish the binding before starting a run.' })
       }
@@ -450,14 +559,13 @@ const server = createServer(async (req, res) => {
             'The deployed policy was compiled by an older Tower and lacks current protections. Republish before running.',
         })
       }
-      return send(res, 201, await orchestrator.startRun(binding, task))
+      return send(res, 201, await orchestrator.startRun(binding, task, actor))
     }
 
     const review = route('POST', /^\/api\/runs\/([^/]+)\/review$/, url, method)
     if (review) {
-      const payload = await readBody(req)
-      const decision = payload.decision === 'approved' ? 'approved' : 'rejected'
-      await orchestrator.review(review[1], payload.stage as Stage, decision, String(payload.note ?? ''))
+      const { stage, decision, note } = parseBody(reviewBody, await readBody(req))
+      await orchestrator.review(review[1], stage, decision, note, actor)
       return send(
         res,
         200,
@@ -467,7 +575,7 @@ const server = createServer(async (req, res) => {
 
     const cancel = route('POST', /^\/api\/runs\/([^/]+)\/cancel$/, url, method)
     if (cancel) {
-      await orchestrator.cancel(cancel[1], 'Cancelled by operator.')
+      await orchestrator.cancel(cancel[1], 'Cancelled by operator.', actor)
       return send(
         res,
         200,
@@ -477,11 +585,12 @@ const server = createServer(async (req, res) => {
 
     return send(res, 404, { error: 'Not found' })
   } catch (error) {
-    return send(res, 400, { error: error instanceof Error ? error.message : 'Server error' })
+    const message = error instanceof Error ? error.message : 'Server error'
+    return send(res, error instanceof BadRequest ? 400 : 400, { error: message })
   }
 })
 
-server.listen(PORT, () => console.log(`Control Tower API listening on ${TOWER_URL}`))
+server.listen(PORT, HOST, () => console.log(`Control Tower API listening on http://${HOST}:${PORT}`))
 
 // The control plane must stay up: a failed run can never take the governor down.
 process.on('unhandledRejection', (reason) => {

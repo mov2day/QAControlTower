@@ -107,6 +107,28 @@ the same three locations under your home directory, and the Tower's own catalog 
 `skill: { "*": "deny", "<id>": "allow" }`; everything unselected is hidden from the
 agent. Tower-owned skills are copied into the repository on publish.
 
+## Securing the Tower itself
+
+The Tower governs agents, so its own API is authenticated:
+
+- **Tokens and roles.** Every `/api/*` call needs `Authorization: Bearer <token>`. On first start
+  the Tower prints an admin token once (only its hash is stored in `data/auth.json`), or set
+  `CT_API_TOKEN` to choose one. Admins issue more tokens from the Access panel or
+  `POST /api/tokens`. Roles: `viewer` (read), `reviewer` (+ approve/reject, cancel), `owner`
+  (+ edit, publish, revoke, start runs), `admin` (+ manage tokens). Lost the admin token? Stop
+  the Tower and delete `data/auth.json`.
+- **Network.** It binds to `127.0.0.1` (`CT_HOST` to change), rejects requests whose `Host` is
+  not loopback (`CT_ALLOWED_HOSTS` to add) and answers CORS only for the Vite dev origins
+  (`CT_ALLOWED_ORIGINS` to add). There is no wildcard CORS.
+- **Plugin callbacks.** The deployed plugin HMAC-signs every callback with a per-binding secret
+  in `.opencode/control-tower/secret.json` (git-ignored and denied to every agent's read tools).
+  Unsigned or mis-signed events are rejected, so evidence cannot be forged over HTTP.
+  Republish after upgrading so repositories receive their secret.
+- **Audit.** Each event records who acted and is hash-chained to the previous one.
+  `GET /api/audit/verify` (and the Access panel) reports whether the stored log was edited,
+  truncated in the middle, or had events inserted.
+- **Validation.** Request bodies are schema-checked (zod) before they touch state.
+
 ## Running it
 
 ```bash

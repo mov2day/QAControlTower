@@ -1,0 +1,106 @@
+import { z } from 'zod'
+import { STAGES } from '../src/types.js'
+import { ROLES } from './security.js'
+
+const pattern = z.string().min(1).max(500)
+const patterns = z.array(pattern).max(200)
+
+const patternPolicy = z.object({ default: z.enum(['allow', 'deny']), allow: patterns, deny: patterns })
+
+const authority = z.object({
+  read: patternPolicy,
+  edit: patternPolicy,
+  bash: patternPolicy,
+  webfetch: patternPolicy,
+  delegation: z.object({
+    enabled: z.boolean(),
+    allowedAgents: z.array(z.string().max(100)).max(50),
+    maxDepth: z.number().int().min(0).max(5),
+  }),
+  externalDirectories: patterns,
+})
+
+/** Skill ids reach the filesystem on unmount, so only OpenCode's own name shape is accepted. */
+export const SKILL_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/
+
+const agent = z.object({
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/),
+  name: z.string().min(1).max(200),
+  description: z.string().max(2000),
+  stage: z.enum(STAGES).nullable(),
+  role: z.enum(['stage', 'reviewer', 'web-reader', 'mcp-reader', 'orchestrator']).optional(),
+  mode: z.enum(['primary', 'subagent', 'all']),
+  model: z.string().max(200).nullable(),
+  prompt: z.string().max(50_000),
+  builtIn: z.boolean(),
+  skills: z.array(z.string().regex(SKILL_ID).max(100)).max(100),
+  mcpTools: z.array(z.string().max(200)).max(200).optional(),
+  authority,
+})
+
+const stageGate = z.object({
+  stage: z.enum(STAGES),
+  agentId: z.string().min(1).max(100),
+  enabled: z.boolean(),
+  review: z.enum(['blocking', 'off']),
+  autoReview: z.boolean().optional(),
+})
+
+const budgets = z.object({
+  maxRunMinutes: z.number().int().min(1).max(240),
+  maxRepairAttempts: z.number().int().min(0).max(10),
+  maxReviewRounds: z.number().int().min(0).max(10).optional(),
+})
+
+const model = z
+  .string()
+  .max(200)
+  .regex(/^[^\s/]+\/\S+$/, 'Models are written provider/model.')
+  .nullable()
+
+export const bindingPatch = z.object({
+  agents: z.array(agent).max(100).optional(),
+  pipeline: z.array(stageGate).max(STAGES.length).optional(),
+  budgets: budgets.optional(),
+  defaultModel: model.optional(),
+})
+
+export const createBindingBody = z.object({
+  repositoryPath: z.string().min(1).max(1000),
+  repositoryName: z.string().min(1).max(200),
+})
+
+export const startRunBody = z.object({
+  bindingId: z.string().min(1).max(100),
+  task: z.string().trim().min(8, 'Describe the task in 8+ characters.').max(20_000),
+})
+
+export const reviewBody = z.object({
+  stage: z.enum(STAGES),
+  decision: z.enum(['approved', 'rejected']),
+  note: z.string().max(5000).default(''),
+})
+
+export const reasonBody = z.object({
+  reason: z.string().trim().min(8, 'A reason of 8+ characters is required.').max(2000),
+})
+
+export const revokeBody = reasonBody.extend({
+  confirmation: z.literal('REVOKE', 'Confirmation must be the word REVOKE.'),
+})
+
+export const createTokenBody = z.object({
+  name: z.string().trim().min(1).max(100),
+  role: z.enum(ROLES),
+})
+
+/** Parses a request body, turning the first schema issue into a plain message. */
+export function parseBody<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value)
+  if (result.success) return result.data
+  const issue = result.error.issues[0]
+  const path = issue.path.length ? `${issue.path.join('.')}: ` : ''
+  throw new BadRequest(`${path}${issue.message}`)
+}
+
+export class BadRequest extends Error {}

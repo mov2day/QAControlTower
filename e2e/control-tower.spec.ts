@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { E2E_REPO, E2E_SKILL } from './fixture'
+import { E2E_TOKEN } from '../playwright.config'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -189,4 +190,25 @@ test('revokes the binding with a reason and flips the in-repo policy', async ({ 
   await expect(page.locator('.audit').getByText('Binding revoked for governed-shop')).toBeVisible()
 
   expect(readDeployed<{ revoked: boolean }>('control-tower.policy.json').revoked).toBe(true)
+})
+
+test.describe('sign-in', () => {
+  test.use({ storageState: { cookies: [], origins: [] } })
+
+  test('asks for a token, rejects a wrong one and accepts the admin token', async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+
+    await page.getByLabel('API token').fill('ct_wrong')
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page.getByRole('alert')).toContainText('not accepted')
+
+    await page.getByLabel('API token').fill(E2E_TOKEN)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page.locator('.whoami')).toContainText('admin')
+    await expect(page.locator('.access .integrity')).toContainText('Audit chain intact')
+
+    await page.getByRole('button', { name: 'Sign out' }).click()
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  })
 })
