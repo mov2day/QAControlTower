@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest'
 import type { Binding, OrgPolicy } from '../src/types.js'
 import { cloneBuiltInAgents } from './catalog.js'
 import { compileConfig } from './compile.js'
-import { applyOrgPolicy, hostAllowed, hostOfPattern, orgPolicyHash } from './org-policy.js'
+import {
+  applyBaseline,
+  applyOrgPolicy,
+  configHash,
+  hostAllowed,
+  hostOfPattern,
+  narrowForDeploy,
+  orgPolicyHash,
+} from './org-policy.js'
 import { DEFAULT_PIPELINE } from './catalog.js'
 
 const org = (overrides: Partial<OrgPolicy> = {}): OrgPolicy => ({
@@ -142,5 +150,66 @@ describe('orgPolicyHash', () => {
     expect(a).toMatch(/^[0-9a-f]{16}$/)
     expect(orgPolicyHash({ ...org({ denyEdit: ['x'] }), updatedBy: 'someone', updatedAt: 'now' })).toBe(a)
     expect(orgPolicyHash(org({ denyEdit: ['y'] }))).not.toBe(a)
+  })
+})
+
+describe('repository baseline', () => {
+  it('adds deny rules to every agent and leaves the binding alone when empty', () => {
+    const b = binding()
+    expect(applyBaseline(b)).toBe(b)
+    b.baseline = {
+      denyRead: ['**/customer-data/**'],
+      denyEdit: ['migrations/**'],
+      denyCommands: ['npm publish*'],
+    }
+    const narrowed = applyBaseline(b)
+    for (const agent of narrowed.agents) {
+      expect(agent.authority.read.deny).toContain('**/customer-data/**')
+      expect(agent.authority.edit.deny).toContain('migrations/**')
+      expect(agent.authority.bash.deny).toContain('npm publish*')
+    }
+    expect(b.agents[0].authority.edit.deny).not.toContain('migrations/**')
+  })
+
+  it('stacks under the organisation policy, so both apply and neither can be widened', () => {
+    const b = binding()
+    b.baseline = { denyRead: [], denyEdit: ['migrations/**'], denyCommands: [] }
+    const narrowed = narrowForDeploy(b, org({ denyEdit: ['infra/**'] }))
+    const deny = narrowed.agents.find((a) => a.id === 'implementer')!.authority.edit.deny
+    expect(deny).toEqual(expect.arrayContaining(['migrations/**', 'infra/**']))
+  })
+
+  it('wins over an agent allow of the same path', () => {
+    const b = binding()
+    b.agents.find((a) => a.id === 'implementer')!.authority.edit.allow = ['migrations/**', 'src/**']
+    b.baseline = { denyRead: [], denyEdit: ['migrations/**'], denyCommands: [] }
+    const edit = (
+      compileConfig(narrowForDeploy(b, null)).agent.implementer as {
+        permission: { edit: Record<string, string> }
+      }
+    ).permission.edit
+    expect(edit['migrations/**']).toBe('deny')
+    expect(edit['src/**']).toBe('allow')
+  })
+})
+
+describe('configHash', () => {
+  it('is stable, and changes when an agent’s rules or the baseline change', () => {
+    const b = binding()
+    const before = configHash(b)
+    expect(configHash(binding())).toBe(before)
+    b.agents.find((a) => a.id === 'implementer')!.authority.edit.allow = ['tests/**']
+    const edited = configHash(b)
+    expect(edited).not.toBe(before)
+    b.baseline = { denyRead: [], denyEdit: ['x/**'], denyCommands: [] }
+    expect(configHash(b)).not.toBe(edited)
+  })
+
+  it('ignores things that are not configuration, such as timestamps and status', () => {
+    const b = binding()
+    const before = configHash(b)
+    b.status = 'draft'
+    ;(b as { updatedAt?: string }).updatedAt = 'later'
+    expect(configHash(b)).toBe(before)
   })
 })

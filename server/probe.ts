@@ -2,7 +2,7 @@ import type { Binding, OrgPolicy } from '../src/types.js'
 // @ts-expect-error — plain JS asset deployed verbatim into governed repositories.
 import { evaluateToolCall, matchCommand } from './assets/control-tower/core.js'
 import { compileConfig, compilePluginPolicy, type PermissionValue } from './compile.js'
-import { applyOrgPolicy } from './org-policy.js'
+import { narrowForDeploy } from './org-policy.js'
 
 export interface ProbeRequest {
   agentId: string
@@ -98,7 +98,7 @@ export function probePolicy(
   }
   if (!binding.agents.some((agent) => agent.id === request.agentId)) throw new Error('Unknown agent.')
 
-  const effective = applyOrgPolicy(binding, org)
+  const effective = narrowForDeploy(binding, org)
   const policy = compilePluginPolicy(effective, towerUrl)
   const configured = policy.agents[request.agentId]
   const rules = configured ?? policy.floor

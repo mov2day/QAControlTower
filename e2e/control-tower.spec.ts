@@ -22,7 +22,7 @@ const strip = (page: Page) => page.locator('.status-strip')
 const goTab = (page: Page, name: string) => page.getByRole('tab', { name }).click()
 const openAdmin = (page: Page) => page.locator('.admin > summary').click()
 
-const editablePaths = (page: Page) => page.locator('.field').filter({ hasText: 'Editable paths' })
+const editablePaths = (page: Page) => page.locator('.rules[data-kind="edit"]')
 
 test('binds a discovered repository with the default governed pipeline', async ({ page }) => {
   await openRepository(page)
@@ -71,11 +71,11 @@ test('configures skills, authority and gates, and persists them', async ({ page 
   await expect(skill).toBeChecked()
 
   const edit = editablePaths(page)
-  await edit.getByPlaceholder('add an allowed pattern').fill('tests/generated/**')
-  await edit.getByRole('button', { name: 'Add' }).click()
+  await edit.getByLabel('New editable paths rule').fill('tests/generated/**')
+  await edit.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(edit.getByText('tests/generated/**')).toBeVisible()
   await edit.getByRole('button', { name: 'Remove src/**' }).click()
-  await expect(edit.locator('.tag.allow').getByText('src/**', { exact: true })).toHaveCount(0)
+  await expect(edit.locator('.rule-row .pattern').getByText('src/**', { exact: true })).toHaveCount(0)
 
   await goTab(page, 'Gates & budgets')
   await page.getByLabel('Review mode for execute').selectOption('blocking')
@@ -99,6 +99,85 @@ test('configures skills, authority and gates, and persists them', async ({ page 
   await page.locator('nav.tabs').getByRole('button', { name: 'Implementer', exact: true }).click()
   await expect(page.getByRole('checkbox', { name: new RegExp(E2E_SKILL) })).toBeChecked()
   await expect(editablePaths(page).getByText('tests/generated/**')).toBeVisible()
+})
+
+test('access rules say where each rule comes from, what it matches and what is risky', async ({ page }) => {
+  await openRepository(page)
+  await goTab(page, 'Agents')
+  await page.locator('nav.tabs').getByRole('button', { name: 'Implementer', exact: true }).click()
+  const edit = editablePaths(page)
+
+  // A plain-language summary and the Tower's own protections, which cannot be edited.
+  await expect(edit.locator('.rules-summary')).toContainText(
+    'Can edit 2 allowed patterns: tests/**, tests/generated/**',
+  )
+  // The second pattern is already covered by the first, and the editor says so.
+  await expect(edit.locator('.rule-row').filter({ hasText: 'tests/generated/**' })).toContainText(
+    'covered by tests/**',
+  )
+  await edit.locator('.rule-group.builtin summary').click()
+  await expect(edit.locator('.rule-group.builtin')).toContainText('.git/**')
+  await expect(edit.locator('.rule-group.builtin').getByRole('button')).toHaveCount(0)
+
+  // Patterns are checked against the real repository as they are added.
+  const add = async (pattern: string) => {
+    await edit.getByLabel('New editable paths rule').fill(pattern)
+    await edit.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(edit.locator('.rule-row .pattern').getByText(pattern, { exact: true })).toBeVisible()
+  }
+  await add('nowhere/**')
+  await expect(edit.locator('.rule-row').filter({ hasText: 'nowhere/**' })).toContainText('no files yet')
+  await add('src/*')
+  await expect(edit.locator('.findings')).toContainText('Use "src/**" to include subfolders')
+
+  // The worst patterns need a typed confirmation.
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await edit.getByLabel('New editable paths rule').fill('**')
+  await edit.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(edit.locator('.rule-row .pattern').getByText('**', { exact: true })).toHaveCount(0)
+  page.once('dialog', (dialog) => dialog.accept('EVERYTHING'))
+  await edit.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(
+    edit.locator('.rule-row').filter({ has: page.locator('.pattern', { hasText: /^\*\*$/ }) }),
+  ).toContainText('very broad')
+  await edit.getByRole('button', { name: 'Remove **' }).click()
+  await expect(edit.locator('.rule-row .pattern').getByText('**', { exact: true })).toHaveCount(0)
+
+  // Pick a real folder instead of typing a glob.
+  await edit.getByRole('button', { name: 'Choose from the repository' }).click()
+  await edit.getByRole('button', { name: 'Use src/**' }).click()
+  await expect(
+    edit.locator('.rule-row').filter({ has: page.locator('.pattern', { hasText: /^src\/\*\*$/ }) }),
+  ).toContainText('1 file')
+
+  // Try a path against what is saved: the rule that decided is named.
+  await edit.getByLabel('Try a path').fill('.git/config')
+  await edit.getByRole('button', { name: 'Try a path' }).click()
+  await expect(edit.getByRole('status')).toContainText('Denied')
+  await edit.getByLabel('Try a path').fill('src/cart.js')
+  await edit.getByRole('button', { name: 'Try a path' }).click()
+  await expect(edit.getByRole('status')).toContainText('Allowed')
+
+  // Restore the rules the later tests expect.
+  for (const pattern of ['nowhere/**', 'src/*', 'src/**']) {
+    await edit.getByRole('button', { name: `Remove ${pattern}`, exact: true }).click()
+  }
+  await expect(edit.locator('.rules-summary')).toContainText(
+    'Can edit 2 allowed patterns: tests/**, tests/generated/**',
+  )
+
+  // A repository-wide rule is written once and shows up under every agent.
+  await goTab(page, 'Gates & budgets')
+  const baseline = page.locator('.baseline')
+  const neverEdit = baseline.locator('.baseline-list').filter({ hasText: 'Never editable' })
+  await neverEdit.getByLabel('Add to never editable').fill('migrations/**')
+  await neverEdit.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(baseline.locator('.rule-row').filter({ hasText: 'migrations/**' })).toBeVisible()
+  await goTab(page, 'Agents')
+  await page.locator('nav.tabs').getByRole('button', { name: 'Planner', exact: true }).click()
+  await expect(editablePaths(page).locator('.rule-group.baseline')).toContainText('migrations/**')
+  await goTab(page, 'Gates & budgets')
+  await page.locator('.baseline').getByRole('button', { name: 'Remove migrations/**' }).click()
 })
 
 test('refuses to publish until the reviewer has its own model', async ({ page }) => {
@@ -182,6 +261,8 @@ test('versions an instruction edit as a draft and shows its diff', async ({ page
 
   // One person authored it, and approval by a second person is not required by default.
   await expect(strip(page)).toContainText('1 instruction change needs approval')
+  // Edits are saved at once but not enforced until published, and the strip says so.
+  await expect(strip(page)).toContainText('Unpublished changes')
   await history.getByRole('button', { name: 'Approve change' }).click()
   await expect(history).toContainText('approved')
   await expect(strip(page)).toContainText('Instructions approved')

@@ -7,7 +7,7 @@ const patterns = z.array(pattern).max(200)
 
 const patternPolicy = z.object({ default: z.enum(['allow', 'deny']), allow: patterns, deny: patterns })
 
-const authority = z.object({
+export const authority = z.object({
   read: patternPolicy,
   edit: patternPolicy,
   bash: patternPolicy,
@@ -64,6 +64,7 @@ export const bindingPatch = z.object({
   budgets: budgets.optional(),
   defaultModel: model.optional(),
   governance: z.object({ requireInstructionApproval: z.boolean() }).optional(),
+  baseline: z.object({ denyRead: patterns, denyEdit: patterns, denyCommands: patterns }).optional(),
   offline: z
     .object({
       mode: z.enum(['fail-closed', 'grace']),
@@ -172,3 +173,13 @@ export const webhookBody = z.object({
 })
 
 export const rolloutBody = z.object({ bindingIds: z.array(z.string().max(100)).max(500).optional() })
+
+export const rulesCheckBody = z.object({
+  agentId: z.string().min(1).max(100),
+  /** Candidate rules from the editor; falls back to what is saved. */
+  authority: authority.optional(),
+})
+
+export const patternCountsBody = z.object({
+  patterns: z.array(z.string().max(500)).max(200),
+})

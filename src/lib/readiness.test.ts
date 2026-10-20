@@ -111,6 +111,34 @@ describe('computeReadiness', () => {
   })
 })
 
+describe('unpublished changes', () => {
+  const withHashes = (deployed: string | undefined, current: string | undefined) =>
+    input({
+      binding: binding({
+        lastDeployment: { verification: { ok: true }, configHash: deployed },
+        currentConfigHash: current,
+      }),
+    })
+
+  it('flags edits that were saved but not published, and says what to do', () => {
+    const result = computeReadiness(withHashes('aaa', 'bbb'))
+    expect(result.lamps.find((l) => l.id === 'config')).toMatchObject({
+      state: 'attention',
+      label: 'Unpublished changes',
+    })
+    expect(result.next.text).toMatch(/not enforced yet/)
+  })
+
+  it('stays quiet when the hashes match, or when the deployment predates hashing', () => {
+    expect(labels(withHashes('aaa', 'aaa'))).not.toContain('Unpublished changes')
+    expect(labels(withHashes(undefined, 'bbb'))).not.toContain('Unpublished changes')
+  })
+
+  it('still lets a run start, because a run uses what is published', () => {
+    expect(canStartRun(withHashes('aaa', 'bbb'))).toBe(true)
+  })
+})
+
 describe('canStartRun', () => {
   it('requires a verified, current, published repository and no emergency', () => {
     expect(canStartRun(input())).toBe(true)

@@ -1,85 +1,85 @@
-import { useState } from 'react'
-import type { AgentConfig, PatternPolicy, ProviderModel, SkillRef } from '../types'
+import { useEffect, useState } from 'react'
+import { api } from '../api'
+import { PRESETS, type AgentRulesCheck } from '../lib/rules'
+import type { AgentConfig, ProviderModel, SkillRef } from '../types'
+import { RulesEditor } from './RulesEditor'
 
 interface Props {
+  bindingId: string
   agent: AgentConfig
+  /** Other agents in the binding, to copy access rules from. */
+  peers: AgentConfig[]
+  /** Changes when the organisation policy or repository baseline changes, so rule checks refresh. */
+  layerKey: string
   skills: SkillRef[]
   revokedSkills: string[]
   models: ProviderModel[]
   onChange: (agent: AgentConfig) => void
 }
 
-function PatternList({
-  label,
-  hint,
-  policy,
-  onChange,
-}: {
-  label: string
-  hint: string
-  policy: PatternPolicy
-  onChange: (policy: PatternPolicy) => void
-}) {
-  const [draft, setDraft] = useState('')
-
-  const add = () => {
-    const value = draft.trim()
-    if (!value || policy.allow.includes(value)) return
-    onChange({ ...policy, allow: [...policy.allow, value] })
-    setDraft('')
-  }
-
-  return (
-    <div className="field">
-      <label>{label}</label>
-      <p className="hint">{hint}</p>
-      <div className="row">
-        <select
-          value={policy.default}
-          onChange={(event) =>
-            onChange({ ...policy, default: event.target.value as PatternPolicy['default'] })
-          }
-        >
-          <option value="deny">default deny</option>
-          <option value="allow">default allow</option>
-        </select>
-        <input
-          value={draft}
-          placeholder="add an allowed pattern"
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => event.key === 'Enter' && add()}
-        />
-        <button type="button" onClick={add}>
-          Add
-        </button>
-      </div>
-      <ul className="tags">
-        {policy.allow.map((pattern) => (
-          <li key={pattern} className="tag allow">
-            <code>{pattern}</code>
-            <button
-              type="button"
-              aria-label={`Remove ${pattern}`}
-              onClick={() => onChange({ ...policy, allow: policy.allow.filter((item) => item !== pattern) })}
-            >
-              ×
-            </button>
-          </li>
-        ))}
-        {policy.deny.map((pattern) => (
-          <li key={pattern} className="tag deny" title="Hard deny, always applied">
-            <code>{pattern}</code>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
+/** What each kind of access means for this agent, re-checked whenever its rules or the layers above them change. */
+function useRulesCheck(bindingId: string, agent: AgentConfig, layerKey: string) {
+  const [check, setCheck] = useState<AgentRulesCheck | null>(null)
+  const signature = JSON.stringify(agent.authority)
+  useEffect(() => {
+    let live = true
+    const timer = setTimeout(() => {
+      api
+        .rulesCheck(bindingId, agent.id, agent.authority)
+        .then((next) => live && setCheck(next))
+        .catch(() => live && setCheck(null))
+    }, 250)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+    // agent.authority is represented by its signature
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bindingId, agent.id, signature, layerKey])
+  return check
 }
 
-export function AgentEditor({ agent, skills, revokedSkills, models, onChange }: Props) {
+export function AgentEditor({
+  bindingId,
+  agent,
+  peers,
+  layerKey,
+  skills,
+  revokedSkills,
+  models,
+  onChange,
+}: Props) {
+  const check = useRulesCheck(bindingId, agent, layerKey)
   const set = (patch: Partial<AgentConfig>) => onChange({ ...agent, ...patch })
   const setAuthority = (patch: Partial<AgentConfig['authority']>) =>
     onChange({ ...agent, authority: { ...agent.authority, ...patch } })
+
+  const copyFrom = (peerId: string) => {
+    const peer = peers.find((entry) => entry.id === peerId)
+    if (!peer) return
+    if (!window.confirm(`Replace ${agent.name}'s access rules with ${peer.name}'s?`)) return
+    // The Tower's own protections stay on this agent whatever the other agent had.
+    const protectedBy = (kind: 'read' | 'edit' | 'bash') =>
+      new Set(
+        check?.[kind].rows.filter((row) => row.layer === 'builtin').map((row) => row.pattern) ??
+          agent.authority[kind].deny,
+      )
+    const merged = (kind: 'read' | 'edit' | 'bash') => ({
+      ...peer.authority[kind],
+      deny: [
+        ...new Set([
+          ...peer.authority[kind].deny,
+          ...agent.authority[kind].deny.filter((item) => protectedBy(kind).has(item)),
+        ]),
+      ],
+    })
+    setAuthority({
+      read: merged('read'),
+      edit: merged('edit'),
+      bash: merged('bash'),
+      webfetch: { ...peer.authority.webfetch },
+    })
+  }
 
   const toggleSkill = (id: string) =>
     set({
@@ -144,28 +144,64 @@ export function AgentEditor({ agent, skills, revokedSkills, models, onChange }: 
         )}
       </div>
 
-      <PatternList
+      <div className="field copy-rules">
+        <label htmlFor={`copy-${agent.id}`}>Copy access rules from another agent</label>
+        <div className="row">
+          <select id={`copy-${agent.id}`} defaultValue="" onChange={(event) => copyFrom(event.target.value)}>
+            <option value="">Choose an agent…</option>
+            {peers
+              .filter((peer) => peer.id !== agent.id)
+              .map((peer) => (
+                <option key={peer.id} value={peer.id}>
+                  {peer.name}
+                </option>
+              ))}
+          </select>
+        </div>
+        <p className="hint">
+          Replaces this agent's read, edit, shell and network rules. The Tower's own protections stay.
+        </p>
+      </div>
+
+      <RulesEditor
+        kind="edit"
         label="Editable paths"
-        hint="Repository-relative globs this agent may write to."
+        hint="Repository-relative globs this agent may write to. Deny always beats allow."
+        agentId={agent.id}
+        bindingId={bindingId}
         policy={agent.authority.edit}
+        check={check?.edit ?? null}
+        presets={PRESETS}
         onChange={(edit) => setAuthority({ edit })}
       />
-      <PatternList
+      <RulesEditor
+        kind="read"
         label="Readable paths"
-        hint="Reads outside these patterns are denied."
+        hint="What this agent may read. Secrets and keys are always protected."
+        agentId={agent.id}
+        bindingId={bindingId}
         policy={agent.authority.read}
+        check={check?.read ?? null}
         onChange={(read) => setAuthority({ read })}
       />
-      <PatternList
+      <RulesEditor
+        kind="bash"
         label="Shell commands"
-        hint="Exact command allowlist. Use * for a suffix wildcard."
+        hint="Exact commands, or a prefix ending in *. Anything else is refused."
+        agentId={agent.id}
+        bindingId={bindingId}
         policy={agent.authority.bash}
+        check={check?.bash ?? null}
         onChange={(bash) => setAuthority({ bash })}
       />
-      <PatternList
+      <RulesEditor
+        kind="webfetch"
         label="Network destinations"
-        hint="URLs the agent may fetch."
+        hint="URLs the agent may fetch. Only the web reader can reach the network at all."
+        agentId={agent.id}
+        bindingId={bindingId}
         policy={agent.authority.webfetch}
+        check={check?.webfetch ?? null}
         onChange={(webfetch) => setAuthority({ webfetch })}
       />
 

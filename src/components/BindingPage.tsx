@@ -4,6 +4,7 @@ import { api } from '../api'
 import { canStartRun, computeReadiness, type PageTab } from '../lib/readiness'
 import type { Tower } from '../hooks/useTower'
 import type { Binding, PolicyFileStatus, ProviderModel, Role, Run, SkillRef, Stage } from '../types'
+import { BaselinePanel } from './BaselinePanel'
 import { InstructionHistory } from './InstructionHistory'
 import { OfflinePanel } from './OfflinePanel'
 import { ReinstatementPanel } from './ReinstatementPanel'
@@ -131,7 +132,10 @@ export function BindingPage({
           .map((agent) => (
             <AgentEditor
               key={agent.id}
+              bindingId={binding.id}
               agent={agent}
+              peers={binding.agents}
+              layerKey={`${orgPolicyHash ?? ''}|${JSON.stringify(binding.baseline ?? null)}`}
               skills={skills}
               revokedSkills={revokedSkills.map((entry) => entry.id)}
               models={models}
@@ -268,6 +272,7 @@ export function BindingPage({
         {tab === 'gates' && (
           <>
             <PipelinePanel binding={binding} models={models} patch={patch} />
+            <BaselinePanel binding={binding} patch={patch} />
             <ReviewPolicyPanel reviewPolicy={reviewPolicy} patch={patch} />
             <OfflinePanel binding={binding} status={policy} patch={patch} />
           </>

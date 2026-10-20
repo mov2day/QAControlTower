@@ -39,7 +39,10 @@ import { findStale, rollout } from './rollout.js'
 import { computeMetrics } from './metrics.js'
 import { probePolicy } from './probe.js'
 import { TEMPLATES, applyTemplate } from './templates.js'
-import { EMPTY_ORG_POLICY, applyOrgPolicy, orgPolicyHash } from './org-policy.js'
+import { EMPTY_ORG_POLICY, configHash, narrowForDeploy, orgPolicyHash } from './org-policy.js'
+import { HARD_DENY_BASH, HARD_DENY_EDIT, HARD_DENY_READ } from './catalog.js'
+import { listDirectory, safeDirectory, trackedFiles } from './repo-files.js'
+import { checkRules } from './rules.js'
 import { buildEvidence, evidenceMarkdown } from './evidence.js'
 import { deployBinding, readPolicyFile, renewPolicy, revokeInRepo } from './deploy.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
@@ -59,6 +62,8 @@ import {
   probeBody,
   webhookBody,
   rolloutBody,
+  rulesCheckBody,
+  patternCountsBody,
   parseBody,
   reasonBody,
   reviewBody,
@@ -277,13 +282,14 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
   const skills = await discoverSkills(binding.repositoryPath)
   const org = store.get().settings.orgPolicy ?? null
   const deployment = await deployBinding(
-    applyOrgPolicy(next, org),
+    narrowForDeploy(next, org),
     skills,
     TOWER_URL,
     auth.pluginSecret(binding.id),
     store.get().settings.emergencyDeny ?? null,
   )
   deployment.orgPolicyHash = orgPolicyHash(org)
+  deployment.configHash = configHash(binding)
   const saved = await store.update((state) => {
     const target = state.bindings.find((entry) => entry.id === binding.id)
     if (!target) throw new Error('Binding not found.')
@@ -444,7 +450,10 @@ const server = createServer(async (req, res) => {
           webhooks: undefined,
           orgPolicyHash: orgPolicyHash(state.settings.orgPolicy),
         },
-        bindings: state.bindings.map(withoutPromptBodies),
+        bindings: state.bindings.map((entry) => ({
+          ...withoutPromptBodies(entry),
+          currentConfigHash: configHash(entry),
+        })),
         audit: state.audit.slice(0, auditLimit),
         runs: state.runs.slice(0, runLimit),
         auditTotal: state.audit.length,
@@ -617,6 +626,7 @@ const server = createServer(async (req, res) => {
           binding.agents = agents
           syncInstructionVersions(binding, who)
         }
+        if (payload.baseline) binding.baseline = payload.baseline as Binding['baseline']
         if (payload.governance) binding.governance = payload.governance as Binding['governance']
         if (payload.offline) binding.offline = payload.offline as Binding['offline']
         if (payload.pipeline) binding.pipeline = payload.pipeline as Binding['pipeline']
@@ -654,6 +664,82 @@ const server = createServer(async (req, res) => {
           request,
         ),
       )
+    }
+
+    // --- access rules: what the editor needs to be honest about a pattern ---------------
+    const fileTree = route('GET', /^\/api\/bindings\/([^/]+)\/files$/, url, method)
+    if (fileTree) {
+      const dir = safeDirectory(url.searchParams.get('dir') ?? '')
+      if (dir === null) return send(res, 400, { error: 'That folder is not inside the repository.' })
+      const files = await trackedFiles(findBinding(fileTree[1]).repositoryPath)
+      if (!files) return send(res, 200, { dir, dirs: [], files: [], truncated: false, unavailable: true })
+      return send(res, 200, listDirectory(files, dir))
+    }
+
+    const counts = route('POST', /^\/api\/bindings\/([^/]+)\/pattern-counts$/, url, method)
+    if (counts) {
+      const { patterns } = parseBody(patternCountsBody, await readBody(req))
+      const files = await trackedFiles(findBinding(counts[1]).repositoryPath)
+      const result: Record<string, { matches: number | null; sample: string[] }> = {}
+      for (const pattern of patterns) {
+        const rows = checkRules({
+          kind: 'edit',
+          policy: { default: 'deny', allow: [pattern], deny: [] },
+          builtIn: [],
+          baseline: [],
+          organisation: [],
+          files,
+        }).rows
+        result[pattern] = { matches: rows[0]?.matches ?? null, sample: rows[0]?.sample ?? [] }
+      }
+      return send(res, 200, result)
+    }
+
+    const rulesCheck = route('POST', /^\/api\/bindings\/([^/]+)\/rules-check$/, url, method)
+    if (rulesCheck) {
+      const { agentId, authority } = parseBody(rulesCheckBody, await readBody(req))
+      const target = findBinding(rulesCheck[1])
+      const agent = target.agents.find((entry) => entry.id === agentId)
+      if (!agent) return send(res, 400, { error: 'Unknown agent.' })
+      const rules = authority ?? agent.authority
+      const org = store.get().settings.orgPolicy
+      const baseline = target.baseline
+      const files = await trackedFiles(target.repositoryPath)
+      const unique = (items: string[]) => [...new Set(items)]
+      const readWithLayers = {
+        ...rules.read,
+        deny: unique([...rules.read.deny, ...(baseline?.denyRead ?? []), ...(org?.denyRead ?? [])]),
+      }
+      const check = (kind: 'read' | 'edit' | 'bash' | 'webfetch', builtIn: string[]) =>
+        checkRules({
+          kind,
+          policy: rules[kind],
+          builtIn,
+          baseline:
+            kind === 'read'
+              ? (baseline?.denyRead ?? [])
+              : kind === 'edit'
+                ? (baseline?.denyEdit ?? [])
+                : kind === 'bash'
+                  ? (baseline?.denyCommands ?? [])
+                  : [],
+          organisation:
+            kind === 'read'
+              ? (org?.denyRead ?? [])
+              : kind === 'edit'
+                ? (org?.denyEdit ?? [])
+                : kind === 'bash'
+                  ? (org?.denyCommands ?? [])
+                  : [],
+          files,
+          readPolicy: kind === 'edit' ? readWithLayers : undefined,
+        })
+      return send(res, 200, {
+        read: check('read', HARD_DENY_READ),
+        edit: check('edit', HARD_DENY_EDIT),
+        bash: check('bash', HARD_DENY_BASH),
+        webfetch: check('webfetch', []),
+      })
     }
 
     const policyStatus = route('GET', /^\/api\/bindings\/([^/]+)\/policy-status$/, url, method)

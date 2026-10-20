@@ -119,6 +119,7 @@ agent. Tower-owned skills are copied into the repository on publish.
 - **Organisation policy** (read/edit/command denials, allowed network hosts) narrows every repository at
   publish. **Emergency deny** stops every run and every governed repository at once.
 - **Reversible revocation**: request, then a different admin approves, then publish again.
+- **Access rules**: read, edit, shell and network rules are shown by where they come from (Tower protections, organisation, repository baseline, the agent), with live file counts, warnings for risky or ineffective patterns, a folder picker, starting points and an inline _Try a path_. A repository-wide baseline sets deny rules once for every agent.
 - **Policy dry run**: ask what an agent would be allowed to do, using the plugin's own decision code.
 - **Dashboard**, **webhook notifications** (Slack or signed JSON) and **bulk rollout** for many repositories.
 - **Templates**: _Playwright test generator (checkout)_ and `pnpm demo:seed` for the runbook's demo repository.

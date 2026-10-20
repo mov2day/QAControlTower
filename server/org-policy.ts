@@ -1,4 +1,4 @@
-import type { AgentConfig, Binding, OrgPolicy, PatternPolicy } from '../src/types.js'
+import type { AgentConfig, Baseline, Binding, OrgPolicy, PatternPolicy } from '../src/types.js'
 import { canonicalJson, sha256 } from './hash.js'
 
 export const EMPTY_ORG_POLICY: OrgPolicy = { denyRead: [], denyEdit: [], denyCommands: [], allowedHosts: [] }
@@ -67,3 +67,44 @@ export function applyOrgPolicy(binding: Binding, org: OrgPolicy | null | undefin
   if (isEmpty(org)) return binding
   return { ...binding, agents: binding.agents.map((agent) => narrowAgent(agent, org!)) }
 }
+
+const isBaselineEmpty = (baseline: Baseline | undefined) =>
+  !baseline || (!baseline.denyRead.length && !baseline.denyEdit.length && !baseline.denyCommands.length)
+
+/** Adds the repository's own never-touch rules to every agent. Deny rules only; they cannot widen anything. */
+export function applyBaseline(binding: Binding): Binding {
+  const baseline = binding.baseline
+  if (isBaselineEmpty(baseline)) return binding
+  return {
+    ...binding,
+    agents: binding.agents.map((agent) => ({
+      ...agent,
+      authority: {
+        ...agent.authority,
+        read: extend(agent.authority.read, baseline!.denyRead),
+        edit: extend(agent.authority.edit, baseline!.denyEdit),
+        bash: extend(agent.authority.bash, baseline!.denyCommands),
+      },
+    })),
+  }
+}
+
+/** The binding as it must be compiled: its own rules, then the repository baseline, then the organisation. */
+export const narrowForDeploy = (binding: Binding, org: OrgPolicy | null | undefined): Binding =>
+  applyOrgPolicy(applyBaseline(binding), org)
+
+/** Identity of everything an agent runs under, so unpublished edits can be told from what is enforced. */
+export const configHash = (binding: Binding): string =>
+  sha256(
+    canonicalJson({
+      agents: binding.agents,
+      pipeline: binding.pipeline,
+      budgets: binding.budgets,
+      reviewPolicy: binding.reviewPolicy,
+      mcpAccess: binding.mcpAccess ?? [],
+      baseline: binding.baseline ?? null,
+      defaultModel: binding.defaultModel,
+      revokedSkills: (binding.revokedSkills ?? []).map((entry) => entry.id),
+      offline: binding.offline ?? null,
+    }),
+  ).slice(0, 16)

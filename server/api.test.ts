@@ -437,6 +437,118 @@ describe('rollout', () => {
   })
 })
 
+describe('access rules', () => {
+  const first = async () =>
+    (
+      (await (await api('/api/state')).json()) as {
+        bindings: {
+          id: string
+          repositoryPath: string
+          agents: { id: string; authority: Record<string, unknown> }[]
+        }[]
+      }
+    ).bindings[0]
+
+  it('lists a folder without ever leaving the repository', async () => {
+    const binding = await first()
+    const { execFileSync } = await import('node:child_process')
+    const { writeFile } = await import('node:fs/promises')
+    await mkdir(join(binding.repositoryPath, 'src', 'cart'), { recursive: true })
+    await writeFile(join(binding.repositoryPath, 'src', 'cart', 'a.js'), '')
+    await writeFile(join(binding.repositoryPath, 'README.md'), '')
+    execFileSync('git', ['init', '-q'], { cwd: binding.repositoryPath })
+
+    const root = (await (await api(`/api/bindings/${binding.id}/files`)).json()) as {
+      dirs: { name: string }[]
+      files: string[]
+    }
+    expect(root.dirs.map((d) => d.name)).toContain('src')
+    expect(root.files).toContain('README.md')
+    const src = (await (await api(`/api/bindings/${binding.id}/files?dir=src`)).json()) as {
+      dirs: { path: string }[]
+    }
+    expect(src.dirs).toEqual([{ name: 'cart', path: 'src/cart', files: 1 }])
+    expect((await api(`/api/bindings/${binding.id}/files?dir=../..`)).status).toBe(400)
+  })
+
+  it('counts what patterns match', async () => {
+    const binding = await first()
+    const counts = (await (
+      await api(`/api/bindings/${binding.id}/pattern-counts`, {
+        method: 'POST',
+        body: JSON.stringify({ patterns: ['src/**', 'nowhere/**'] }),
+      })
+    ).json()) as Record<string, { matches: number }>
+    expect(counts['src/**'].matches).toBe(1)
+    expect(counts['nowhere/**'].matches).toBe(0)
+  })
+
+  it('checks candidate rules against every layer, and 400s on an unknown agent', async () => {
+    const binding = await first()
+    const implementer = binding.agents.find((a) => a.id === 'implementer')!
+    await api('/api/org-policy', {
+      method: 'PUT',
+      body: JSON.stringify({ denyRead: [], denyEdit: ['infra/**'], denyCommands: [], allowedHosts: [] }),
+    })
+    const candidate = {
+      ...implementer.authority,
+      edit: { default: 'deny', allow: ['infra/**', 'src/*', '**'], deny: ['.git/**'] },
+    }
+    const checked = (await (
+      await api(`/api/bindings/${binding.id}/rules-check`, {
+        method: 'POST',
+        body: JSON.stringify({ agentId: 'implementer', authority: candidate }),
+      })
+    ).json()) as {
+      edit: { findings: { code: string }[]; rows: { layer: string; pattern: string }[] }
+      read: { summary: string }
+    }
+    const codes = checked.edit.findings.map((f) => f.code)
+    expect(codes).toEqual(expect.arrayContaining(['catch-all-allow', 'single-star']))
+    // The organisation policy denies infra/**, so the agent's allow of it is cancelled.
+    expect(codes).toContain('shadowed')
+    expect(checked.edit.rows.some((row) => row.layer === 'organisation' && row.pattern === 'infra/**')).toBe(
+      true,
+    )
+    expect(checked.read.summary).toMatch(/^Can read any file except/)
+
+    const unknown = await api(`/api/bindings/${binding.id}/rules-check`, {
+      method: 'POST',
+      body: JSON.stringify({ agentId: 'nobody' }),
+    })
+    expect(unknown.status).toBe(400)
+  })
+
+  it('saves a baseline, exposes a config hash that changes with it, and is read-only for viewers', async () => {
+    const binding = await first()
+    const hashOf = async () =>
+      ((await (await api('/api/state')).json()) as { bindings: { currentConfigHash: string }[] }).bindings[0]
+        .currentConfigHash
+    const before = await hashOf()
+    const saved = await api(`/api/bindings/${binding.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        baseline: { denyRead: ['**/customer-data/**'], denyEdit: ['migrations/**'], denyCommands: [] },
+      }),
+    })
+    expect(saved.status).toBe(200)
+    expect(await hashOf()).not.toBe(before)
+
+    const viewer = (
+      (await (
+        await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name: 'v', role: 'viewer' }) })
+      ).json()) as { token: string }
+    ).token
+    const asViewer = await api(`/api/bindings/${binding.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ baseline: { denyRead: [], denyEdit: [], denyCommands: [] } }),
+      token: viewer,
+    })
+    expect(asViewer.status).toBe(403)
+    expect((await api(`/api/bindings/${binding.id}/files`, { token: viewer })).status).toBe(200)
+  })
+})
+
 describe('governance templates', () => {
   const first = async () =>
     ((await (await api('/api/state')).json()) as { bindings: { id: string }[] }).bindings[0]

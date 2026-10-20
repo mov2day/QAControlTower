@@ -221,6 +221,13 @@ export interface OrgPolicy {
   updatedBy?: string
 }
 
+/** Rules every agent of one repository obeys, between the organisation policy and an agent's own rules. */
+export interface Baseline {
+  denyRead: string[]
+  denyEdit: string[]
+  denyCommands: string[]
+}
+
 export interface Governance {
   /** When set, publishing is refused while any agent's current instruction is an unapproved draft. */
   requireInstructionApproval: boolean
@@ -258,6 +265,9 @@ export interface Binding {
   revokedSkills: SkillRevocation[]
   mcpAccess?: McpAccess[]
   governance?: Governance
+  baseline?: Baseline
+  /** Server-computed hash of the configuration as it stands now; compare with the deployment's. */
+  currentConfigHash?: string
   reinstatement?: ReinstatementRequest | null
   /** Past revocations that were reversed, oldest first. */
   revocationHistory?: RevocationRecord[]
@@ -302,6 +312,8 @@ export interface DeploymentResult {
   instructions?: { agentId: string; hash: string }[]
   /** Hash of the organisation policy this deployment was narrowed by (empty when there was none). */
   orgPolicyHash?: string
+  /** Hash of the binding's configuration when it was published, to spot unpublished changes. */
+  configHash?: string
 }
 
 export const NOTIFY_EVENTS = [
@@ -598,4 +610,12 @@ export interface RolloutOutcome {
   ok: boolean
   policyVersion?: number
   error?: string
+}
+
+export interface DirectoryListing {
+  dir: string
+  dirs: { path: string; name: string; files: number }[]
+  files: string[]
+  truncated: boolean
+  unavailable?: boolean
 }

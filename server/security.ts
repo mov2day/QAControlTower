@@ -54,6 +54,8 @@ export function requiredPermission(method: string, pathname: string): Permission
   if (method === 'POST' && pathname === '/api/rollout') return 'publish'
   // A dry run reads configuration and changes nothing, so anyone who can read may ask.
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/probe$/.test(pathname)) return 'read'
+  if (method === 'POST' && /^\/api\/bindings\/[^/]+\/(rules-check|pattern-counts)$/.test(pathname))
+    return 'read'
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/apply-template$/.test(pathname)) return 'bindings:write'
   if (
     method === 'POST' &&

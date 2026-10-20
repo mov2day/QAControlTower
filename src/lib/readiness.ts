@@ -4,7 +4,7 @@ export type LampState = 'ok' | 'attention' | 'blocked' | 'idle'
 export type PageTab = 'overview' | 'agents' | 'gates' | 'skills' | 'checks'
 
 export interface Lamp {
-  id: 'enforcement' | 'verification' | 'signature' | 'organisation' | 'skills' | 'instructions'
+  id: 'enforcement' | 'verification' | 'signature' | 'organisation' | 'skills' | 'instructions' | 'config'
   state: LampState
   label: string
 }
@@ -54,6 +54,12 @@ export function computeReadiness(input: ReadinessInput): { lamps: Lamp[]; next: 
   const pending = pendingInstructions(binding)
   const revoked = binding.status === 'revoked'
   const published = binding.status === 'published'
+  // Edits are saved at once but enforced only when published; say so rather than let them assume.
+  const unpublished =
+    published &&
+    Boolean(deployment?.configHash) &&
+    Boolean(binding.currentConfigHash) &&
+    deployment?.configHash !== binding.currentConfigHash
 
   const lamps: Lamp[] = []
   lamps.push(
@@ -108,6 +114,8 @@ export function computeReadiness(input: ReadinessInput): { lamps: Lamp[]; next: 
     )
   }
 
+  if (unpublished) lamps.push({ id: 'config', state: 'attention', label: 'Unpublished changes' })
+
   lamps.push(
     pending.length > 0
       ? {
@@ -160,6 +168,8 @@ export function computeReadiness(input: ReadinessInput): { lamps: Lamp[]; next: 
         tab: 'skills',
       }
     }
+    if (unpublished)
+      return { text: 'You have changes that are not enforced yet. Publish to apply them.', tab: null }
     return { text: 'Ready. Describe a task to start a run.', tab: null }
   })()
 

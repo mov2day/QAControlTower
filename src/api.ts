@@ -1,5 +1,8 @@
+import type { AgentRulesCheck } from './lib/rules'
 import type {
+  AgentConfig,
   AuditVerification,
+  DirectoryListing,
   Binding,
   GovernanceTemplate,
   InstructionVersion,
@@ -85,6 +88,21 @@ export async function downloadFile(path: string, filename: string) {
 }
 
 export const api = {
+  rulesCheck: (bindingId: string, agentId: string, authority: AgentConfig['authority']) =>
+    call<AgentRulesCheck>(`/api/bindings/${bindingId}/rules-check`, {
+      method: 'POST',
+      body: JSON.stringify({ agentId, authority }),
+    }),
+  files: (bindingId: string, dir: string) =>
+    call<DirectoryListing>(`/api/bindings/${bindingId}/files?dir=${encodeURIComponent(dir)}`),
+  patternCounts: (bindingId: string, patterns: string[]) =>
+    call<Record<string, { matches: number | null; sample: string[] }>>(
+      `/api/bindings/${bindingId}/pattern-counts`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ patterns }),
+      },
+    ),
   stale: () => call<StaleBinding[]>('/api/rollout'),
   rollout: (bindingIds?: string[]) =>
     call<RolloutOutcome[]>('/api/rollout', { method: 'POST', body: JSON.stringify({ bindingIds }) }),
