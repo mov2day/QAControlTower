@@ -172,6 +172,8 @@ describe('API security', () => {
     expect(page.events).toHaveLength(2)
     expect(page.total).toBe(small.auditTotal)
 
+    expect((await api('/api/runs/missing/evidence')).status).toBe(404)
+
     const runs = (await (await api('/api/runs?limit=5')).json()) as { runs: unknown[]; total: number }
     expect(runs).toEqual({ runs: [], total: 0 })
   })

@@ -57,7 +57,28 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
+/** Authenticated download: a plain link cannot carry the bearer token. */
+export async function downloadFile(path: string, filename: string) {
+  const token = getToken()
+  const response = await fetch(`${BASE}${path}`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  })
+  if (response.status === 401) throw new AuthError('Authentication required.')
+  if (!response.ok) throw new Error(`Download failed: ${response.status}`)
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 export const api = {
+  downloadEvidence: (runId: string, format: 'json' | 'markdown') =>
+    downloadFile(
+      `/api/runs/${runId}/evidence?download=1${format === 'markdown' ? '&format=markdown' : ''}`,
+      `${runId}-evidence.${format === 'markdown' ? 'md' : 'json'}`,
+    ),
   me: () => call<Principal>('/api/me'),
   auditVerify: () => call<AuditVerification>('/api/audit/verify'),
   tokens: () => call<TokenInfo[]>('/api/tokens'),

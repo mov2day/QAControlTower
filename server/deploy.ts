@@ -20,6 +20,7 @@ import {
   validateCompiledConfig,
   validateReviewSetup,
 } from './compile.js'
+import { sha256 } from './hash.js'
 import { TOWER_CATALOG_DIR } from './discovery.js'
 import { extractJson, runOpenCode } from './opencode-cli.js'
 
@@ -213,6 +214,8 @@ export async function deployBinding(
     unmounted,
     compilerVersion: COMPILER_VERSION,
     deployedAt: new Date().toISOString(),
+    skills: skills.filter((s) => selected.has(s.id)).map((s) => ({ id: s.id, hash: s.hash })),
+    instructions: binding.agents.map((agent) => ({ agentId: agent.id, hash: sha256(agent.prompt) })),
     verification: await verify(binding, agentIds),
   }
 }

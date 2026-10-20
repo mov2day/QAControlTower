@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { api } from '../api'
 import type { Run, Stage, StageRun } from '../types'
 
 interface Props {
@@ -166,6 +167,12 @@ export function RunTimeline({ run, onReview, onCancel }: Props) {
         </div>
         <div className="row">
           <span className={`badge ${run.status}`}>{run.status.replace(/_/g, ' ')}</span>
+          <button type="button" onClick={() => void api.downloadEvidence(run.id, 'markdown')}>
+            Evidence (.md)
+          </button>
+          <button type="button" onClick={() => void api.downloadEvidence(run.id, 'json')}>
+            Evidence (.json)
+          </button>
           {active && (
             <button type="button" className="danger" onClick={onCancel}>
               Stop run

@@ -222,6 +222,10 @@ export interface DeploymentResult {
   compilerVersion?: number
   deployedAt: string
   verification: VerificationReport
+  /** Skills mounted by this deployment, with the content hash that was deployed. */
+  skills?: { id: string; hash: string }[]
+  /** SHA-256 of each agent's system instruction as deployed. */
+  instructions?: { agentId: string; hash: string }[]
 }
 
 export type RunStatus =

@@ -14,6 +14,7 @@ import {
 import { appendAudit, verifyAuditChain } from './audit.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE, migrateBinding } from './catalog.js'
 import { COMPILER_VERSION } from './compile.js'
+import { buildEvidence, evidenceMarkdown } from './evidence.js'
 import { deployBinding, revokeInRepo } from './deploy.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
 import { discoverMcpServers } from './mcp.js'
@@ -115,6 +116,14 @@ const parseJson = (raw: string): unknown => {
 }
 
 const readBody = async (req: IncomingMessage) => parseJson(await readRaw(req))
+
+const sendText = (res: ServerResponse, status: number, type: string, text: string, filename?: string) => {
+  res.writeHead(status, {
+    'content-type': `${type}; charset=utf-8`,
+    ...(filename ? { 'content-disposition': `attachment; filename="${filename}"` } : {}),
+  })
+  res.end(text)
+}
 
 const send = (res: ServerResponse, status: number, value: unknown) => {
   res.writeHead(status, { 'content-type': 'application/json' })
@@ -599,6 +608,32 @@ const server = createServer(async (req, res) => {
         })
       }
       return send(res, 201, await orchestrator.startRun(binding, task, actor))
+    }
+
+    const evidence = route('GET', /^\/api\/runs\/([^/]+)\/evidence$/, url, method)
+    if (evidence) {
+      const bundle = buildEvidence(store.get(), evidence[1])
+      if (!bundle) return send(res, 404, { error: 'Run not found.' })
+      const download = url.searchParams.has('download')
+      if (url.searchParams.get('format') === 'markdown') {
+        return sendText(
+          res,
+          200,
+          'text/markdown',
+          evidenceMarkdown(bundle),
+          download ? `${bundle.run.id}-evidence.md` : undefined,
+        )
+      }
+      if (download) {
+        return sendText(
+          res,
+          200,
+          'application/json',
+          JSON.stringify(bundle, null, 2),
+          `${bundle.run.id}-evidence.json`,
+        )
+      }
+      return send(res, 200, bundle)
     }
 
     const review = route('POST', /^\/api\/runs\/([^/]+)\/review$/, url, method)
