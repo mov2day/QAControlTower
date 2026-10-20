@@ -107,6 +107,25 @@ the same three locations under your home directory, and the Tower's own catalog 
 `skill: { "*": "deny", "<id>": "allow" }`; everything unselected is hidden from the
 agent. Tower-owned skills are copied into the repository on publish.
 
+## What the Tower adds around the agents
+
+- **Evidence per run** (`Evidence` buttons, `GET /api/runs/:id/evidence`): stages, diffs, commands with
+  exit codes, denials, reviews, the policy version and the hashes of the instructions and skills that
+  were mounted, plus an integrity digest.
+- **Versioned instructions**: every edit is a hashed revision with a diff; optional four-eyes approval
+  before publishing. A skill whose content changed since publish blocks runs until republished.
+- **Signed, expiring policy** in each repository, renewed by the Tower. Choose fail closed or a short
+  grace period for when the Tower is unreachable; an edited or unsigned file denies everything.
+- **Organisation policy** (read/edit/command denials, allowed network hosts) narrows every repository at
+  publish. **Emergency deny** stops every run and every governed repository at once.
+- **Reversible revocation**: request, then a different admin approves, then publish again.
+- **Policy dry run**: ask what an agent would be allowed to do, using the plugin's own decision code.
+- **Dashboard**, **webhook notifications** (Slack or signed JSON) and **bulk rollout** for many repositories.
+- **Templates**: _Playwright test generator (checkout)_ and `pnpm demo:seed` for the runbook's demo repository.
+
+See [docs/demo.md](docs/demo.md) for a walkthrough and [docs/status.md](docs/status.md) for what is and is
+not built.
+
 ## Securing the Tower itself
 
 The Tower governs agents, so its own API is authenticated:
@@ -140,7 +159,7 @@ Configuration (environment): `PORT` (8787), `CT_DATA_FILE` (SQLite by default, `
 `:`-separated list on macOS/Linux, `;` on Windows — defaulting to `~/GitHub`, `~/Documents/GitHub`,
 `~/code` or `~/src` if present.
 
-Requires the `opencode` CLI on PATH and at least one authenticated provider
+Requires Node 22.13+ and the `opencode` CLI on PATH and at least one authenticated provider
 (`opencode models` to list).
 
 Every compiled permission block opens with `"*": "deny"`. Without it, MCP servers from
@@ -153,7 +172,7 @@ models reject (`input_schema does not support oneOf, allOf, or anyOf at the top 
 ```bash
 pnpm test              # unit tests
 
-pnpm run verify:repo   # create a throwaway git repo in TEMP
+pnpm run verify:repo   # create a throwaway git repo in TEMP (set CT_TOKEN, CT_MODEL, CT_REVIEW_MODEL)
 pnpm run verify:deploy # bind, configure, publish, read back effective permissions
 pnpm run verify:run    # real run that attempts a forbidden write
 pnpm run verify:gate   # real run that pauses at a blocking review gate
