@@ -138,6 +138,18 @@ test('publishes, verifies effective permissions, and writes the runtime bundle',
   expect(implementer.edit).not.toHaveProperty('src/**')
   expect(config.agent.research.permission.edit).toBe('deny')
 
+  // The policy the plugin enforces is signed and expires, and its secret is not in git.
+  const policy = readDeployed<{ bundle: { signature: string; expiresAt: string; mode: string } }>(
+    'control-tower.policy.json',
+  )
+  expect(policy.bundle.signature).toMatch(/^[0-9a-f]{64}$/)
+  expect(Date.parse(policy.bundle.expiresAt)).toBeGreaterThan(Date.now())
+  expect(policy.bundle.mode).toBe('fail-closed')
+  expect(readDeployed<{ secret: string }>('control-tower/secret.json').secret).toMatch(/^[0-9a-f]{64}$/)
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Deployed policy: signed and current' }),
+  ).toBeVisible()
+
   const task = page.getByPlaceholder('Describe the task for the pipeline')
   await task.fill('short')
   await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled()

@@ -724,3 +724,17 @@ pre.diff {
 .badge.approved {
   text-transform: lowercase;
 }
+
+.policy-status.valid {
+  color: var(--ok);
+}
+
+.policy-status.grace {
+  color: var(--warn);
+}
+
+.policy-status.expired,
+.policy-status.tampered,
+.policy-status.unsigned {
+  color: var(--bad);
+}

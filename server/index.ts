@@ -13,7 +13,7 @@ import {
 } from '../src/types.js'
 import { appendAudit, verifyAuditChain } from './audit.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE, migrateBinding } from './catalog.js'
-import { COMPILER_VERSION } from './compile.js'
+import { COMPILER_VERSION, policyFileStatus } from './compile.js'
 import {
   approveInstruction,
   markPublished,
@@ -25,7 +25,7 @@ import {
   type Actor,
 } from './instructions.js'
 import { buildEvidence, evidenceMarkdown } from './evidence.js'
-import { deployBinding, revokeInRepo } from './deploy.js'
+import { deployBinding, readPolicyFile, renewPolicy, revokeInRepo } from './deploy.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
 import { discoverMcpServers } from './mcp.js'
 import { InstancePool } from './opencode-server.js'
@@ -274,6 +274,46 @@ if (needsMigration) {
   })
 }
 
+// Policies carry an expiry. While the Tower runs it keeps them fresh; if it stops, repositories
+// fail closed (or run out a short grace period) instead of trusting a stale file forever.
+const tamperReported = new Set<string>()
+async function renewPolicies(force = false) {
+  const state = store.get()
+  for (const binding of state.bindings) {
+    if (binding.status !== 'published' || !binding.lastDeployment) continue
+    try {
+      const result = await renewPolicy(
+        binding,
+        auth.pluginSecret(binding.id),
+        state.settings.emergencyDeny ?? null,
+        new Date(),
+        force,
+      )
+      if (result === 'tampered' && !tamperReported.has(binding.id)) {
+        tamperReported.add(binding.id)
+        await store.update((draft) => {
+          appendAudit(draft, {
+            actor: 'system',
+            kind: 'alert',
+            title: `Policy file in ${binding.repositoryName} does not match its signature`,
+            detail: 'The plugin there is failing closed. Publish again to replace the file.',
+            bindingId: binding.id,
+            runId: null,
+            stage: null,
+            policyVersion: binding.policyVersion,
+            ruleId: 'POLICY-TAMPERED',
+          })
+        })
+      }
+      if (result !== 'tampered') tamperReported.delete(binding.id)
+    } catch (error) {
+      console.error(`[tower] could not renew the policy for ${binding.repositoryName}:`, error)
+    }
+  }
+}
+await renewPolicies()
+setInterval(() => void renewPolicies(), 5 * 60_000).unref()
+
 // A Tower killed without running its shutdown handlers leaves its OpenCode servers running.
 for (const stale of await registry.reapStale()) {
   console.log(`[tower] reaped orphaned opencode serve pid=${stale.pid} (${stale.repositoryPath})`)
@@ -508,6 +548,7 @@ const server = createServer(async (req, res) => {
           syncInstructionVersions(binding, who)
         }
         if (payload.governance) binding.governance = payload.governance as Binding['governance']
+        if (payload.offline) binding.offline = payload.offline as Binding['offline']
         if (payload.pipeline) binding.pipeline = payload.pipeline as Binding['pipeline']
         if (payload.budgets) binding.budgets = payload.budgets as Binding['budgets']
         if (raw.reviewPolicy) binding.reviewPolicy = parseReviewPolicy(raw.reviewPolicy)
@@ -525,6 +566,16 @@ const server = createServer(async (req, res) => {
         return send(res, 409, { error: 'A revoked binding cannot be published.' })
       }
       return send(res, 200, await publishBinding(publish[1], actor))
+    }
+
+    const policyStatus = route('GET', /^\/api\/bindings\/([^/]+)\/policy-status$/, url, method)
+    if (policyStatus) {
+      const target = findBinding(policyStatus[1])
+      return send(
+        res,
+        200,
+        policyFileStatus(await readPolicyFile(target.repositoryPath), auth.pluginSecret(target.id)),
+      )
     }
 
     const history = route('GET', /^\/api\/bindings\/([^/]+)\/instructions\/([^/]+)$/, url, method)
@@ -621,7 +672,7 @@ const server = createServer(async (req, res) => {
     if (revoke) {
       const { reason } = parseBody(revokeBody, await readBody(req))
       const binding = findBinding(revoke[1])
-      await revokeInRepo(binding, TOWER_URL)
+      await revokeInRepo(binding, TOWER_URL, auth.pluginSecret(binding.id))
       const saved = await store.update((state) => {
         const target = state.bindings.find((entry) => entry.id === binding.id)
         if (!target) throw new Error('Binding not found.')

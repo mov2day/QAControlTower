@@ -22,6 +22,7 @@ import {
   nextStepHint,
   patchTargets,
   pipelineDecision,
+  policyTrust,
   recordHumanDecision,
   recordReview,
   recordStageRun,
@@ -210,6 +211,20 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
         throw new Error("Control Tower policy missing or unreadable. Failing closed.")
       }
       const sessionID = input.sessionID
+      // An unsigned, edited or expired policy grants nothing: the Tower may be gone, or the file forged.
+      const trust = policyTrust(policy, towerSecret(), Date.now())
+      if (trust.state === "unsigned" || trust.state === "tampered" || trust.state === "expired") {
+        const rule = { unsigned: "POLICY-UNSIGNED", tampered: "POLICY-TAMPERED", expired: "POLICY-EXPIRED" }[trust.state]
+        const detail = {
+          unsigned: "The policy is not signed by the Tower, so it cannot be trusted. Republish from the Tower.",
+          tampered: "The policy file does not match its signature. Failing closed.",
+          expired: "The policy expired and the Tower has not renewed it. Failing closed.",
+        }[trust.state]
+        deny(sessionID, input.tool, "*", rule, detail)
+      }
+      if (policy.orgDeny) {
+        deny(sessionID, input.tool, "*", "ORG-DENY", "An organisation-wide emergency deny is in force: " + (policy.orgDeny.reason || "no reason recorded"))
+      }
       if (policy.revoked) {
         deny(sessionID, input.tool, "*", "POLICY-REVOKED", "This binding has been revoked by the Tower.")
       }

@@ -14,6 +14,10 @@ import {
   COMPILER_VERSION,
   compileConfig,
   compilePluginPolicy,
+  offlineOf,
+  signPolicy,
+  verifyPolicySignature,
+  type PluginPolicy,
   findEffectiveAskRules,
   mcpToolKeys,
   revokedSkillIds,
@@ -169,7 +173,7 @@ export async function deployBinding(
 
   await writeFile(
     join(openCodeDir, 'control-tower.policy.json'),
-    `${JSON.stringify(compilePluginPolicy(binding, towerUrl), null, 2)}\n`,
+    `${JSON.stringify(signPolicy(compilePluginPolicy(binding, towerUrl), pluginSecret, offlineOf(binding)), null, 2)}\n`,
     'utf8',
   )
   files.push('.opencode/control-tower.policy.json')
@@ -220,9 +224,54 @@ export async function deployBinding(
   }
 }
 
+const policyPath = (repositoryPath: string) => join(repositoryPath, '.opencode', 'control-tower.policy.json')
+
+export async function readPolicyFile(repositoryPath: string): Promise<PluginPolicy | null> {
+  try {
+    return JSON.parse(await readFile(policyPath(repositoryPath), 'utf8')) as PluginPolicy
+  } catch {
+    return null
+  }
+}
+
 /** Flips the in-repo policy to revoked so the plugin denies at the next tool call. */
-export async function revokeInRepo(binding: Binding, towerUrl: string): Promise<void> {
-  const file = join(binding.repositoryPath, '.opencode', 'control-tower.policy.json')
+export async function revokeInRepo(binding: Binding, towerUrl: string, secret: string): Promise<void> {
   const policy = compilePluginPolicy({ ...binding, status: 'revoked' }, towerUrl)
-  await writeFile(file, `${JSON.stringify(policy, null, 2)}\n`, 'utf8')
+  await writeFile(
+    policyPath(binding.repositoryPath),
+    `${JSON.stringify(signPolicy(policy, secret, offlineOf(binding)), null, 2)}\n`,
+    'utf8',
+  )
+}
+
+export type RenewResult = 'renewed' | 'fresh' | 'tampered' | 'missing'
+
+/**
+ * Re-signs the policy that is already in the repository with a new validity window, and applies
+ * the organisation-wide deny flag. It never recompiles from the binding, so unpublished edits
+ * cannot reach a repository by way of a renewal, and it refuses to bless an edited file.
+ */
+export async function renewPolicy(
+  binding: Binding,
+  secret: string,
+  orgDeny: { reason: string; at: string } | null,
+  now = new Date(),
+  force = false,
+): Promise<RenewResult> {
+  const current = await readPolicyFile(binding.repositoryPath)
+  if (!current) return 'missing'
+  if (!verifyPolicySignature(current, secret)) return 'tampered'
+  const offline = offlineOf(binding)
+  const issued = current.bundle ? Date.parse(current.bundle.issuedAt) : 0
+  const denyChanged = Boolean(current.orgDeny) !== Boolean(orgDeny)
+  const stale = now.getTime() - issued > (offline.ttlMinutes * 60_000) / 2
+  if (!force && !denyChanged && !stale) return 'fresh'
+  const next: PluginPolicy = { ...current, orgDeny }
+  if (!orgDeny) delete next.orgDeny
+  await writeFile(
+    policyPath(binding.repositoryPath),
+    `${JSON.stringify(signPolicy(next, secret, offline, now), null, 2)}\n`,
+    'utf8',
+  )
+  return 'renewed'
 }

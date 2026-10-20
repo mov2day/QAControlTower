@@ -3,6 +3,7 @@ import { api } from '../api'
 import type { Tower } from '../hooks/useTower'
 import type { Binding, ProviderModel, Run, SkillRef, Stage } from '../types'
 import { InstructionHistory } from './InstructionHistory'
+import { OfflinePanel } from './OfflinePanel'
 import { PipelinePanel } from './PipelinePanel'
 import { ReviewPolicyPanel } from './ReviewPolicyPanel'
 import { SkillGovernancePanel } from './SkillGovernancePanel'
@@ -86,6 +87,8 @@ export function BindingPage({ binding, runs, compilerVersion, tower }: Props) {
       <PipelinePanel binding={binding} models={models} patch={patch} />
 
       <ReviewPolicyPanel reviewPolicy={reviewPolicy} patch={patch} />
+
+      <OfflinePanel binding={binding} patch={patch} />
 
       <SkillGovernancePanel binding={binding} skills={skills} busy={busy} guard={guard} />
 

@@ -2,6 +2,7 @@ import type {
   AuditVerification,
   Binding,
   InstructionVersion,
+  PolicyFileStatus,
   Principal,
   Role,
   TokenInfo,
@@ -75,6 +76,7 @@ export async function downloadFile(path: string, filename: string) {
 }
 
 export const api = {
+  policyStatus: (bindingId: string) => call<PolicyFileStatus>(`/api/bindings/${bindingId}/policy-status`),
   instructionHistory: (bindingId: string, agentId: string) =>
     call<InstructionVersion[]>(`/api/bindings/${bindingId}/instructions/${encodeURIComponent(agentId)}`),
   approveInstruction: (bindingId: string, agentId: string) =>

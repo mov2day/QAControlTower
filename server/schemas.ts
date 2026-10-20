@@ -64,6 +64,21 @@ export const bindingPatch = z.object({
   budgets: budgets.optional(),
   defaultModel: model.optional(),
   governance: z.object({ requireInstructionApproval: z.boolean() }).optional(),
+  offline: z
+    .object({
+      mode: z.enum(['fail-closed', 'grace']),
+      ttlMinutes: z
+        .number()
+        .int()
+        .min(5)
+        .max(30 * 24 * 60),
+      graceMinutes: z
+        .number()
+        .int()
+        .min(0)
+        .max(24 * 60),
+    })
+    .optional(),
 })
 
 export const createBindingBody = z.object({

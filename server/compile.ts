@@ -1,20 +1,23 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import type {
   AgentConfig,
   AgentRole,
   Binding,
   Decision,
+  OfflineConfig,
   PatternPolicy,
   PermissionKey,
   ResolvedRule,
   Stage,
 } from '../src/types.js'
-import { PERMISSION_KEYS } from '../src/types.js'
+import { DEFAULT_OFFLINE, PERMISSION_KEYS } from '../src/types.js'
 import { REVIEW_RUBRIC } from './auto-review.js'
+import { canonicalJson } from './hash.js'
 import { HARD_DENY_READ, ORCHESTRATOR_ID, REVIEWER_ID } from './catalog.js'
 import { mcpReaderAgent, mcpReaderId, mcpToolKey } from './mcp.js'
 
 /** Bump whenever compiled output changes meaning, so older deployments are forced to republish. */
-export const COMPILER_VERSION = 9
+export const COMPILER_VERSION = 10
 
 const grantedAccess = (binding: Binding) =>
   (binding.mcpAccess ?? []).filter((entry) => entry.tools.length > 0)
@@ -319,6 +322,15 @@ function compileManualPipeline(binding: Binding): ManualPipeline {
 }
 
 /** Policy document read by the in-repo Control Tower plugin at every tool call. */
+export interface PolicyBundle {
+  issuedAt: string
+  /** Null for restrictive states (revoked, org deny), which must never lapse into allowing. */
+  expiresAt: string | null
+  graceUntil: string | null
+  mode: OfflineConfig['mode']
+  signature: string
+}
+
 export interface PluginPolicy {
   bindingId: string
   policyVersion: number
@@ -334,6 +346,10 @@ export interface PluginPolicy {
   pipeline: ManualPipeline
   /** Applied to any agent the Tower did not configure, e.g. `build` in a manual session. */
   floor: PluginAgentRules
+  /** Set while an organisation-wide emergency deny is in force; the plugin denies every tool. */
+  orgDeny?: { reason: string; at: string } | null
+  /** Signature and validity window, added by `signPolicy`. */
+  bundle?: PolicyBundle
 }
 
 export interface PluginAgentRules {
@@ -472,4 +488,71 @@ export function validateCompiledConfig(config: CompiledConfig, mcpKeys: Set<stri
   }
   if (Object.keys(config.agent).length === 0) problems.push('No agents enabled in the pipeline.')
   return problems
+}
+
+/**
+ * Signs a policy so the in-repo plugin can tell a Tower-issued document from an edited or stale
+ * one. The signature covers every field, including the validity window.
+ */
+export function signPolicy(
+  policy: PluginPolicy,
+  secret: string,
+  offline: OfflineConfig = DEFAULT_OFFLINE,
+  now = new Date(),
+): PluginPolicy {
+  const { bundle: _previous, ...unsigned } = policy
+  const restrictive = unsigned.revoked || Boolean(unsigned.orgDeny)
+  const minutes = (value: number) => new Date(now.getTime() + value * 60_000).toISOString()
+  const meta = {
+    issuedAt: now.toISOString(),
+    expiresAt: restrictive ? null : minutes(offline.ttlMinutes),
+    graceUntil:
+      restrictive || offline.mode !== 'grace' ? null : minutes(offline.ttlMinutes + offline.graceMinutes),
+    mode: offline.mode,
+  }
+  const signature = createHmac('sha256', secret)
+    .update(canonicalJson({ ...unsigned, bundle: meta }))
+    .digest('hex')
+  return { ...unsigned, bundle: { ...meta, signature } }
+}
+
+export const offlineOf = (binding: Binding): OfflineConfig => ({ ...DEFAULT_OFFLINE, ...binding.offline })
+
+/** Server-side twin of the plugin's check, ignoring expiry: is this file exactly what the Tower signed? */
+export function verifyPolicySignature(policy: PluginPolicy, secret: string): boolean {
+  const { bundle, ...rest } = policy
+  if (!bundle || typeof bundle.signature !== 'string') return false
+  const { signature, ...meta } = bundle
+  const expected = createHmac('sha256', secret)
+    .update(canonicalJson({ ...rest, bundle: meta }))
+    .digest('hex')
+  return (
+    signature.length === expected.length && timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+  )
+}
+
+export type PolicyFileStatus =
+  | {
+      state: 'valid' | 'grace' | 'expired' | 'tampered' | 'unsigned'
+      issuedAt?: string
+      expiresAt?: string | null
+    }
+  | { state: 'missing' }
+
+/** How the plugin in a repository would currently treat its policy file. */
+export function policyFileStatus(
+  policy: PluginPolicy | null,
+  secret: string,
+  now = Date.now(),
+): PolicyFileStatus {
+  if (!policy) return { state: 'missing' }
+  const bundle = policy.bundle
+  if (!bundle) return { state: 'unsigned' }
+  const info = { issuedAt: bundle.issuedAt, expiresAt: bundle.expiresAt }
+  if (!verifyPolicySignature(policy, secret)) return { state: 'tampered', ...info }
+  if (policy.revoked || policy.orgDeny || bundle.expiresAt === null) return { state: 'valid', ...info }
+  if (now <= Date.parse(bundle.expiresAt)) return { state: 'valid', ...info }
+  if (bundle.mode === 'grace' && bundle.graceUntil && now <= Date.parse(bundle.graceUntil))
+    return { state: 'grace', ...info }
+  return { state: 'expired', ...info }
 }

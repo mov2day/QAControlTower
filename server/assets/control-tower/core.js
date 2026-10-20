@@ -5,6 +5,7 @@
  * file as a plugin, so helpers exported from there break plugin loading.
  */
 
+import { createHmac, timingSafeEqual } from "node:crypto"
 import { resolve, relative, isAbsolute } from "node:path"
 
 function escapeRegex(value) {
@@ -335,4 +336,41 @@ export function nextStepHint(pipeline, state, stage, reviewed, verdict) {
   if (verdict !== "pass") return "Rework budget used with findings still open. Stop and ask the user to type /approve (accept with the findings) or /reject."
   if (gate.humanGate) return "Verdict: pass. Stop and ask the user to type /approve or /reject for the " + stage + " stage."
   return "Verdict: pass. Continue with the next stage now. Do not ask the user."
+}
+
+/** JSON with sorted keys and no undefined members; must match server/hash.ts exactly. */
+export function canonicalJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]"
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return "{" + entries.map(([key, item]) => JSON.stringify(key) + ":" + canonicalJson(item)).join(",") + "}"
+  }
+  const text = JSON.stringify(value)
+  return text === undefined ? "null" : text
+}
+
+/**
+ * Can this policy document be trusted right now? The Tower signs each policy with a secret
+ * only it and the plugin hold, and gives it an expiry, so an edited, unsigned or stale file
+ * never silently keeps granting authority. Restrictive states (revoked, org deny) never lapse.
+ */
+export function policyTrust(policy, secret, now) {
+  const bundle = policy && policy.bundle
+  if (!secret || !bundle || typeof bundle.signature !== "string") return { state: "unsigned" }
+  const { signature, ...meta } = bundle
+  const { bundle: _omitted, ...rest } = policy
+  const expected = createHmac("sha256", secret)
+    .update(canonicalJson({ ...rest, bundle: meta }))
+    .digest("hex")
+  const given = Buffer.from(signature)
+  const wanted = Buffer.from(expected)
+  if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return { state: "tampered" }
+  if (policy.revoked || policy.orgDeny) return { state: "valid" }
+  const expires = bundle.expiresAt ? Date.parse(bundle.expiresAt) : null
+  if (expires === null || now <= expires) return { state: "valid" }
+  const graceUntil = bundle.mode === "grace" && bundle.graceUntil ? Date.parse(bundle.graceUntil) : null
+  if (graceUntil !== null && now <= graceUntil) return { state: "grace", graceUntil: bundle.graceUntil }
+  return { state: "expired", expiredAt: bundle.expiresAt }
 }

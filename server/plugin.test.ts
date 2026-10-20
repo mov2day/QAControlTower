@@ -36,8 +36,18 @@ describe('plugin module shape', () => {
   })
 })
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
-import { compilePluginPolicy } from './compile.js'
+import { compilePluginPolicy, signPolicy, type PluginPolicy } from './compile.js'
 import { verifyPluginRequest } from './security.js'
+
+/** Writes the signed policy and the secret the way a publish does. */
+function installPolicy(root: string, policy: PluginPolicy, secret = 'test-secret', now = new Date()) {
+  mkdirSync(join(root, '.opencode', 'control-tower'), { recursive: true })
+  writeFileSync(join(root, '.opencode', 'control-tower', 'secret.json'), JSON.stringify({ secret }))
+  writeFileSync(
+    join(root, '.opencode', 'control-tower.policy.json'),
+    JSON.stringify(signPolicy(policy, secret, undefined, now)),
+  )
+}
 
 const ROOT = process.platform === 'win32' ? 'C:\\GitHub\\demo' : '/repo/demo'
 
@@ -146,12 +156,9 @@ describe('toRelative', () => {
 describe('ControlTowerPlugin in a manually launched session', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  const setup = async (secret?: string) => {
+  const setup = async (secret = 'test-secret') => {
     const root = mkdtempSync(join(tmpdir(), 'ct-plugin-'))
     mkdirSync(join(root, '.opencode', 'control-tower'), { recursive: true })
-    if (secret) {
-      writeFileSync(join(root, '.opencode', 'control-tower', 'secret.json'), JSON.stringify({ secret }))
-    }
     const agents = cloneBuiltInAgents()
     const policy = compilePluginPolicy(
       {
@@ -175,7 +182,7 @@ describe('ControlTowerPlugin in a manually launched session', () => {
       // Unroutable: proves enforcement never depends on reaching the Tower.
       'http://127.0.0.1:9',
     )
-    writeFileSync(join(root, '.opencode', 'control-tower.policy.json'), JSON.stringify(policy))
+    installPolicy(root, policy, secret)
     const hooks = await ControlTowerPlugin({ worktree: root, directory: root })
     const call = (sessionID: string, tool: string, args: Record<string, unknown>) =>
       hooks['tool.execute.before']({ sessionID, tool }, { args })
@@ -384,7 +391,7 @@ describe('manual pipeline enforced on the orchestrator', () => {
       },
       'http://127.0.0.1:9',
     )
-    writeFileSync(join(root, '.opencode', 'control-tower.policy.json'), JSON.stringify(policy))
+    installPolicy(root, policy)
     const hooks = await ControlTowerPlugin({ worktree: root, directory: root })
     await hooks['chat.message']({ sessionID: 'ses_o', agent: 'orchestrator' })
     let call = 0
@@ -514,7 +521,7 @@ describe('manual pipeline enforced on the orchestrator', () => {
       },
       'http://127.0.0.1:9',
     )
-    writeFileSync(join(root, '.opencode', 'control-tower.policy.json'), JSON.stringify(policy))
+    installPolicy(root, policy)
     const hooks = await ControlTowerPlugin({ worktree: root, directory: root })
     // Observed live: no input.agent for a default-agent session, only message.agent.
     await hooks['chat.message']({ sessionID: 'ses_d' }, { message: { agent: 'orchestrator' }, parts: [] })
@@ -531,5 +538,119 @@ describe('manual pipeline enforced on the orchestrator', () => {
     await delegate('research', 'facts')
     expect((await delegate('reviewer', 'Looks good!')).output).toContain('no readable verdict')
     await expect(tryDelegate('planner')).rejects.toThrow(/waiting for the reviewer/)
+  })
+})
+
+describe('signed policy bundles', () => {
+  const minutes = (n: number) => n * 60_000
+
+  const boot = async (options: {
+    issuedMinutesAgo: number
+    offline?: { mode: 'fail-closed' | 'grace'; ttlMinutes: number; graceMinutes: number }
+    tamper?: (policy: PluginPolicy) => void
+    orgDeny?: boolean
+    revoked?: boolean
+    secretOnDisk?: string
+  }) => {
+    const root = mkdtempSync(join(tmpdir(), 'ct-bundle-'))
+    const base = compilePluginPolicy(
+      {
+        id: 'bnd_test',
+        repositoryName: 'demo',
+        repositoryPath: root,
+        status: options.revoked ? 'revoked' : 'published',
+        policyVersion: 1,
+        defaultModel: null,
+        agents: cloneBuiltInAgents(),
+        pipeline: structuredClone(DEFAULT_PIPELINE),
+        budgets: { maxRunMinutes: 10, maxRepairAttempts: 2 },
+        reviewPolicy: { assertionChanges: true, sensitivePaths: [] },
+        revokedSkills: [],
+        createdAt: '',
+        updatedAt: '',
+        publishedAt: null,
+        revocation: null,
+        lastDeployment: null,
+      },
+      'http://127.0.0.1:9',
+    )
+    if (options.orgDeny) base.orgDeny = { reason: 'incident 42', at: 'now' }
+    const issued = new Date(Date.now() - minutes(options.issuedMinutesAgo))
+    const signed = signPolicy(base, 'test-secret', options.offline, issued)
+    options.tamper?.(signed)
+    mkdirSync(join(root, '.opencode', 'control-tower'), { recursive: true })
+    writeFileSync(
+      join(root, '.opencode', 'control-tower', 'secret.json'),
+      JSON.stringify({ secret: options.secretOnDisk ?? 'test-secret' }),
+    )
+    writeFileSync(join(root, '.opencode', 'control-tower.policy.json'), JSON.stringify(signed))
+    const hooks = await ControlTowerPlugin({ worktree: root, directory: root })
+    await hooks['chat.message']({ sessionID: 's', agent: 'research' })
+    return (tool = 'read', args: Record<string, unknown> = { filePath: 'src/cart.js' }) =>
+      hooks['tool.execute.before']({ sessionID: 's', tool }, { args })
+  }
+
+  it('honours a fresh, correctly signed policy', async () => {
+    const call = await boot({ issuedMinutesAgo: 1 })
+    await expect(call()).resolves.toBeUndefined()
+  })
+
+  it('fails closed once the policy expires, whatever the tool', async () => {
+    const call = await boot({
+      issuedMinutesAgo: 30,
+      offline: { mode: 'fail-closed', ttlMinutes: 10, graceMinutes: 0 },
+    })
+    await expect(call()).rejects.toThrow(/POLICY-EXPIRED/)
+    await expect(call('glob', { pattern: '*' })).rejects.toThrow(/POLICY-EXPIRED/)
+  })
+
+  it('keeps applying the same policy during an explicit grace period, then closes', async () => {
+    const offline = { mode: 'grace' as const, ttlMinutes: 10, graceMinutes: 30 }
+    const inGrace = await boot({ issuedMinutesAgo: 20, offline })
+    await expect(inGrace()).resolves.toBeUndefined()
+    // Grace never broadens authority: a write the policy denies is still denied.
+    await expect(inGrace('write', { filePath: 'src/cart.js' })).rejects.toThrow(/denied/)
+
+    const pastGrace = await boot({ issuedMinutesAgo: 60, offline })
+    await expect(pastGrace()).rejects.toThrow(/POLICY-EXPIRED/)
+  })
+
+  it('rejects a policy edited after signing', async () => {
+    const call = await boot({
+      issuedMinutesAgo: 1,
+      tamper: (policy) => {
+        policy.agents.research.edit = { default: 'allow', allow: [], deny: [] }
+      },
+    })
+    await expect(call()).rejects.toThrow(/POLICY-TAMPERED/)
+  })
+
+  it('rejects a policy whose signature was made with a different secret', async () => {
+    const call = await boot({ issuedMinutesAgo: 1, secretOnDisk: 'someone-elses-secret' })
+    await expect(call()).rejects.toThrow(/POLICY-TAMPERED/)
+  })
+
+  it('rejects an unsigned policy', async () => {
+    const call = await boot({
+      issuedMinutesAgo: 1,
+      tamper: (policy) => {
+        delete policy.bundle
+      },
+    })
+    await expect(call()).rejects.toThrow(/POLICY-UNSIGNED/)
+  })
+
+  it('denies everything under an organisation emergency deny, and never lets that lapse', async () => {
+    const call = await boot({
+      issuedMinutesAgo: 60 * 24 * 10,
+      orgDeny: true,
+      offline: { mode: 'fail-closed', ttlMinutes: 10, graceMinutes: 0 },
+    })
+    await expect(call()).rejects.toThrow(/ORG-DENY/)
+  })
+
+  it('keeps a revoked binding denied after any amount of time', async () => {
+    const call = await boot({ issuedMinutesAgo: 60 * 24 * 10, revoked: true })
+    await expect(call()).rejects.toThrow(/POLICY-REVOKED/)
   })
 })

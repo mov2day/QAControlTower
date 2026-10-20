@@ -195,6 +195,17 @@ export interface InstructionVersion {
   publishedIn: number[]
 }
 
+/** What a governed repository does when the Tower stops renewing its signed policy. */
+export interface OfflineConfig {
+  mode: 'fail-closed' | 'grace'
+  /** How long a signed policy stays valid without renewal. */
+  ttlMinutes: number
+  /** Extra time after expiry that the same (never broader) policy keeps applying; grace mode only. */
+  graceMinutes: number
+}
+
+export const DEFAULT_OFFLINE: OfflineConfig = { mode: 'fail-closed', ttlMinutes: 24 * 60, graceMinutes: 0 }
+
 export interface Governance {
   /** When set, publishing is refused while any agent's current instruction is an unapproved draft. */
   requireInstructionApproval: boolean
@@ -215,6 +226,7 @@ export interface Binding {
   revokedSkills: SkillRevocation[]
   mcpAccess?: McpAccess[]
   governance?: Governance
+  offline?: OfflineConfig
   instructionVersions?: InstructionVersion[]
   createdAt: string
   updatedAt: string
@@ -408,7 +420,11 @@ export interface TowerState {
   bindings: Binding[]
   runs: Run[]
   audit: AuditEvent[]
-  settings: { repositoryRoots: string[] }
+  settings: {
+    repositoryRoots: string[]
+    /** Organisation-wide emergency deny; while set, no governed agent may use any tool. */
+    emergencyDeny?: { reason: string; at: string; by: string } | null
+  }
   /** Sent by the API so the UI can spot deployments compiled by an older Tower. */
   compilerVersion?: number
   /** Full counts; `audit` and `runs` in a state response are only the recent window. */
@@ -443,3 +459,11 @@ export interface AuditVerification {
   unchained: number
   problems: string[]
 }
+
+export type PolicyFileStatus =
+  | {
+      state: 'valid' | 'grace' | 'expired' | 'tampered' | 'unsigned'
+      issuedAt?: string
+      expiresAt?: string | null
+    }
+  | { state: 'missing' }
