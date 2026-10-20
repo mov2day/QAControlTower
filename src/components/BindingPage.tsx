@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Tower } from '../hooks/useTower'
-import type { Binding, ProviderModel, Run, SkillRef, Stage } from '../types'
+import type { Binding, ProviderModel, Role, Run, SkillRef, Stage } from '../types'
 import { InstructionHistory } from './InstructionHistory'
 import { OfflinePanel } from './OfflinePanel'
+import { ReinstatementPanel } from './ReinstatementPanel'
 import { PipelinePanel } from './PipelinePanel'
 import { ReviewPolicyPanel } from './ReviewPolicyPanel'
 import { SkillGovernancePanel } from './SkillGovernancePanel'
@@ -16,11 +17,12 @@ interface Props {
   binding: Binding
   runs: Run[]
   compilerVersion?: number
+  role: Role
   tower: Tower
 }
 
 /** One governed repository: pipeline, authority, skills, publishing, revocation and its runs. */
-export function BindingPage({ binding, runs, compilerVersion, tower }: Props) {
+export function BindingPage({ binding, runs, compilerVersion, role, tower }: Props) {
   const { guard, busy } = tower
   const [skills, setSkills] = useState<SkillRef[]>([])
   const [models, setModels] = useState<ProviderModel[]>([])
@@ -69,6 +71,8 @@ export function BindingPage({ binding, runs, compilerVersion, tower }: Props) {
           <span className="badge">policy v{binding.policyVersion}</span>
         </div>
       </section>
+
+      {binding.status === 'revoked' && <ReinstatementPanel binding={binding} role={role} tower={tower} />}
 
       {binding.revocation && (
         <div className="banner warn">

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawn, type ChildProcess } from 'node:child_process'
-import { readFile, mkdtemp } from 'node:fs/promises'
+import { readFile, mkdir, mkdtemp } from 'node:fs/promises'
 import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -255,6 +255,146 @@ describe('instruction approval', () => {
     }[]
     expect(history[1]).toMatchObject({ status: 'approved' })
     expect(history[1].approvedBy).toContain('reviewer')
+  })
+})
+
+describe('emergency deny', () => {
+  const bindingId = async () =>
+    ((await (await api('/api/state')).json()) as { bindings: { id: string }[] }).bindings[0].id
+  const roleToken = async (role: string) =>
+    (
+      (await (
+        await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name: role, role }) })
+      ).json()) as { token: string }
+    ).token
+
+  it('is admin-only and needs the confirmation words', async () => {
+    const body = JSON.stringify({ reason: 'suspected compromise', confirmation: 'DENY ALL' })
+    expect(
+      (await api('/api/emergency/deny', { method: 'POST', body, token: await roleToken('owner') })).status,
+    ).toBe(403)
+    const unconfirmed = await api('/api/emergency/deny', {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'suspected compromise' }),
+    })
+    expect(unconfirmed.status).toBe(400)
+  })
+
+  it('stops new runs while in force and records who did it, then lifts', async () => {
+    const id = await bindingId()
+    const denied = await api('/api/emergency/deny', {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'suspected compromise', confirmation: 'DENY ALL' }),
+    })
+    expect(denied.status).toBe(200)
+
+    const state = (await (await api('/api/state')).json()) as {
+      settings: { emergencyDeny: { reason: string; by: string } | null }
+    }
+    expect(state.settings.emergencyDeny).toMatchObject({
+      reason: 'suspected compromise',
+      by: 'admin (env) (admin)',
+    })
+
+    const run = await api('/api/runs', {
+      method: 'POST',
+      body: JSON.stringify({ bindingId: id, task: 'a long enough task' }),
+    })
+    expect(run.status).toBe(409)
+    expect(((await run.json()) as { error: string }).error).toContain('emergency deny')
+
+    expect(
+      (await api('/api/emergency/lift', { method: 'POST', body: JSON.stringify({ reason: 'cleared' }) }))
+        .status,
+    ).toBe(400)
+    const lifted = await api('/api/emergency/lift', {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'incident closed' }),
+    })
+    expect(lifted.status).toBe(200)
+    expect(
+      ((await (await api('/api/state')).json()) as { settings: { emergencyDeny: unknown } }).settings
+        .emergencyDeny,
+    ).toBeNull()
+    expect(
+      (
+        await api('/api/emergency/lift', {
+          method: 'POST',
+          body: JSON.stringify({ reason: 'incident closed' }),
+        })
+      ).status,
+    ).toBe(409)
+  })
+})
+
+describe('reversible revocation', () => {
+  const reason = JSON.stringify({ reason: 'long enough reason' })
+  const firstBinding = async () =>
+    (
+      (await (await api('/api/state')).json()) as {
+        bindings: { id: string; repositoryPath: string; status: string }[]
+      }
+    ).bindings[0]
+  const issue = async (role: string, name = role) =>
+    (
+      (await (await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name, role }) })).json()) as {
+        token: string
+      }
+    ).token
+
+  it('revokes, then requires a request and a different admin to approve before it is a draft again', async () => {
+    const binding = await firstBinding()
+    await mkdir(join(binding.repositoryPath, '.opencode'), { recursive: true })
+    const revoke = await api(`/api/bindings/${binding.id}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'skill was poisoned', confirmation: 'REVOKE' }),
+    })
+    expect(revoke.status).toBe(200)
+
+    const request = `/api/bindings/${binding.id}/reinstate/request`
+    const approve = `/api/bindings/${binding.id}/reinstate/approve`
+    expect((await api(approve, { method: 'POST', body: reason })).status).toBe(400)
+    expect((await api(request, { method: 'POST', body: reason, token: await issue('viewer') })).status).toBe(
+      403,
+    )
+
+    const owner = await issue('owner')
+    expect((await api(request, { method: 'POST', body: reason, token: owner })).status).toBe(200)
+    // Owners can ask but cannot approve.
+    expect((await api(approve, { method: 'POST', body: reason, token: owner })).status).toBe(403)
+
+    const approved = await api(approve, { method: 'POST', body: reason })
+    expect(approved.status).toBe(200)
+    const after = (await approved.json()) as {
+      status: string
+      revocationHistory: { approvedBy: string; requestedBy: string }[]
+    }
+    expect(after.status).toBe('draft')
+    expect(after.revocationHistory[0]).toMatchObject({ approvedBy: 'admin (env) (admin)' })
+    expect(after.revocationHistory[0].requestedBy).toContain('owner')
+  })
+
+  it('refuses self-approval once a second admin exists', async () => {
+    const binding = await firstBinding()
+    await api(`/api/bindings/${binding.id}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'revoked again for testing', confirmation: 'REVOKE' }),
+    })
+    const secondAdmin = await issue('admin', 'second')
+    const request = await api(`/api/bindings/${binding.id}/reinstate/request`, {
+      method: 'POST',
+      body: reason,
+    })
+    expect(request.status).toBe(200)
+    const self = await api(`/api/bindings/${binding.id}/reinstate/approve`, { method: 'POST', body: reason })
+    expect(self.status).toBe(400)
+    expect(((await self.json()) as { error: string }).error).toMatch(/different admin/)
+    const other = await api(`/api/bindings/${binding.id}/reinstate/approve`, {
+      method: 'POST',
+      body: reason,
+      token: secondAdmin,
+    })
+    expect(other.status).toBe(200)
   })
 })
 

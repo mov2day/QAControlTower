@@ -6,7 +6,7 @@ import { BindingPage } from './components/BindingPage'
 import { RepositoryList } from './components/RepositoryList'
 import { SignIn } from './components/SignIn'
 import { useTower, type Tower } from './hooks/useTower'
-import type { Principal } from './types'
+import type { Principal, Role } from './types'
 
 export default function App() {
   const [me, setMe] = useState<Principal | null>(null)
@@ -52,6 +52,14 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
         </p>
       </header>
 
+      {tower.state.settings.emergencyDeny && (
+        <div className="banner error" role="alert">
+          EMERGENCY DENY in force: {tower.state.settings.emergencyDeny.reason} (since{' '}
+          {new Date(tower.state.settings.emergencyDeny.at).toLocaleString()}). Every governed agent is refused
+          every tool.
+        </div>
+      )}
+
       {tower.error && (
         <div className="banner error" role="alert">
           {tower.error}
@@ -62,7 +70,7 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
         <RepositoryList tower={tower} />
         <main>
           <Routes>
-            <Route path="/bindings/:bindingId" element={<BindingRoute tower={tower} />} />
+            <Route path="/bindings/:bindingId" element={<BindingRoute tower={tower} role={me.role} />} />
             <Route
               path="*"
               element={<p className="empty">Select a repository to configure its governed agents.</p>}
@@ -75,7 +83,7 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
   )
 }
 
-function BindingRoute({ tower }: { tower: Tower }) {
+function BindingRoute({ tower, role }: { tower: Tower; role: Role }) {
   const { bindingId } = useParams()
   const binding = tower.state.bindings.find((entry) => entry.id === bindingId)
   if (!binding) return <p className="empty">Select a repository to configure its governed agents.</p>
@@ -85,6 +93,7 @@ function BindingRoute({ tower }: { tower: Tower }) {
       binding={binding}
       runs={tower.state.runs.filter((run) => run.bindingId === binding.id)}
       compilerVersion={tower.state.compilerVersion}
+      role={role}
       tower={tower}
     />
   )

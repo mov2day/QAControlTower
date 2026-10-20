@@ -56,6 +56,8 @@ export function requiredPermission(method: string, pathname: string): Permission
     /^\/api\/bindings\/[^/]+\/(revoke|skills\/[^/]+\/(revoke|restore))$/.test(pathname)
   )
     return 'revoke'
+  if (method === 'POST' && /^\/api\/bindings\/[^/]+\/reinstate\/request$/.test(pathname)) return 'revoke'
+  if (method === 'DELETE' && /^\/api\/bindings\/[^/]+\/reinstate$/.test(pathname)) return 'revoke'
   if (method === 'POST' && pathname === '/api/runs') return 'run:start'
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/instructions\/[^/]+\/approve$/.test(pathname))
     return 'instruction:approve'
@@ -170,6 +172,10 @@ export class AuthStore {
   }
 
   /** Secret shared with the plugin deployed for one binding. */
+  adminCount(): number {
+    return this.file.tokens.filter((record) => record.role === 'admin').length + (this.envAdmin ? 1 : 0)
+  }
+
   pluginSecret(bindingId: string): string {
     return createHmac('sha256', this.file.signingKey).update(`plugin:${bindingId}`).digest('hex')
   }

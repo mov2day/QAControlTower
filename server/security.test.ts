@@ -24,6 +24,13 @@ describe('roles', () => {
     expect(requiredPermission('POST', '/api/bindings/bnd_1/publish')).toBe('publish')
     expect(requiredPermission('POST', '/api/bindings/bnd_1/revoke')).toBe('revoke')
     expect(requiredPermission('POST', '/api/bindings/bnd_1/skills/a-b/restore')).toBe('revoke')
+    expect(requiredPermission('POST', '/api/bindings/bnd_1/reinstate/request')).toBe('revoke')
+    expect(requiredPermission('DELETE', '/api/bindings/bnd_1/reinstate')).toBe('revoke')
+    expect(requiredPermission('POST', '/api/bindings/bnd_1/reinstate/approve')).toBe('admin')
+    expect(requiredPermission('POST', '/api/emergency/deny')).toBe('admin')
+    expect(requiredPermission('POST', '/api/bindings/bnd_1/instructions/planner/approve')).toBe(
+      'instruction:approve',
+    )
     expect(requiredPermission('POST', '/api/runs')).toBe('run:start')
     expect(requiredPermission('POST', '/api/runs/r1/review')).toBe('run:review')
     expect(requiredPermission('GET', '/api/tokens')).toBe('admin')

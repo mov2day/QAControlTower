@@ -24,6 +24,7 @@ import {
   withoutPromptBodies,
   type Actor,
 } from './instructions.js'
+import { approveReinstatement, cancelReinstatement, requestReinstatement } from './reinstatement.js'
 import { buildEvidence, evidenceMarkdown } from './evidence.js'
 import { deployBinding, readPolicyFile, renewPolicy, revokeInRepo } from './deploy.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
@@ -37,6 +38,7 @@ import {
   bindingPatch,
   createBindingBody,
   createTokenBody,
+  emergencyDenyBody,
   parseBody,
   reasonBody,
   reviewBody,
@@ -223,7 +225,13 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
   }
   const next: Binding = { ...binding, policyVersion: binding.policyVersion + 1 }
   const skills = await discoverSkills(binding.repositoryPath)
-  const deployment = await deployBinding(next, skills, TOWER_URL, auth.pluginSecret(binding.id))
+  const deployment = await deployBinding(
+    next,
+    skills,
+    TOWER_URL,
+    auth.pluginSecret(binding.id),
+    store.get().settings.emergencyDeny ?? null,
+  )
   const saved = await store.update((state) => {
     const target = state.bindings.find((entry) => entry.id === binding.id)
     if (!target) throw new Error('Binding not found.')
@@ -701,10 +709,133 @@ const server = createServer(async (req, res) => {
       return send(res, 200, saved)
     }
 
+    // --- reversible revocation: request, then a different admin approves -----------
+    const reinstateRequest = route('POST', /^\/api\/bindings\/([^/]+)\/reinstate\/request$/, url, method)
+    if (reinstateRequest) {
+      const { reason } = parseBody(reasonBody, await readBody(req))
+      const saved = await store.update((state) => {
+        const target = state.bindings.find((entry) => entry.id === reinstateRequest[1])
+        if (!target) throw new Error('Binding not found.')
+        requestReinstatement(target, who, reason)
+        appendAudit(state, {
+          actor,
+          kind: 'review',
+          title: `Reinstatement requested for ${target.repositoryName}`,
+          detail: reason,
+          bindingId: target.id,
+          runId: null,
+          stage: null,
+          policyVersion: target.policyVersion,
+          ruleId: 'REINSTATE-REQUESTED',
+        })
+        return withoutPromptBodies(target)
+      })
+      return send(res, 200, saved)
+    }
+
+    const reinstateApprove = route('POST', /^\/api\/bindings\/([^/]+)\/reinstate\/approve$/, url, method)
+    if (reinstateApprove) {
+      const { reason } = parseBody(reasonBody, await readBody(req))
+      const saved = await store.update((state) => {
+        const target = state.bindings.find((entry) => entry.id === reinstateApprove[1])
+        if (!target) throw new Error('Binding not found.')
+        const approval = approveReinstatement(target, who, auth.adminCount())
+        appendAudit(state, {
+          actor,
+          kind: 'approval',
+          title: `Reinstatement approved for ${target.repositoryName}`,
+          detail: `${reason}${approval.selfApproved ? ' (self-approved: the only admin)' : ''} It stays draft and unenforced until it is published again.`,
+          bindingId: target.id,
+          runId: null,
+          stage: null,
+          policyVersion: target.policyVersion,
+          ruleId: 'REINSTATE-APPROVED',
+        })
+        return withoutPromptBodies(target)
+      })
+      return send(res, 200, saved)
+    }
+
+    const reinstateCancel = route('DELETE', /^\/api\/bindings\/([^/]+)\/reinstate$/, url, method)
+    if (reinstateCancel) {
+      const saved = await store.update((state) => {
+        const target = state.bindings.find((entry) => entry.id === reinstateCancel[1])
+        if (!target) throw new Error('Binding not found.')
+        cancelReinstatement(target)
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: `Reinstatement request withdrawn for ${target.repositoryName}`,
+          detail: '',
+          bindingId: target.id,
+          runId: null,
+          stage: null,
+          policyVersion: target.policyVersion,
+          ruleId: null,
+        })
+        return withoutPromptBodies(target)
+      })
+      return send(res, 200, saved)
+    }
+
+    // --- organisation-wide emergency deny ------------------------------------------
+    if (route('POST', /^\/api\/emergency\/deny$/, url, method)) {
+      const parsed = parseBody(emergencyDenyBody, await readBody(req))
+      const at = new Date().toISOString()
+      await store.update((state) => {
+        state.settings.emergencyDeny = { reason: parsed.reason, at, by: actor }
+        appendAudit(state, {
+          actor,
+          kind: 'revocation',
+          title: 'EMERGENCY DENY: all governed agents stopped',
+          detail: parsed.reason,
+          bindingId: null,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: 'ORG-DENY',
+        })
+      })
+      // Stop the work first, then push the flag so every repository refuses the next tool call.
+      for (const run of store.get().runs) {
+        if (run.status === 'running' || run.status === 'awaiting_review') {
+          await orchestrator.cancel(run.id, `Emergency deny: ${parsed.reason}`, actor)
+        }
+      }
+      await renewPolicies(true)
+      return send(res, 200, store.get().settings.emergencyDeny)
+    }
+
+    if (route('POST', /^\/api\/emergency\/lift$/, url, method)) {
+      const { reason } = parseBody(reasonBody, await readBody(req))
+      if (!store.get().settings.emergencyDeny)
+        return send(res, 409, { error: 'No emergency deny is in force.' })
+      await store.update((state) => {
+        state.settings.emergencyDeny = null
+        appendAudit(state, {
+          actor,
+          kind: 'approval',
+          title: 'Emergency deny lifted',
+          detail: reason,
+          bindingId: null,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: 'ORG-DENY-LIFTED',
+        })
+      })
+      await renewPolicies(true)
+      return send(res, 200, { lifted: true })
+    }
+
     // --- runs -------------------------------------------------------------
     if (route('POST', /^\/api\/runs$/, url, method)) {
       const { bindingId, task } = parseBody(startRunBody, await readBody(req))
       const binding = findBinding(bindingId)
+      const emergency = store.get().settings.emergencyDeny
+      if (emergency) {
+        return send(res, 409, { error: `An emergency deny is in force: ${emergency.reason}` })
+      }
       if (binding.status !== 'published') {
         return send(res, 409, { error: 'Publish the binding before starting a run.' })
       }

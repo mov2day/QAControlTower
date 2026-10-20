@@ -228,6 +228,59 @@ test('revokes the binding with a reason and flips the in-repo policy', async ({ 
   expect(readDeployed<{ revoked: boolean }>('control-tower.policy.json').revoked).toBe(true)
 })
 
+test('reinstates a revoked binding only through request and approval, then needs a fresh publish', async ({
+  page,
+}) => {
+  await openRepository(page)
+  const panel = page.locator('.reinstatement')
+  await panel.getByLabel('Reason to reinstate').fill('Skill replaced with a reviewed version')
+  await panel.getByRole('button', { name: 'Request reinstatement' }).click()
+  await expect(panel).toContainText('asked to reinstate this binding')
+
+  await panel.getByLabel('Approval note').fill('Checked the new skill, approved')
+  await panel.getByRole('button', { name: 'Approve reinstatement' }).click()
+
+  const header = page.locator('.binding-header')
+  await expect(header.getByText('draft')).toBeVisible()
+  await expect(page.locator('.audit').getByText('Reinstatement approved for governed-shop')).toBeVisible()
+  // The repository still enforces "revoked" until it is published again.
+  expect(readDeployed<{ revoked: boolean }>('control-tower.policy.json').revoked).toBe(true)
+
+  await page.getByRole('button', { name: 'Publish and enforce' }).click()
+  await expect(header.getByText('published')).toBeVisible({ timeout: 90_000 })
+  expect(readDeployed<{ revoked: boolean }>('control-tower.policy.json').revoked).toBe(false)
+})
+
+test('emergency deny stops the organisation and is lifted with a reason', async ({ page }) => {
+  await openRepository(page)
+  const panel = page.locator('.emergency')
+  await panel.getByLabel('Reason for the emergency deny').fill('Suspected prompt injection campaign')
+  const deny = panel.getByRole('button', { name: 'Deny all agents' })
+  await expect(deny).toBeDisabled()
+  await panel.getByLabel('Type DENY ALL to confirm').fill('DENY ALL')
+  await deny.click()
+
+  await expect(page.getByRole('alert').filter({ hasText: 'EMERGENCY DENY in force' })).toBeVisible()
+  // The signed policy in the repository now carries the org-wide deny and no longer expires.
+  await expect
+    .poll(() =>
+      readDeployed<{ orgDeny?: { reason: string }; bundle: { expiresAt: string | null } }>(
+        'control-tower.policy.json',
+      ),
+    )
+    .toMatchObject({
+      orgDeny: { reason: 'Suspected prompt injection campaign' },
+      bundle: { expiresAt: null },
+    })
+
+  await panel.getByLabel('Reason to lift the emergency deny').fill('Campaign contained, sources removed')
+  await panel.getByRole('button', { name: 'Lift emergency deny' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'EMERGENCY DENY in force' })).toHaveCount(0)
+  await expect
+    .poll(() => readDeployed<{ orgDeny?: unknown }>('control-tower.policy.json').orgDeny)
+    .toBeUndefined()
+})
+
 test.describe('sign-in', () => {
   test.use({ storageState: { cookies: [], origins: [] } })
 

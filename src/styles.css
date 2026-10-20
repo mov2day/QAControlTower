@@ -738,3 +738,16 @@ pre.diff {
 .policy-status.unsigned {
   color: var(--bad);
 }
+
+.emergency {
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+}
+
+.reinstatement {
+  display: grid;
+  gap: 8px;
+}

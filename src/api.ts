@@ -76,6 +76,25 @@ export async function downloadFile(path: string, filename: string) {
 }
 
 export const api = {
+  emergencyDeny: (reason: string) =>
+    call('/api/emergency/deny', {
+      method: 'POST',
+      body: JSON.stringify({ reason, confirmation: 'DENY ALL' }),
+    }),
+  emergencyLift: (reason: string) =>
+    call('/api/emergency/lift', { method: 'POST', body: JSON.stringify({ reason }) }),
+  requestReinstatement: (bindingId: string, reason: string) =>
+    call<Binding>(`/api/bindings/${bindingId}/reinstate/request`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  approveReinstatement: (bindingId: string, reason: string) =>
+    call<Binding>(`/api/bindings/${bindingId}/reinstate/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  cancelReinstatement: (bindingId: string) =>
+    call(`/api/bindings/${bindingId}/reinstate`, { method: 'DELETE' }),
   policyStatus: (bindingId: string) => call<PolicyFileStatus>(`/api/bindings/${bindingId}/policy-status`),
   instructionHistory: (bindingId: string, agentId: string) =>
     call<InstructionVersion[]>(`/api/bindings/${bindingId}/instructions/${encodeURIComponent(agentId)}`),

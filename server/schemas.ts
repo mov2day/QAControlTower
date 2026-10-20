@@ -120,3 +120,7 @@ export function parseBody<T>(schema: z.ZodType<T>, value: unknown): T {
 }
 
 export class BadRequest extends Error {}
+
+export const emergencyDenyBody = reasonBody.extend({
+  confirmation: z.literal('DENY ALL', 'Confirmation must be the words DENY ALL.'),
+})

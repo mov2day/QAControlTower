@@ -152,6 +152,7 @@ export async function deployBinding(
   skills: SkillRef[],
   towerUrl: string,
   pluginSecret: string,
+  orgDeny: { reason: string; at: string } | null = null,
 ): Promise<DeploymentResult> {
   const repositoryPath = resolve(binding.repositoryPath)
   await access(repositoryPath, constants.R_OK | constants.W_OK)
@@ -173,7 +174,7 @@ export async function deployBinding(
 
   await writeFile(
     join(openCodeDir, 'control-tower.policy.json'),
-    `${JSON.stringify(signPolicy(compilePluginPolicy(binding, towerUrl), pluginSecret, offlineOf(binding)), null, 2)}\n`,
+    `${JSON.stringify(signPolicy({ ...compilePluginPolicy(binding, towerUrl), ...(orgDeny ? { orgDeny } : {}) }, pluginSecret, offlineOf(binding)), null, 2)}\n`,
     'utf8',
   )
   files.push('.opencode/control-tower.policy.json')

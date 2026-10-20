@@ -211,6 +211,23 @@ export interface Governance {
   requireInstructionApproval: boolean
 }
 
+/** A pending request to bring a revoked binding back, awaiting a second person's approval. */
+export interface ReinstatementRequest {
+  requestedBy: string
+  requestedById: string
+  reason: string
+  at: string
+}
+
+export interface RevocationRecord {
+  reason: string
+  at: string
+  reinstatedAt: string
+  requestedBy: string
+  approvedBy: string
+  reinstatementReason: string
+}
+
 export interface Binding {
   id: string
   repositoryName: string
@@ -226,6 +243,9 @@ export interface Binding {
   revokedSkills: SkillRevocation[]
   mcpAccess?: McpAccess[]
   governance?: Governance
+  reinstatement?: ReinstatementRequest | null
+  /** Past revocations that were reversed, oldest first. */
+  revocationHistory?: RevocationRecord[]
   offline?: OfflineConfig
   instructionVersions?: InstructionVersion[]
   createdAt: string
