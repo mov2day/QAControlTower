@@ -12,6 +12,7 @@ import {
 } from '../../types'
 import { AttemptsPanel } from './AttemptsPanel'
 import { CoveragePanel } from './CoveragePanel'
+import { EvidencePanel } from './EvidencePanel'
 import { EventDetails } from './EventDetails'
 import { RunControls } from './RunControls'
 import { SnapshotPanel } from './SnapshotPanel'
@@ -50,7 +51,7 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
   const { detail, connection, missing, refresh } = useRunDetail(runId, onSignOut)
   const [archived, setArchived] = useState<RunAttemptsResponse | null>(null)
   const [actor, setActor] = useState<string | null>(null)
-  const [tab, setTab] = useState<'attempts' | 'snapshot' | 'coverage'>('attempts')
+  const [tab, setTab] = useState<'attempts' | 'evidence' | 'snapshot' | 'coverage'>('attempts')
   const [pinned, setPinned] = useState<TraceEvent | null>(null)
 
   const filters = readFilters(params)
@@ -311,6 +312,7 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
         {(
           [
             ['attempts', 'Attempts'],
+            ['evidence', 'Test evidence'],
             ['snapshot', 'Policy snapshot'],
             ['coverage', 'Evidence coverage'],
           ] as const
@@ -321,6 +323,9 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
         ))}
       </div>
       <div role="tabpanel">
+        {tab === 'evidence' && (
+          <EvidencePanel runId={run.id} role={role} attempts={attempts} refreshKey={attemptKey} />
+        )}
         {tab === 'attempts' && <AttemptsPanel runId={run.id} refreshKey={attemptKey} />}
         {tab === 'snapshot' && <SnapshotPanel runId={run.id} />}
         {tab === 'coverage' && <CoveragePanel detail={detail} />}

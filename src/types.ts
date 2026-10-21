@@ -1086,3 +1086,36 @@ export interface IngestionReceipt {
   }
   warnings: string[]
 }
+
+export interface TestListResponse {
+  executions: TestExecution[]
+  results: TestResult[]
+  hasMore: boolean
+}
+
+export interface FailureListResponse {
+  failures: FailureRecord[]
+  reach: Record<string, { runs: number; occurrences: number }>
+}
+
+export interface ArtifactView extends ArtifactRecord {
+  /** Whether the bytes on disk still match the recorded hash. */
+  integrity: 'intact' | 'mismatch' | 'not_kept'
+}
+
+export interface ImportOutcome {
+  receipt: IngestionReceipt
+  execution: TestExecution | null
+  replay: boolean
+}
+
+export interface ProducerCredentialInfo {
+  id: string
+  label: string
+  runId: string
+  attemptId: string | null
+  createdBy: string
+  createdAt: string
+  expiresAt: string
+  revokedAt: string | null
+}

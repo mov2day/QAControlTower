@@ -1,7 +1,14 @@
 import type { AgentRulesCheck } from './lib/rules'
 import type {
   AgentConfig,
+  ArtifactView,
   AuditFilter,
+  FailureListResponse,
+  ImportOutcome,
+  IngestionReceipt,
+  ProducerCredentialInfo,
+  TestListResponse,
+  TestStatus,
   ControlOutcome,
   AuditPage,
   AuditVerification,
@@ -133,6 +140,81 @@ const query = (params: Record<string, string | number | boolean | undefined | nu
 }
 
 export const api = {
+  runTests: (
+    runId: string,
+    params: { failing?: boolean; q?: string; attemptId?: string; status?: TestStatus; limit?: number } = {},
+  ) =>
+    call<TestListResponse>(
+      `/api/runs/${encodeURIComponent(runId)}/tests${query({ failing: params.failing, q: params.q, attemptId: params.attemptId, status: params.status, limit: params.limit ?? 500 })}`,
+    ),
+  runFailures: (runId: string) =>
+    call<FailureListResponse>(`/api/runs/${encodeURIComponent(runId)}/failures`),
+  runArtifacts: (runId: string) =>
+    call<{ artifacts: ArtifactView[] }>(`/api/runs/${encodeURIComponent(runId)}/artifacts`),
+  runImports: (runId: string) =>
+    call<{ receipts: IngestionReceipt[] }>(`/api/runs/${encodeURIComponent(runId)}/ingestions`),
+  importReport: (
+    runId: string,
+    body: {
+      format: 'generic' | 'junit' | 'playwright'
+      attemptId?: string
+      report: unknown
+      manifest?: { path: string; artifactId?: string; sha256?: string }[]
+    },
+    idempotencyKey?: string,
+  ) =>
+    call<ImportOutcome>(`/api/runs/${encodeURIComponent(runId)}/ingestions`, {
+      method: 'POST',
+      body: JSON.stringify({ ...body, ...(idempotencyKey ? { idempotencyKey } : {}) }),
+    }),
+  uploadArtifact: async (runId: string, file: File, attemptId?: string) => {
+    const token = getToken()
+    const response = await request(
+      `${BASE}/api/runs/${encodeURIComponent(runId)}/artifacts${query({ name: file.name, attemptId })}`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': file.type || 'application/octet-stream',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        body: file,
+      },
+    )
+    const data = await response.json().catch(() => null)
+    if (!response.ok) throw new Error(data?.error ?? `Upload failed: ${response.status}`)
+    return data as ArtifactView
+  },
+  artifactBlob: async (artifactId: string) => {
+    const token = getToken()
+    const response = await request(`${BASE}/api/artifacts/${encodeURIComponent(artifactId)}/content`, {
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    })
+    if (!response.ok)
+      throw new Error(
+        ((await response.json().catch(() => null)) as { error?: string } | null)?.error ??
+          `Could not load the artifact: ${response.status}`,
+      )
+    return response.blob()
+  },
+  downloadArtifact: (artifactId: string, name: string) =>
+    downloadFile(`/api/artifacts/${encodeURIComponent(artifactId)}/content?download=1`, name),
+  credentials: (runId: string) =>
+    call<{ credentials: ProducerCredentialInfo[] }>(
+      `/api/runs/${encodeURIComponent(runId)}/ingestion-credentials`,
+    ),
+  issueCredential: (
+    runId: string,
+    input: { label: string; reason: string; attemptId?: string; ttlMinutes?: number },
+  ) =>
+    call<ProducerCredentialInfo & { token: string }>(
+      `/api/runs/${encodeURIComponent(runId)}/ingestion-credentials`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+  revokeCredential: (runId: string, id: string) =>
+    call<{ revoked: string }>(
+      `/api/runs/${encodeURIComponent(runId)}/ingestion-credentials/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
   run: (runId: string) => call<RunDetail>(`/api/runs/${encodeURIComponent(runId)}`),
   runSnapshot: (runId: string) =>
     call<RunSnapshotResponse>(`/api/runs/${encodeURIComponent(runId)}/snapshot`),
