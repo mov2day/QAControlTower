@@ -436,6 +436,8 @@ export interface StageRun {
   agentId: string
   status: StageStatus
   sessionId: string | null
+  /** Identifies this execution of the stage; becomes the id of the archived attempt if it is superseded. */
+  attemptId?: string | null
   startedAt: string | null
   endedAt: string | null
   output: string
@@ -522,6 +524,18 @@ export interface AuditEvent {
   ruleId: string | null
   /** Who caused it: an API principal, "system" or "plugin". */
   actor?: string
+  /** Canonical-serialisation version; absent on events from before identity fields were hashed. */
+  v?: 2
+  /** Identity as it stood when the action happened (names and roles can change later). */
+  actorId?: string
+  actorRole?: string
+  /** Operator-supplied reason for a decision or intervention. */
+  reason?: string
+  /** Links the audit events produced by one request or control action. */
+  correlationId?: string
+  attemptId?: string
+  /** Trace event or evidence ids this decision rests on; high-volume detail stays in the trace. */
+  refs?: string[]
   /** Hash chain over the log; see server/audit.ts. */
   prevHash?: string
   hash?: string
@@ -728,4 +742,56 @@ export interface TraceEvent {
   artifactIds: string[]
   /** Set while the owning run/attempt cannot yet be determined (manual sessions). */
   unresolved: boolean
+}
+
+// --- Run Inspector: durable audit queries ------------------------------------
+
+export interface AuditRecord extends AuditEvent {
+  /** Position in the durable log; the pagination cursor. */
+  seq: number
+}
+
+export interface AuditFilter {
+  actor?: string
+  bindingId?: string
+  runId?: string
+  kind?: AuditKind
+  ruleId?: string
+  stage?: Stage
+  /** Inclusive ISO bounds on `at`. */
+  from?: string
+  to?: string
+  /** Substring over title and detail. */
+  text?: string
+}
+
+export interface AuditPage {
+  events: AuditRecord[]
+  /** Pass as `cursor` for the next (older) page; null when exhausted. */
+  nextCursor: number | null
+  total: number
+}
+
+export interface AuditCheckpoint {
+  seq: number
+  id: string
+  hash: string
+  at: string
+}
+
+export interface AuditVerificationReport {
+  ok: boolean
+  /** Hash-chained events examined in the requested range. */
+  checked: number
+  /** Legacy events without a hash, before the chain began. */
+  unchained: number
+  problems: string[]
+  range: { fromSeq: number; toSeq: number } | null
+  /** Sequence gaps inside the range: rows that were removed from storage. */
+  missingRanges: { fromSeq: number; toSeq: number }[]
+  /** True when the log's first event points at a predecessor that is no longer stored (older trimming). */
+  retentionBoundary: boolean
+  /** Newest event of the whole log. A hash chain cannot show that newer events were deleted, so compare this with a previously trusted export. */
+  head: AuditCheckpoint | null
+  total: number
 }

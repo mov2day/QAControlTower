@@ -23,6 +23,7 @@
     "verify:autoreview": "tsx scripts/verify.ts autoreview",
     "verify:web": "tsx scripts/verify.ts web",
     "verify:mcp": "tsx scripts/verify.ts mcp",
+    "migrate:sqlite": "tsx scripts/migrate-to-sqlite.ts",
     "clean:orphans": "tsx scripts/verify.ts clean-orphans",
     "demo:seed": "tsx scripts/seed-demo.ts"
   },

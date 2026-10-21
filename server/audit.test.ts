@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TowerState } from '../src/types.js'
-import { AUDIT_CAP, appendAudit, verifyAuditChain } from './audit.js'
+import { AUDIT_CAP, appendAudit, trimAuditWindow, verifyAuditChain } from './audit.js'
 
 const entry = (title: string) => ({
   kind: 'system' as const,
@@ -57,7 +57,11 @@ describe('audit hash chain', () => {
     expect(verifyAuditChain(state.audit).ok).toBe(true)
   })
 
-  it('keeps the log capped', () => {
-    expect(stateWith(AUDIT_CAP + 5).audit).toHaveLength(AUDIT_CAP)
+  it('trims only the in-memory window, and only when asked', () => {
+    const state = stateWith(AUDIT_CAP + 5)
+    expect(state.audit).toHaveLength(AUDIT_CAP + 5)
+    trimAuditWindow(state)
+    expect(state.audit).toHaveLength(AUDIT_CAP)
+    expect(verifyAuditChain(state.audit).ok).toBe(true)
   })
 })

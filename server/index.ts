@@ -6,6 +6,7 @@ import { delimiter, dirname, join } from 'node:path'
 import {
   STAGES,
   type AuditEvent,
+  type AuditKind,
   type Webhook,
   type Binding,
   type McpAccess,
@@ -80,8 +81,10 @@ import {
   verifyPluginRequest,
   type Principal,
 } from './security.js'
+import { AuditRepository } from './audit-repo.js'
+import { SessionLinks } from './session-links.js'
 import { SqliteTowerStore } from './sqlite-store.js'
-import { Store, type StateStore } from './store.js'
+import { StorageError, Store, type StateStore } from './store.js'
 
 const PORT = Number(process.env.PORT ?? 8787)
 const HOST = process.env.CT_HOST ?? '127.0.0.1'
@@ -161,7 +164,9 @@ const auth = new AuthStore(join(dirname(DATA_FILE), 'auth.json'), process.env.CT
 // Per port: only this Tower's successor may reap its servers, never a sibling Tower.
 const registry = new ProcessRegistry(join(dirname(DATA_FILE), `opencode-processes.${PORT}.json`))
 const pool = new InstancePool(registry)
-const orchestrator = new Orchestrator(store, pool)
+const durable = baseStore instanceof SqliteTowerStore ? baseStore : null
+const auditRepo = durable ? new AuditRepository(durable.database) : null
+const orchestrator = new Orchestrator(store, pool, durable ? new SessionLinks(durable.database) : null)
 
 const readRaw = (req: IncomingMessage) =>
   new Promise<string>((resolve, reject) => {
@@ -319,6 +324,15 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
   return saved
 }
 
+if (!durable) {
+  console.warn(
+    '[tower] JSON state file in use: the Run Inspector (durable traces, full audit history) is disabled. Run `pnpm migrate:sqlite` to move to SQLite.',
+  )
+}
+if (durable?.migration.applied.length) {
+  console.log(`[tower] database migrated: ${durable.migration.applied.join(', ')}`)
+  if (durable.migration.backup) console.log(`[tower] backup of the previous database: ${durable.migration.backup}`)
+}
 await store.load()
 const bootstrapToken = await auth.load()
 if (bootstrapToken) {
@@ -456,8 +470,9 @@ const server = createServer(async (req, res) => {
         })),
         audit: state.audit.slice(0, auditLimit),
         runs: state.runs.slice(0, runLimit),
-        auditTotal: state.audit.length,
+        auditTotal: durable ? durable.auditTotal() : state.audit.length,
         runTotal: state.runs.length,
+        storage: { ...store.health(), engine: durable ? 'sqlite' : 'json', inspector: durable !== null },
         compilerVersion: COMPILER_VERSION,
       })
     }
@@ -467,13 +482,34 @@ const server = createServer(async (req, res) => {
     }
 
     if (route('GET', /^\/api\/audit$/, url, method)) {
-      const limit = pageParam(url, 'limit', 100, 1000)
+      const limit = pageParam(url, 'limit', 100, 500)
       const offset = pageParam(url, 'offset', 0, 1_000_000)
-      const events =
-        baseStore instanceof SqliteTowerStore
-          ? baseStore.auditPage(limit, offset)
-          : store.get().audit.slice(offset, offset + limit)
-      return send(res, 200, { events, total: store.get().audit.length })
+      if (!auditRepo) {
+        const events = store.get().audit.slice(offset, offset + limit)
+        return send(res, 200, { events, total: store.get().audit.length, nextCursor: null })
+      }
+      const param = (name: string) => url.searchParams.get(name) ?? undefined
+      const cursor = url.searchParams.has('cursor') ? pageParam(url, 'cursor', 0, Number.MAX_SAFE_INTEGER) : null
+      return send(
+        res,
+        200,
+        auditRepo.query(
+          {
+            actor: param('actor'),
+            bindingId: param('bindingId'),
+            runId: param('runId'),
+            kind: param('kind') as AuditKind | undefined,
+            ruleId: param('ruleId'),
+            stage: param('stage') as Stage | undefined,
+            from: param('from'),
+            to: param('to'),
+            text: param('text'),
+          },
+          cursor,
+          limit,
+          offset,
+        ),
+      )
     }
 
     if (route('GET', /^\/api\/runs$/, url, method)) {
@@ -524,7 +560,10 @@ const server = createServer(async (req, res) => {
     if (owner) {
       if (!pluginAuthorised(req, method, req.url ?? '', ''))
         return send(res, 401, { error: 'Invalid plugin signature.' })
-      const found = orchestrator.ownerOf(decodeURIComponent(owner[1]))
+      const found = orchestrator.ownerOf(
+        decodeURIComponent(owner[1]),
+        String(req.headers['x-ct-binding']),
+      )
       return send(res, found ? 200 : 404, found ?? { error: 'Unknown session.' })
     }
 
@@ -550,6 +589,7 @@ const server = createServer(async (req, res) => {
           detail: text('detail'),
         },
         ancestors,
+        String(req.headers['x-ct-binding']),
       )
       return send(res, 202, { accepted: true })
     }
@@ -558,7 +598,12 @@ const server = createServer(async (req, res) => {
     if (route('GET', /^\/api\/me$/, url, method)) return send(res, 200, principal)
 
     if (route('GET', /^\/api\/audit\/verify$/, url, method)) {
-      return send(res, 200, verifyAuditChain(store.get().audit))
+      if (!auditRepo) return send(res, 200, verifyAuditChain(store.get().audit))
+      const range = {
+        fromSeq: url.searchParams.has('fromSeq') ? pageParam(url, 'fromSeq', 0, Number.MAX_SAFE_INTEGER) : undefined,
+        toSeq: url.searchParams.has('toSeq') ? pageParam(url, 'toSeq', 0, Number.MAX_SAFE_INTEGER) : undefined,
+      }
+      return send(res, 200, auditRepo.verify(range))
     }
 
     if (route('GET', /^\/api\/tokens$/, url, method)) return send(res, 200, auth.list())
@@ -1241,6 +1286,7 @@ const server = createServer(async (req, res) => {
     return send(res, 404, { error: 'Not found' })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Server error'
+    if (error instanceof StorageError) return send(res, 503, { error: message, code: 'storage_unavailable' })
     return send(res, error instanceof BadRequest ? 400 : 400, { error: message })
   }
 })

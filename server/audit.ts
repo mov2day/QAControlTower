@@ -3,26 +3,43 @@ import type { AuditEvent, AuditKind, TowerState } from '../src/types.js'
 
 export const AUDIT_CAP = 1000
 
-export type AuditInput = Omit<AuditEvent, 'id' | 'at' | 'hash' | 'prevHash'> & { kind: AuditKind }
+export type AuditInput = Omit<AuditEvent, 'id' | 'at' | 'hash' | 'prevHash' | 'v'> & { kind: AuditKind }
 
-const digest = (previous: string, event: AuditEvent) =>
-  createHash('sha256')
-    .update(
-      `${previous}\n${JSON.stringify([
-        event.id,
-        event.at,
-        event.kind,
-        event.title,
-        event.detail,
-        event.bindingId,
-        event.runId,
-        event.stage,
-        event.policyVersion,
-        event.ruleId,
-        event.actor ?? null,
-      ])}`,
-    )
-    .digest('hex')
+/**
+ * Canonical serialisation. Events without `v` keep the original field list so previously
+ * recorded chains still verify; version 2 also covers identity, reason and correlation.
+ */
+const canonical = (event: AuditEvent): unknown[] => {
+  const legacy = [
+    event.id,
+    event.at,
+    event.kind,
+    event.title,
+    event.detail,
+    event.bindingId,
+    event.runId,
+    event.stage,
+    event.policyVersion,
+    event.ruleId,
+    event.actor ?? null,
+  ]
+  if (event.v !== 2) return legacy
+  return [
+    ...legacy,
+    event.v,
+    event.actorId ?? null,
+    event.actorRole ?? null,
+    event.reason ?? null,
+    event.correlationId ?? null,
+    event.attemptId ?? null,
+    event.refs ?? null,
+  ]
+}
+
+export const auditDigest = (previous: string, event: AuditEvent) =>
+  createHash('sha256').update(`${previous}\n${JSON.stringify(canonical(event))}`).digest('hex')
+
+const digest = auditDigest
 
 /**
  * Appends to the newest-first audit log, chaining each event to the one before it so that
@@ -30,12 +47,24 @@ const digest = (previous: string, event: AuditEvent) =>
  */
 export function appendAudit(state: TowerState, input: AuditInput): AuditEvent {
   const prevHash = state.audit[0]?.hash ?? ''
-  const event: AuditEvent = { ...input, id: `evt_${randomUUID().slice(0, 8)}`, at: new Date().toISOString() }
+  const event: AuditEvent = {
+    ...input,
+    v: 2,
+    id: `evt_${randomUUID().slice(0, 12)}`,
+    at: new Date().toISOString(),
+  }
   event.prevHash = prevHash
   event.hash = digest(prevHash, event)
   state.audit.unshift(event)
-  if (state.audit.length > AUDIT_CAP) state.audit.length = AUDIT_CAP
   return event
+}
+
+/**
+ * Drops events beyond the recent window from memory. Stores call this only after a write, so a
+ * large batch inside one mutation is persisted whole before anything leaves the window.
+ */
+export function trimAuditWindow(state: TowerState): void {
+  if (state.audit.length > AUDIT_CAP) state.audit.length = AUDIT_CAP
 }
 
 export interface AuditVerification {

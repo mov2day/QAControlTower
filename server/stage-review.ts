@@ -10,14 +10,14 @@ import {
 } from './auto-review.js'
 import { REVIEWER_ID } from './catalog.js'
 import { textOf, type InstancePool } from './opencode-server.js'
-import { archiveAttempt, freshStage, missingInRepo, planTextOf, STAGE_TITLES, type SessionOwner } from './run-logic.js'
+import { archiveAttempt, freshStage, missingInRepo, planTextOf, STAGE_TITLES, type SessionRegistry } from './run-logic.js'
 import type { StateStore } from './store.js'
 
 /** What the reviewer needs from the orchestrator that owns the run. */
 export interface ReviewHost {
   store: StateStore<TowerState>
   pool: InstancePool
-  sessions: Map<string, SessionOwner>
+  sessions: SessionRegistry
   cancelled: Set<string>
   currentRun(runId: string): Run | null
   escalate(
@@ -83,7 +83,13 @@ export class StageReviewer {
       const instance = await this.host.pool.get(binding.repositoryPath)
       const session = await instance.createSession(`Review ${STAGE_TITLES[stage]} #${round} — ${run.id}`)
       sessionId = session.id
-      this.host.sessions.set(session.id, { runId, agentId: REVIEWER_ID, stage })
+      this.host.sessions.set(session.id, {
+        runId,
+        agentId: REVIEWER_ID,
+        stage,
+        bindingId: binding.id,
+        attemptId: stageRun.attemptId ?? null,
+      })
       const timer = setTimeout(
         () => void instance.abort(session.id),
         Math.max(1, binding.budgets.maxRunMinutes) * 60_000,

@@ -197,10 +197,25 @@ export class NotifyingStore<T extends TowerState> implements StateStore<T> {
     return this.inner.get()
   }
 
-  async update<R>(mutator: (state: T) => R): Promise<R> {
+  health() {
+    return this.inner.health()
+  }
+
+  update<R>(mutator: (state: T) => R): Promise<R> {
+    return this.notifying((wrapped) => this.inner.update(wrapped), mutator)
+  }
+
+  commit<R>(mutator: (state: T) => R): Promise<R> {
+    return this.notifying((wrapped) => this.inner.commit(wrapped), mutator)
+  }
+
+  private async notifying<R>(
+    run: (wrapped: (state: T) => R) => Promise<R>,
+    mutator: (state: T) => R,
+  ): Promise<R> {
     let added: AuditEvent[] = []
     let hooks: Webhook[] = []
-    const result = await this.inner.update((state) => {
+    const result = await run((state) => {
       const before = new Set(state.audit.map((event) => event.id))
       const value = mutator(state)
       added = state.audit.filter((event) => !before.has(event.id)).reverse()

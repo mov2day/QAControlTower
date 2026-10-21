@@ -19,8 +19,10 @@ import {
   freshStage,
   planTextOf,
   STAGE_TITLES,
+  SessionRegistry,
   type SessionOwner,
 } from './run-logic.js'
+import type { SessionLinks } from './session-links.js'
 import type { StateStore } from './store.js'
 import { InstancePool, commandsRun, failedToolCalls, textOf } from './opencode-server.js'
 import { DEFAULT_REVIEW_POLICY, classifyChanges, toRepoPath } from './review-policy.js'
@@ -30,7 +32,7 @@ export type { SessionOwner }
 
 export class Orchestrator {
   /** Lets the in-repo plugin resolve which governed agent owns a live session. */
-  private readonly sessions = new Map<string, SessionOwner>()
+  private readonly sessions: SessionRegistry
   private readonly cancelled = new Set<string>()
 
   private readonly stageReviewer: StageReviewer
@@ -38,7 +40,9 @@ export class Orchestrator {
   constructor(
     private readonly store: StateStore<TowerState>,
     private readonly pool: InstancePool,
+    links: SessionLinks | null = null,
   ) {
+    this.sessions = new SessionRegistry(links)
     this.stageReviewer = new StageReviewer({
       store,
       pool,
@@ -51,8 +55,14 @@ export class Orchestrator {
     })
   }
 
-  ownerOf(sessionId: string): SessionOwner | null {
-    return this.sessions.get(sessionId) ?? null
+  /**
+   * Which governed agent owns a session. When the caller is a plugin, pass its authenticated
+   * binding: a session linked to a different binding is reported as unknown, never disclosed.
+   */
+  ownerOf(sessionId: string, bindingId?: string): SessionOwner | null {
+    const owner = this.sessions.get(sessionId) ?? null
+    if (owner && bindingId && owner.bindingId && owner.bindingId !== bindingId) return null
+    return owner
   }
 
   private audit(state: TowerState, input: AuditInput): void {
@@ -97,7 +107,8 @@ export class Orchestrator {
       endedAt: null,
     }
 
-    await this.store.update((state) => {
+    // The run is only accepted once it is durably recorded; otherwise nothing is dispatched.
+    await this.store.commit((state) => {
       state.runs.unshift(run)
       this.audit(state, {
         kind: 'system',
@@ -291,19 +302,33 @@ export class Orchestrator {
     const stageRun = run.stages.find((entry) => entry.stage === stage)
     if (!stageRun) return false
 
-    await this.store.update((state) => {
-      const target = state.runs.find((entry) => entry.id === runId)
-      const current = target?.stages.find((entry) => entry.stage === stage)
-      if (current) {
-        current.status = 'running'
-        current.startedAt = new Date().toISOString()
-      }
-    })
+    const attemptId = `att_${randomUUID().slice(0, 10)}`
+    try {
+      await this.store.commit((state) => {
+        const target = state.runs.find((entry) => entry.id === runId)
+        const current = target?.stages.find((entry) => entry.stage === stage)
+        if (current) {
+          current.status = 'running'
+          current.attemptId = attemptId
+          current.startedAt = new Date().toISOString()
+        }
+      })
+    } catch (error) {
+      // The start of the attempt could not be recorded, so no session is created and nothing runs.
+      await this.failStage(runId, stage, binding, error)
+      return false
+    }
 
     try {
       const instance = await this.pool.get(binding.repositoryPath)
       const session = await instance.createSession(`${STAGE_TITLES[stage]} — ${run.id}`)
-      this.sessions.set(session.id, { runId, agentId: stageRun.agentId, stage })
+      this.sessions.set(session.id, {
+        runId,
+        agentId: stageRun.agentId,
+        stage,
+        bindingId: binding.id,
+        attemptId,
+      })
 
       await this.store.update((state) => {
         const current = state.runs
@@ -400,32 +425,36 @@ export class Orchestrator {
       })
       return true
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      await this.store.update((state) => {
-        const target = state.runs.find((entry) => entry.id === runId)
-        const current = target?.stages.find((entry) => entry.stage === stage)
-        if (current) {
-          current.status = 'failed'
-          current.error = detail
-          current.endedAt = new Date().toISOString()
-        }
-        if (target) {
-          target.status = 'failed'
-          target.endedAt = new Date().toISOString()
-        }
-        this.audit(state, {
-          kind: 'error',
-          title: `${STAGE_TITLES[stage]} failed`,
-          detail,
-          bindingId: binding.id,
-          runId,
-          stage,
-          policyVersion: binding.policyVersion,
-          ruleId: null,
-        })
-      })
+      await this.failStage(runId, stage, binding, error)
       return false
     }
+  }
+
+  private async failStage(runId: string, stage: Stage, binding: Binding, error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error)
+    await this.store.update((state) => {
+      const target = state.runs.find((entry) => entry.id === runId)
+      const current = target?.stages.find((entry) => entry.stage === stage)
+      if (current) {
+        current.status = 'failed'
+        current.error = detail
+        current.endedAt = new Date().toISOString()
+      }
+      if (target) {
+        target.status = 'failed'
+        target.endedAt = new Date().toISOString()
+      }
+      this.audit(state, {
+        kind: 'error',
+        title: `${STAGE_TITLES[stage]} failed`,
+        detail,
+        bindingId: binding.id,
+        runId,
+        stage,
+        policyVersion: binding.policyVersion,
+        ruleId: null,
+      })
+    })
   }
 
   async review(
@@ -435,7 +464,7 @@ export class Orchestrator {
     note: string,
     actor = 'system',
   ) {
-    await this.store.update((state) => {
+    await this.store.commit((state) => {
       const run = state.runs.find((entry) => entry.id === runId)
       if (!run) throw new Error('Run not found.')
       const current = run.stages.find((entry) => entry.stage === stage)
@@ -477,10 +506,13 @@ export class Orchestrator {
       detail: string
     },
     ancestors: string[] = [],
+    /** The binding the plugin authenticated as; a session owned by another binding is not attributed. */
+    bindingId?: string,
   ) {
     const owner =
-      [sessionId, ...ancestors].map((id) => this.sessions.get(id)).find((entry) => entry !== undefined) ??
-      null
+      [sessionId, ...ancestors]
+        .map((id) => this.ownerOf(id, bindingId) ?? undefined)
+        .find((entry) => entry !== undefined) ?? null
     await this.store.update((state) => {
       const run = owner ? state.runs.find((entry) => entry.id === owner.runId) : undefined
       const stage = run?.stages.find((entry) => entry.stage === owner?.stage)
@@ -565,7 +597,7 @@ export class Orchestrator {
   }
 
   private async finish(runId: string, status: Run['status'], detail: string, actor = 'system') {
-    await this.store.update((state) => {
+    await this.store.commit((state) => {
       const run = state.runs.find((entry) => entry.id === runId)
       if (!run) return
       run.status = status

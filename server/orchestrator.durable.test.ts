@@ -1,0 +1,167 @@
+// @vitest-environment node
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import type { Binding, Run, TowerState } from '../src/types.js'
+import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
+import type { InstancePool } from './opencode-server.js'
+import { Orchestrator } from './orchestrator.js'
+import { SessionLinks } from './session-links.js'
+import { SqliteTowerStore } from './sqlite-store.js'
+import { StorageError } from './store.js'
+
+const seed = (): TowerState => ({ bindings: [], runs: [], audit: [], settings: { repositoryRoots: [] } })
+
+function pool() {
+  let counter = 0
+  const created: string[] = []
+  const instance = {
+    createSession: async () => {
+      const id = `ses_${++counter}`
+      created.push(id)
+      return { id }
+    },
+    prompt: async () => ({ info: { id: 'm', role: 'assistant' }, parts: [{ type: 'text', text: 'done' }] }),
+    abort: async () => true,
+    diff: async () => [],
+    messages: async () => [],
+  }
+  return { pool: { get: async () => instance, release: async () => undefined } as unknown as InstancePool, created }
+}
+
+const binding = (id = 'bnd_a'): Binding =>
+  ({
+    id,
+    repositoryName: 'demo',
+    repositoryPath: '/tmp/demo',
+    status: 'published',
+    policyVersion: 1,
+    defaultModel: 'p/m',
+    agents: cloneBuiltInAgents(),
+    pipeline: structuredClone(DEFAULT_PIPELINE).map((gate) => ({
+      ...gate,
+      enabled: gate.stage === 'research',
+      review: 'off' as const,
+      autoReview: false,
+    })),
+    budgets: { maxRunMinutes: 5, maxRepairAttempts: 1, maxReviewRounds: 1 },
+    reviewPolicy: { assertionChanges: true, sensitivePaths: [] },
+    revokedSkills: [],
+    createdAt: '',
+    updatedAt: '',
+    publishedAt: null,
+    revocation: null,
+    lastDeployment: null,
+  }) as Binding
+
+const settle = async (store: SqliteTowerStore, runId: string) => {
+  for (let i = 0; i < 300; i++) {
+    const run = store.get().runs.find((entry) => entry.id === runId)
+    if (run && run.status !== 'running') return run
+    await new Promise((done) => setTimeout(done, 10))
+  }
+  throw new Error('run did not settle')
+}
+
+describe('durable control writes', () => {
+  it('does not accept or dispatch a run whose acceptance cannot be stored', async () => {
+    const store = new SqliteTowerStore(':memory:', seed)
+    await store.load()
+    const { pool: fake, created } = pool()
+    const orchestrator = new Orchestrator(store, fake, new SessionLinks(store.database))
+    const b = binding()
+    await store.update((state) => void state.bindings.push(b))
+    store.database.exec("CREATE TRIGGER no_runs BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+
+    await expect(orchestrator.startRun(b, 'task')).rejects.toBeInstanceOf(StorageError)
+    await new Promise((done) => setTimeout(done, 50))
+    expect(created).toEqual([])
+    expect(store.get().runs).toEqual([])
+    expect(store.auditTotal()).toBe(0)
+    store.close()
+  })
+
+  it('does not dispatch a stage whose start cannot be recorded', async () => {
+    const store = new SqliteTowerStore(':memory:', seed)
+    await store.load()
+    const { pool: fake, created } = pool()
+    const orchestrator = new Orchestrator(store, fake, new SessionLinks(store.database))
+    const b = binding()
+    await store.update((state) => void state.bindings.push(b))
+    store.database.exec(
+      "CREATE TRIGGER no_updates BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    )
+    const run = await orchestrator.startRun(b, 'task')
+    const done = await settle(store, run.id)
+    expect(created).toEqual([])
+    expect(done.status).toBe('failed')
+    expect(done.stages[0].error).toContain('could not be saved')
+    store.close()
+  })
+
+  it('refuses an approval it cannot store and leaves the stage awaiting review', async () => {
+    const store = new SqliteTowerStore(':memory:', seed)
+    await store.load()
+    const { pool: fake } = pool()
+    const orchestrator = new Orchestrator(store, fake, new SessionLinks(store.database))
+    const b = binding()
+    b.pipeline[0].review = 'blocking'
+    await store.update((state) => void state.bindings.push(b))
+    const run = await orchestrator.startRun(b, 'task')
+    await settle(store, run.id).catch(() => undefined)
+    for (let i = 0; i < 300 && store.get().runs[0].status !== 'awaiting_review'; i++)
+      await new Promise((done) => setTimeout(done, 10))
+    store.database.exec(
+      "CREATE TRIGGER no_updates BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    )
+    await expect(orchestrator.review(run.id, 'research', 'approved', 'ok', 'alice')).rejects.toBeInstanceOf(
+      StorageError,
+    )
+    const after = store.get().runs[0] as Run
+    expect(after.status).toBe('awaiting_review')
+    expect(after.stages[0].review).toBeNull()
+    store.close()
+  })
+})
+
+describe('persisted session links', () => {
+  it('survives a restart and is never disclosed to another binding', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ct-links-'))
+    const file = join(dir, 'tower.db')
+    const first = new SqliteTowerStore(file, seed)
+    await first.load()
+    const { pool: fake } = pool()
+    const b = binding()
+    await first.update((state) => void state.bindings.push(b))
+    const run = await new Orchestrator(first, fake, new SessionLinks(first.database)).startRun(b, 'task')
+    await settle(first, run.id)
+    const attemptId = first.get().runs[0].stages[0].attemptId
+    expect(attemptId).toMatch(/^att_/)
+    first.close()
+
+    const second = new SqliteTowerStore(file, seed)
+    await second.load()
+    const orchestrator = new Orchestrator(second, fake, new SessionLinks(second.database))
+    expect(orchestrator.ownerOf('ses_1', 'bnd_a')).toMatchObject({
+      runId: run.id,
+      stage: 'research',
+      bindingId: 'bnd_a',
+      attemptId,
+    })
+    expect(orchestrator.ownerOf('ses_1', 'bnd_other')).toBeNull()
+    expect(orchestrator.ownerOf('ses_unknown', 'bnd_a')).toBeNull()
+    second.close()
+  })
+
+  it('refuses to re-point a session at another binding', async () => {
+    const store = new SqliteTowerStore(':memory:', seed)
+    const links = new SessionLinks(store.database)
+    const base = { runId: null, attemptId: null, stage: null, agentId: null, parentSessionId: null, source: 'plugin' as const }
+    links.link({ ...base, sessionId: 's1', bindingId: 'a' })
+    expect(() => links.link({ ...base, sessionId: 's1', bindingId: 'b' })).toThrow(/another binding/)
+    links.link({ ...base, sessionId: 's1', bindingId: 'a', runId: 'run_1' })
+    expect(links.get('s1')?.runId).toBe('run_1')
+    store.close()
+  })
+})

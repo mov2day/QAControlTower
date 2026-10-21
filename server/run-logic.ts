@@ -28,6 +28,65 @@ export interface SessionOwner {
   runId: string
   agentId: string
   stage: Stage
+  bindingId?: string
+  attemptId?: string | null
+}
+
+/** Session ownership the orchestrator and reviewer share; backed by a persisted table when one is available. */
+export class SessionRegistry {
+  private readonly cache = new Map<string, SessionOwner>()
+
+  constructor(private readonly links: SessionLinksLike | null = null) {}
+
+  set(sessionId: string, owner: SessionOwner): void {
+    this.links?.link({
+      sessionId,
+      bindingId: owner.bindingId ?? 'unknown',
+      runId: owner.runId,
+      attemptId: owner.attemptId ?? null,
+      stage: owner.stage,
+      agentId: owner.agentId,
+      parentSessionId: null,
+      source: 'tower',
+    })
+    this.cache.set(sessionId, owner)
+  }
+
+  get(sessionId: string): SessionOwner | undefined {
+    const cached = this.cache.get(sessionId)
+    if (cached) return cached
+    const link = this.links?.get(sessionId)
+    if (!link?.runId || !link.stage || !link.agentId) return undefined
+    const owner: SessionOwner = {
+      runId: link.runId,
+      agentId: link.agentId,
+      stage: link.stage,
+      bindingId: link.bindingId,
+      attemptId: link.attemptId,
+    }
+    this.cache.set(sessionId, owner)
+    return owner
+  }
+}
+
+interface SessionLinksLike {
+  link(link: {
+    sessionId: string
+    bindingId: string
+    runId: string | null
+    attemptId: string | null
+    stage: Stage | null
+    agentId: string | null
+    parentSessionId: string | null
+    source: 'tower' | 'plugin'
+  }): unknown
+  get(sessionId: string): {
+    bindingId: string
+    runId: string | null
+    attemptId: string | null
+    stage: Stage | null
+    agentId: string | null
+  } | null
 }
 
 export type ExecutionVerdict =
@@ -96,7 +155,7 @@ export function archiveAttempt(run: Run, stage: Stage, supersededBy: Exclude<Att
   const attempts = (run.attempts ??= [])
   const previous = attempts.filter((entry) => entry.stage.stage === stage).at(-1) ?? null
   const attempt: StageAttempt = {
-    id: `att_${randomUUID().slice(0, 10)}`,
+    id: current.attemptId ?? `att_${randomUUID().slice(0, 10)}`,
     stage: structuredClone(current),
     ordinal: (previous?.ordinal ?? 0) + 1,
     cause: previous?.supersededBy ?? 'initial',
@@ -111,6 +170,7 @@ export const freshStage = (stage: StageRun): StageRun => ({
   ...stage,
   status: 'pending',
   sessionId: null,
+  attemptId: null,
   startedAt: null,
   endedAt: null,
   output: '',
