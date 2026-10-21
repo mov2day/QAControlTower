@@ -23,7 +23,10 @@ export const MIGRATIONS: Migration[] = [
     name: 'audit-append-only-queryable',
     up(db) {
       for (const column of ['at', 'kind', 'actor', 'binding_id', 'run_id', 'rule_id', 'stage']) {
-        const has = db.prepare('PRAGMA table_info(audit)').all().some((row) => row.name === column)
+        const has = db
+          .prepare('PRAGMA table_info(audit)')
+          .all()
+          .some((row) => row.name === column)
         if (!has) db.exec(`ALTER TABLE audit ADD COLUMN ${column} TEXT`)
       }
       backfillAuditColumns(db)
@@ -78,3 +81,58 @@ function backfillAuditColumns(db: DatabaseSync) {
     )
   }
 }
+
+MIGRATIONS.push({
+  version: 4,
+  name: 'trace-events',
+  up(db) {
+    db.exec(`CREATE TABLE IF NOT EXISTS trace_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id TEXT NOT NULL,
+      producer_id TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
+      source TEXT NOT NULL,
+      producer_seq INTEGER,
+      source_time TEXT NOT NULL,
+      received_at TEXT NOT NULL,
+      binding_id TEXT,
+      run_id TEXT,
+      attempt_id TEXT,
+      session_id TEXT,
+      parent_session_id TEXT,
+      call_id TEXT,
+      parent_event_id TEXT,
+      category TEXT NOT NULL,
+      status TEXT NOT NULL,
+      tool TEXT,
+      target TEXT,
+      agent_id TEXT,
+      rule_id TEXT,
+      policy_hash TEXT,
+      exit_code INTEGER,
+      summary TEXT NOT NULL,
+      payload TEXT,
+      redaction TEXT NOT NULL,
+      artifact_ids TEXT NOT NULL DEFAULT '[]',
+      unresolved INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (producer_id, event_id)
+    )`)
+    db.exec('CREATE INDEX IF NOT EXISTS trace_run ON trace_events(run_id, seq)')
+    db.exec('CREATE INDEX IF NOT EXISTS trace_attempt ON trace_events(attempt_id, seq)')
+    db.exec('CREATE INDEX IF NOT EXISTS trace_binding ON trace_events(binding_id, seq)')
+    db.exec('CREATE INDEX IF NOT EXISTS trace_session ON trace_events(session_id, seq)')
+    db.exec('CREATE INDEX IF NOT EXISTS trace_call ON trace_events(call_id)')
+    db.exec('CREATE INDEX IF NOT EXISTS trace_producer ON trace_events(producer_id, producer_seq)')
+    db.exec('CREATE INDEX IF NOT EXISTS trace_unresolved ON trace_events(unresolved, session_id)')
+    db.exec(`CREATE TABLE IF NOT EXISTS capture_gaps (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      producer_id TEXT NOT NULL,
+      binding_id TEXT,
+      from_seq INTEGER NOT NULL,
+      to_seq INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      declared_at TEXT NOT NULL,
+      UNIQUE (producer_id, from_seq, to_seq)
+    )`)
+  },
+})

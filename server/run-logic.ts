@@ -36,7 +36,11 @@ export interface SessionOwner {
 export class SessionRegistry {
   private readonly cache = new Map<string, SessionOwner>()
 
-  constructor(private readonly links: SessionLinksLike | null = null) {}
+  constructor(
+    private readonly links: SessionLinksLike | null = null,
+    /** Runs after a session is linked, e.g. to attribute events that arrived first. */
+    private readonly onLink: ((sessionId: string, owner: SessionOwner) => void) | null = null,
+  ) {}
 
   set(sessionId: string, owner: SessionOwner): void {
     this.links?.link({
@@ -50,6 +54,7 @@ export class SessionRegistry {
       source: 'tower',
     })
     this.cache.set(sessionId, owner)
+    this.onLink?.(sessionId, owner)
   }
 
   get(sessionId: string): SessionOwner | undefined {

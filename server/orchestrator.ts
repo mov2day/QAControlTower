@@ -23,9 +23,20 @@ import {
   type SessionOwner,
 } from './run-logic.js'
 import type { SessionLinks } from './session-links.js'
+import type { TowerTraceInput, TraceRepository } from './trace-repo.js'
 import type { StateStore } from './store.js'
 import { InstancePool, commandsRun, failedToolCalls, textOf } from './opencode-server.js'
 import { DEFAULT_REVIEW_POLICY, classifyChanges, toRepoPath } from './review-policy.js'
+
+interface AuditTrace {
+  category: TowerTraceInput['category']
+  status: TowerTraceInput['status']
+  summary?: string
+  attemptId?: string | null
+  sessionId?: string | null
+  agentId?: string | null
+  payload?: Record<string, unknown>
+}
 
 export { assessExecution, planTextOf }
 export type { SessionOwner }
@@ -33,6 +44,7 @@ export type { SessionOwner }
 export class Orchestrator {
   /** Lets the in-repo plugin resolve which governed agent owns a live session. */
   private readonly sessions: SessionRegistry
+  private readonly inspector: { links: SessionLinks; trace: TraceRepository } | null
   private readonly cancelled = new Set<string>()
 
   private readonly stageReviewer: StageReviewer
@@ -40,11 +52,20 @@ export class Orchestrator {
   constructor(
     private readonly store: StateStore<TowerState>,
     private readonly pool: InstancePool,
-    links: SessionLinks | null = null,
+    inspector: { links: SessionLinks; trace: TraceRepository } | null = null,
   ) {
-    this.sessions = new SessionRegistry(links)
+    this.inspector = inspector
+    this.sessions = new SessionRegistry(inspector?.links ?? null, (sessionId, owner) => {
+      if (!inspector || !owner.bindingId) return
+      try {
+        inspector.trace.adopt(sessionId, owner.bindingId, owner.runId, owner.attemptId ?? null)
+      } catch (error) {
+        console.error('[orchestrator] could not adopt earlier events:', error)
+      }
+    })
     this.stageReviewer = new StageReviewer({
       store,
+      transact: (durable, mutator) => this.tx(durable, mutator),
       pool,
       sessions: this.sessions,
       cancelled: this.cancelled,
@@ -65,8 +86,53 @@ export class Orchestrator {
     return owner
   }
 
-  private audit(state: TowerState, input: AuditInput): void {
+  /**
+   * Records a lifecycle event in the run trace. Capture problems must never stop a run, so a failure
+   * is logged and shows up as a gap in coverage rather than as an exception.
+   */
+  private trace(input: TowerTraceInput): void {
+    try {
+      this.inspector?.trace.recordTower(input)
+    } catch (error) {
+      console.error('[orchestrator] could not record a trace event:', error)
+    }
+  }
+
+  /** Trace events from the mutation in flight; flushed only once its write has succeeded. */
+  private collecting: TowerTraceInput[] | null = null
+
+  private audit(state: TowerState, input: AuditInput, trace?: AuditTrace): void {
     appendAudit(state, { actor: 'system', ...input })
+    if (trace && this.collecting) {
+      this.collecting.push({
+        category: trace.category,
+        status: trace.status,
+        summary: trace.summary ?? input.title,
+        bindingId: input.bindingId,
+        runId: input.runId,
+        attemptId: trace.attemptId ?? null,
+        sessionId: trace.sessionId ?? null,
+        agentId: trace.agentId ?? null,
+        ruleId: input.ruleId,
+        payload: trace.payload,
+      })
+    }
+  }
+
+  /** Runs a state mutation and records the trace events it produced only if it was stored. */
+  private async tx<R>(durable: boolean, mutator: (state: TowerState) => R): Promise<R> {
+    const events: TowerTraceInput[] = []
+    const wrapped = (state: TowerState) => {
+      this.collecting = events
+      try {
+        return mutator(state)
+      } finally {
+        this.collecting = null
+      }
+    }
+    const result = await (durable ? this.store.commit(wrapped) : this.store.update(wrapped))
+    for (const event of events) this.trace(event)
+    return result
   }
 
   async startRun(binding: Binding, task: string, actor = 'system'): Promise<Run> {
@@ -108,19 +174,23 @@ export class Orchestrator {
     }
 
     // The run is only accepted once it is durably recorded; otherwise nothing is dispatched.
-    await this.store.commit((state) => {
+    await this.tx(true, (state) => {
       state.runs.unshift(run)
-      this.audit(state, {
-        kind: 'system',
-        actor,
-        title: 'Run accepted',
-        detail: task,
-        bindingId: binding.id,
-        runId: run.id,
-        stage: null,
-        policyVersion: binding.policyVersion,
-        ruleId: null,
-      })
+      this.audit(
+        state,
+        {
+          kind: 'system',
+          actor,
+          title: 'Run accepted',
+          detail: task,
+          bindingId: binding.id,
+          runId: run.id,
+          stage: null,
+          policyVersion: binding.policyVersion,
+          ruleId: null,
+        },
+        { category: 'run', status: 'started', payload: { snapshotHash: run.snapshot?.hash ?? null, actor } },
+      )
     })
 
     void this.advance(run.id).catch((error) => {
@@ -200,22 +270,26 @@ export class Orchestrator {
       }
 
       if (gate?.review === 'blocking') {
-        await this.store.update((state) => {
+        await this.tx(false, (state) => {
           const target = state.runs.find((entry) => entry.id === runId)
           if (!target) return
           const stage = target.stages.find((entry) => entry.stage === next.stage)
           if (stage) stage.status = 'awaiting_review'
           target.status = 'awaiting_review'
-          this.audit(state, {
-            kind: 'review',
-            title: `${STAGE_TITLES[next.stage]} awaiting human review`,
-            detail: 'The pipeline is paused until a reviewer approves or rejects this stage.',
-            bindingId: binding.id,
-            runId,
-            stage: next.stage,
-            policyVersion: binding.policyVersion,
-            ruleId: null,
-          })
+          this.audit(
+            state,
+            {
+              kind: 'review',
+              title: `${STAGE_TITLES[next.stage]} awaiting human review`,
+              detail: 'The pipeline is paused until a reviewer approves or rejects this stage.',
+              bindingId: binding.id,
+              runId,
+              stage: next.stage,
+              policyVersion: binding.policyVersion,
+              ruleId: null,
+            },
+            { category: 'review', status: 'info', attemptId: stage?.attemptId ?? null },
+          )
         })
         return
       }
@@ -229,23 +303,27 @@ export class Orchestrator {
     reason: EscalationReason,
     detail: string,
   ) {
-    await this.store.update((state) => {
+    await this.tx(false, (state) => {
       const target = state.runs.find((entry) => entry.id === runId)
       if (!target) return
       const current = target.stages.find((entry) => entry.stage === stage)
       if (current) current.status = 'awaiting_review'
       target.status = 'awaiting_review'
       target.escalation = { reason, stage, detail, at: new Date().toISOString() }
-      this.audit(state, {
-        kind: 'review',
-        title: `Escalated for human review: ${reason.replace(/_/g, ' ')}`,
-        detail,
-        bindingId: binding.id,
-        runId,
-        stage,
-        policyVersion: binding.policyVersion,
-        ruleId: null,
-      })
+      this.audit(
+        state,
+        {
+          kind: 'review',
+          title: `Escalated for human review: ${reason.replace(/_/g, ' ')}`,
+          detail,
+          bindingId: binding.id,
+          runId,
+          stage,
+          policyVersion: binding.policyVersion,
+          ruleId: null,
+        },
+        { category: 'review', status: 'info', attemptId: current?.attemptId ?? null, payload: { reason } },
+      )
     })
   }
 
@@ -267,7 +345,7 @@ export class Orchestrator {
       return 'escalated'
     }
 
-    await this.store.update((state) => {
+    await this.tx(false, (state) => {
       const target = state.runs.find((entry) => entry.id === runId)
       if (!target) return
       const implement = target.stages.find((entry) => entry.stage === 'implement')
@@ -282,16 +360,27 @@ export class Orchestrator {
       target.stages = target.stages.map((entry) =>
         entry.stage === 'implement' || entry.stage === 'execute' ? freshStage(entry) : entry,
       )
-      this.audit(state, {
-        kind: 'system',
-        title: `Repair attempt ${target.repairs.length} of ${binding.budgets.maxRepairAttempts}`,
-        detail: `Failing: ${verdict.failed.map((command) => command.command).join(', ')}`,
-        bindingId: binding.id,
-        runId,
-        stage: 'implement',
-        policyVersion: binding.policyVersion,
-        ruleId: null,
-      })
+      this.audit(
+        state,
+        {
+          kind: 'system',
+          title: `Repair attempt ${target.repairs.length} of ${binding.budgets.maxRepairAttempts}`,
+          detail: `Failing: ${verdict.failed.map((command) => command.command).join(', ')}`,
+          bindingId: binding.id,
+          runId,
+          stage: 'implement',
+          policyVersion: binding.policyVersion,
+          ruleId: null,
+        },
+        {
+          category: 'stage',
+          status: 'info',
+          payload: {
+            cause: 'repair',
+            failed: verdict.failed.map((c) => ({ command: c.command, exit: c.exit })),
+          },
+        },
+      )
     })
     return 'repair'
   }
@@ -318,6 +407,15 @@ export class Orchestrator {
       await this.failStage(runId, stage, binding, error)
       return false
     }
+    this.trace({
+      category: 'stage',
+      status: 'started',
+      summary: `${STAGE_TITLES[stage]} attempt started`,
+      bindingId: binding.id,
+      runId,
+      attemptId,
+      agentId: stageRun.agentId,
+    })
 
     try {
       const instance = await this.pool.get(binding.repositoryPath)
@@ -328,6 +426,16 @@ export class Orchestrator {
         stage,
         bindingId: binding.id,
         attemptId,
+      })
+      this.trace({
+        category: 'session',
+        status: 'started',
+        summary: `Session created for ${STAGE_TITLES[stage]}`,
+        bindingId: binding.id,
+        runId,
+        attemptId,
+        sessionId: session.id,
+        agentId: stageRun.agentId,
       })
 
       await this.store.update((state) => {
@@ -375,7 +483,7 @@ export class Orchestrator {
       const transcriptDenials = failedToolCalls(transcript)
       const commands = commandsRun(transcript)
 
-      await this.store.update((state) => {
+      await this.tx(false, (state) => {
         const target = state.runs.find((entry) => entry.id === runId)
         const current = target?.stages.find((entry) => entry.stage === stage)
         if (!current) return
@@ -412,16 +520,31 @@ export class Orchestrator {
         ]
         current.changedFiles = files.map((file) => file.file)
         current.endedAt = new Date().toISOString()
-        this.audit(state, {
-          kind: current.denials.length > 0 ? 'deny' : 'system',
-          title: `${STAGE_TITLES[stage]} completed`,
-          detail: `${current.denials.length} policy denial(s) recorded.`,
-          bindingId: binding.id,
-          runId,
-          stage,
-          policyVersion: binding.policyVersion,
-          ruleId: null,
-        })
+        this.audit(
+          state,
+          {
+            kind: current.denials.length > 0 ? 'deny' : 'system',
+            title: `${STAGE_TITLES[stage]} completed`,
+            detail: `${current.denials.length} policy denial(s) recorded.`,
+            bindingId: binding.id,
+            runId,
+            stage,
+            policyVersion: binding.policyVersion,
+            ruleId: null,
+          },
+          {
+            category: 'stage',
+            status: 'completed',
+            attemptId,
+            sessionId: session.id,
+            agentId: stageRun.agentId,
+            payload: {
+              denials: current.denials.length,
+              commands: current.commands.map((c) => ({ command: c.command, exit: c.exit })),
+              changedFiles: current.changedFiles ?? [],
+            },
+          },
+        )
       })
       return true
     } catch (error) {
@@ -432,7 +555,7 @@ export class Orchestrator {
 
   private async failStage(runId: string, stage: Stage, binding: Binding, error: unknown) {
     const detail = error instanceof Error ? error.message : String(error)
-    await this.store.update((state) => {
+    await this.tx(false, (state) => {
       const target = state.runs.find((entry) => entry.id === runId)
       const current = target?.stages.find((entry) => entry.stage === stage)
       if (current) {
@@ -444,16 +567,25 @@ export class Orchestrator {
         target.status = 'failed'
         target.endedAt = new Date().toISOString()
       }
-      this.audit(state, {
-        kind: 'error',
-        title: `${STAGE_TITLES[stage]} failed`,
-        detail,
-        bindingId: binding.id,
-        runId,
-        stage,
-        policyVersion: binding.policyVersion,
-        ruleId: null,
-      })
+      this.audit(
+        state,
+        {
+          kind: 'error',
+          title: `${STAGE_TITLES[stage]} failed`,
+          detail,
+          bindingId: binding.id,
+          runId,
+          stage,
+          policyVersion: binding.policyVersion,
+          ruleId: null,
+        },
+        {
+          category: 'stage',
+          status: 'failed',
+          attemptId: current?.attemptId ?? null,
+          payload: { error: detail },
+        },
+      )
     })
   }
 
@@ -464,7 +596,7 @@ export class Orchestrator {
     note: string,
     actor = 'system',
   ) {
-    await this.store.commit((state) => {
+    await this.tx(true, (state) => {
       const run = state.runs.find((entry) => entry.id === runId)
       if (!run) throw new Error('Run not found.')
       const current = run.stages.find((entry) => entry.stage === stage)
@@ -476,17 +608,26 @@ export class Orchestrator {
       run.status = decision === 'approved' ? 'running' : 'failed'
       run.escalation = null
       if (decision === 'rejected') run.endedAt = new Date().toISOString()
-      this.audit(state, {
-        kind: 'approval',
-        actor,
-        title: `${STAGE_TITLES[stage]} ${decision}`,
-        detail: note || 'No reviewer note supplied.',
-        bindingId: run.bindingId,
-        runId,
-        stage,
-        policyVersion: run.policyVersion,
-        ruleId: null,
-      })
+      this.audit(
+        state,
+        {
+          kind: 'approval',
+          actor,
+          title: `${STAGE_TITLES[stage]} ${decision}`,
+          detail: note || 'No reviewer note supplied.',
+          bindingId: run.bindingId,
+          runId,
+          stage,
+          policyVersion: run.policyVersion,
+          ruleId: null,
+        },
+        {
+          category: 'review',
+          status: decision === 'approved' ? 'allowed' : 'denied',
+          attemptId: current.attemptId ?? null,
+          payload: { decision, actor },
+        },
+      )
     })
     if (decision === 'approved') {
       void this.advance(runId).catch((error) => {
@@ -597,7 +738,7 @@ export class Orchestrator {
   }
 
   private async finish(runId: string, status: Run['status'], detail: string, actor = 'system') {
-    await this.store.commit((state) => {
+    await this.tx(true, (state) => {
       const run = state.runs.find((entry) => entry.id === runId)
       if (!run) return
       run.status = status
@@ -605,17 +746,25 @@ export class Orchestrator {
       for (const stage of run.stages) {
         if (stage.status === 'pending' || stage.status === 'running') stage.status = 'cancelled'
       }
-      this.audit(state, {
-        kind: status === 'passed' ? 'system' : 'revocation',
-        actor,
-        title: `Run ${status}`,
-        detail,
-        bindingId: run.bindingId,
-        runId,
-        stage: null,
-        policyVersion: run.policyVersion,
-        ruleId: null,
-      })
+      this.audit(
+        state,
+        {
+          kind: status === 'passed' ? 'system' : 'revocation',
+          actor,
+          title: `Run ${status}`,
+          detail,
+          bindingId: run.bindingId,
+          runId,
+          stage: null,
+          policyVersion: run.policyVersion,
+          ruleId: null,
+        },
+        {
+          category: 'run',
+          status: status === 'passed' ? 'completed' : status === 'cancelled' ? 'interrupted' : 'failed',
+          payload: { outcome: status, actor },
+        },
+      )
     })
   }
 }

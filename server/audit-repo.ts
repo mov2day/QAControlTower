@@ -139,7 +139,9 @@ export class AuditRepository {
       params.push(filter.to)
     }
     if (filter.text) {
-      clauses.push("(json_extract(json, '$.title') LIKE ? ESCAPE '\\' OR json_extract(json, '$.detail') LIKE ? ESCAPE '\\')")
+      clauses.push(
+        "(json_extract(json, '$.title') LIKE ? ESCAPE '\\' OR json_extract(json, '$.detail') LIKE ? ESCAPE '\\')",
+      )
       const like = `%${escapeLike(filter.text)}%`
       params.push(like, like)
     }

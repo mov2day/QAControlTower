@@ -217,7 +217,12 @@ describe('Orchestrator pipeline', () => {
     const run = await new Orchestrator(store, pool).startRun(binding, 'fix it')
     const done = await settle(run.id)
 
-    expect(done.snapshot).toMatchObject({ schema: 1, policyVersion: 1, compilerVersion: 4, deployedAt: 'then' })
+    expect(done.snapshot).toMatchObject({
+      schema: 1,
+      policyVersion: 1,
+      compilerVersion: 4,
+      deployedAt: 'then',
+    })
     expect(done.snapshot?.hash).toMatch(/^[0-9a-f]{64}$/)
     expect(done.attempts?.map((a) => `${a.stage.stage}#${a.ordinal}:${a.cause}`)).toEqual([
       'implement#1:initial',

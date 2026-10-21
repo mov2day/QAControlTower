@@ -27,7 +27,9 @@ export class FakeProducer {
     this.start = (options.start ?? new Date('2026-01-01T00:00:00.000Z')).getTime()
   }
 
-  private next(partial: Omit<TraceEventInput, 'schema' | 'eventId' | 'producerSeq' | 'sourceTime'>): TraceEventInput {
+  private next(
+    partial: Omit<TraceEventInput, 'schema' | 'eventId' | 'producerSeq' | 'sourceTime'>,
+  ): TraceEventInput {
     const n = this.seq++
     return {
       schema: 1,

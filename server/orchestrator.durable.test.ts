@@ -7,6 +7,7 @@ import type { Binding, Run, TowerState } from '../src/types.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
 import type { InstancePool } from './opencode-server.js'
 import { Orchestrator } from './orchestrator.js'
+import { createInspector } from './inspector.js'
 import { SessionLinks } from './session-links.js'
 import { SqliteTowerStore } from './sqlite-store.js'
 import { StorageError } from './store.js'
@@ -27,7 +28,10 @@ function pool() {
     diff: async () => [],
     messages: async () => [],
   }
-  return { pool: { get: async () => instance, release: async () => undefined } as unknown as InstancePool, created }
+  return {
+    pool: { get: async () => instance, release: async () => undefined } as unknown as InstancePool,
+    created,
+  }
 }
 
 const binding = (id = 'bnd_a'): Binding =>
@@ -69,10 +73,12 @@ describe('durable control writes', () => {
     const store = new SqliteTowerStore(':memory:', seed)
     await store.load()
     const { pool: fake, created } = pool()
-    const orchestrator = new Orchestrator(store, fake, new SessionLinks(store.database))
+    const orchestrator = new Orchestrator(store, fake, createInspector(store.database))
     const b = binding()
     await store.update((state) => void state.bindings.push(b))
-    store.database.exec("CREATE TRIGGER no_runs BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    store.database.exec(
+      "CREATE TRIGGER no_runs BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    )
 
     await expect(orchestrator.startRun(b, 'task')).rejects.toBeInstanceOf(StorageError)
     await new Promise((done) => setTimeout(done, 50))
@@ -86,7 +92,7 @@ describe('durable control writes', () => {
     const store = new SqliteTowerStore(':memory:', seed)
     await store.load()
     const { pool: fake, created } = pool()
-    const orchestrator = new Orchestrator(store, fake, new SessionLinks(store.database))
+    const orchestrator = new Orchestrator(store, fake, createInspector(store.database))
     const b = binding()
     await store.update((state) => void state.bindings.push(b))
     store.database.exec(
@@ -104,7 +110,7 @@ describe('durable control writes', () => {
     const store = new SqliteTowerStore(':memory:', seed)
     await store.load()
     const { pool: fake } = pool()
-    const orchestrator = new Orchestrator(store, fake, new SessionLinks(store.database))
+    const orchestrator = new Orchestrator(store, fake, createInspector(store.database))
     const b = binding()
     b.pipeline[0].review = 'blocking'
     await store.update((state) => void state.bindings.push(b))
@@ -134,7 +140,7 @@ describe('persisted session links', () => {
     const { pool: fake } = pool()
     const b = binding()
     await first.update((state) => void state.bindings.push(b))
-    const run = await new Orchestrator(first, fake, new SessionLinks(first.database)).startRun(b, 'task')
+    const run = await new Orchestrator(first, fake, createInspector(first.database)).startRun(b, 'task')
     await settle(first, run.id)
     const attemptId = first.get().runs[0].stages[0].attemptId
     expect(attemptId).toMatch(/^att_/)
@@ -142,7 +148,7 @@ describe('persisted session links', () => {
 
     const second = new SqliteTowerStore(file, seed)
     await second.load()
-    const orchestrator = new Orchestrator(second, fake, new SessionLinks(second.database))
+    const orchestrator = new Orchestrator(second, fake, createInspector(second.database))
     expect(orchestrator.ownerOf('ses_1', 'bnd_a')).toMatchObject({
       runId: run.id,
       stage: 'research',
@@ -157,11 +163,84 @@ describe('persisted session links', () => {
   it('refuses to re-point a session at another binding', async () => {
     const store = new SqliteTowerStore(':memory:', seed)
     const links = new SessionLinks(store.database)
-    const base = { runId: null, attemptId: null, stage: null, agentId: null, parentSessionId: null, source: 'plugin' as const }
+    const base = {
+      runId: null,
+      attemptId: null,
+      stage: null,
+      agentId: null,
+      parentSessionId: null,
+      source: 'plugin' as const,
+    }
     links.link({ ...base, sessionId: 's1', bindingId: 'a' })
     expect(() => links.link({ ...base, sessionId: 's1', bindingId: 'b' })).toThrow(/another binding/)
     links.link({ ...base, sessionId: 's1', bindingId: 'a', runId: 'run_1' })
     expect(links.get('s1')?.runId).toBe('run_1')
+    store.close()
+  })
+})
+
+describe('lifecycle trace', () => {
+  it('records run, attempt, session and completion events with causal ids, once each', async () => {
+    const store = new SqliteTowerStore(':memory:', seed)
+    await store.load()
+    const inspector = createInspector(store.database)
+    const { pool: fake } = pool()
+    const b = binding()
+    await store.update((state) => void state.bindings.push(b))
+    const run = await new Orchestrator(store, fake, inspector).startRun(b, 'task', 'alice (owner)')
+    await settle(store, run.id)
+
+    const events = inspector.trace.forRun(run.id, {}, 0, 200).events
+    expect(events.map((e) => `${e.category}:${e.status}`)).toEqual([
+      'run:started',
+      'stage:started',
+      'session:started',
+      'stage:completed',
+      'run:completed',
+    ])
+    expect(inspector.trace.unresolvedFor(b.id)).toEqual([])
+    expect(events[1].attemptId).toMatch(/^att_/)
+    expect(events[3].attemptId).toBe(events[1].attemptId)
+    expect(events.every((e) => e.source === 'tower' && e.bindingId === 'bnd_a')).toBe(true)
+    expect(events[2].sessionId).toBe('ses_1')
+    store.close()
+  })
+
+  it('does not record events for a write that was refused', async () => {
+    const store = new SqliteTowerStore(':memory:', seed)
+    await store.load()
+    const inspector = createInspector(store.database)
+    const { pool: fake } = pool()
+    const b = binding()
+    await store.update((state) => void state.bindings.push(b))
+    store.database.exec(
+      "CREATE TRIGGER no_runs BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    )
+    await expect(new Orchestrator(store, fake, inspector).startRun(b, 'task')).rejects.toBeInstanceOf(
+      StorageError,
+    )
+    expect(Number(store.database.prepare('SELECT COUNT(*) AS n FROM trace_events').get()?.n)).toBe(0)
+    store.close()
+  })
+
+  it('attributes events a plugin sent before the session was linked', async () => {
+    const store = new SqliteTowerStore(':memory:', seed)
+    await store.load()
+    const inspector = createInspector(store.database)
+    const { FakeProducer } = await import('./testing/fake-producer.js')
+    const early = new FakeProducer({ sessionId: 'ses_1' })
+    inspector.trace.ingest('bnd_a', early.batch(early.scenario().slice(0, 3)))
+    expect(inspector.trace.unresolvedFor('bnd_a')).toHaveLength(3)
+
+    const { pool: fake } = pool()
+    const b = binding()
+    await store.update((state) => void state.bindings.push(b))
+    const run = await new Orchestrator(store, fake, inspector).startRun(b, 'task')
+    await settle(store, run.id)
+    expect(inspector.trace.unresolvedFor('bnd_a')).toEqual([])
+    expect(
+      inspector.trace.forRun(run.id, { sessionId: 'ses_1', category: 'tool' }).events.length,
+    ).toBeGreaterThan(0)
     store.close()
   })
 })

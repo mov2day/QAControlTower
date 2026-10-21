@@ -37,7 +37,9 @@ const canonical = (event: AuditEvent): unknown[] => {
 }
 
 export const auditDigest = (previous: string, event: AuditEvent) =>
-  createHash('sha256').update(`${previous}\n${JSON.stringify(canonical(event))}`).digest('hex')
+  createHash('sha256')
+    .update(`${previous}\n${JSON.stringify(canonical(event))}`)
+    .digest('hex')
 
 const digest = auditDigest
 

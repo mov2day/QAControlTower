@@ -30,7 +30,9 @@ export function currentVersion(db: DatabaseSync): number {
  */
 export function migrate(db: DatabaseSync, file: string, migrations: Migration[]): MigrationResult {
   const from = currentVersion(db)
-  const pending = migrations.filter((migration) => migration.version > from).sort((a, b) => a.version - b.version)
+  const pending = migrations
+    .filter((migration) => migration.version > from)
+    .sort((a, b) => a.version - b.version)
   const result: MigrationResult = { from, to: from, applied: [], backup: null }
   if (pending.length === 0) return result
 
@@ -63,7 +65,10 @@ export function migrate(db: DatabaseSync, file: string, migrations: Migration[])
   return result
 }
 
-export function openDatabase(file: string, migrations: Migration[]): { db: DatabaseSync; migration: MigrationResult } {
+export function openDatabase(
+  file: string,
+  migrations: Migration[],
+): { db: DatabaseSync; migration: MigrationResult } {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true })
   const db = new DatabaseSync(file)
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;')

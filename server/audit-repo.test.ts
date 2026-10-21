@@ -206,11 +206,30 @@ describe('migrations', () => {
       INSERT INTO meta VALUES ('settings', '{"repositoryRoots":["/old"]}');`)
     old
       .prepare('INSERT INTO audit (id, json) VALUES (?, ?)')
-      .run('evt_old', JSON.stringify({ id: 'evt_old', at: '2025-01-01T00:00:00Z', kind: 'system', title: 'old', detail: '', actor: 'ann', bindingId: 'b', runId: 'r', ruleId: null, stage: null, policyVersion: null }))
+      .run(
+        'evt_old',
+        JSON.stringify({
+          id: 'evt_old',
+          at: '2025-01-01T00:00:00Z',
+          kind: 'system',
+          title: 'old',
+          detail: '',
+          actor: 'ann',
+          bindingId: 'b',
+          runId: 'r',
+          ruleId: null,
+          stage: null,
+          policyVersion: null,
+        }),
+      )
     old.close()
 
     const store = new SqliteTowerStore(file, seed)
-    expect(store.migration.applied).toEqual(['2:audit-append-only-queryable', '3:session-links'])
+    expect(store.migration.applied).toEqual([
+      '2:audit-append-only-queryable',
+      '3:session-links',
+      '4:trace-events',
+    ])
     expect(store.migration.backup && existsSync(store.migration.backup)).toBe(true)
     const state = await store.load()
     expect(state.settings.repositoryRoots).toEqual(['/old'])

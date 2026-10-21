@@ -14,7 +14,16 @@ describe('JSON to SQLite migration', () => {
     const json = join(dir, 'tower.json')
     const state: TowerState = { bindings: [], runs: [], audit: [], settings: { repositoryRoots: ['/x'] } }
     for (let i = 0; i < 3; i++)
-      appendAudit(state, { kind: 'system', title: `e${i}`, detail: '', bindingId: null, runId: null, stage: null, policyVersion: null, ruleId: null })
+      appendAudit(state, {
+        kind: 'system',
+        title: `e${i}`,
+        detail: '',
+        bindingId: null,
+        runId: null,
+        stage: null,
+        policyVersion: null,
+        ruleId: null,
+      })
     await writeFile(json, JSON.stringify(state))
 
     const result = await migrateJsonToSqlite(json, join(dir, 'tower.db'))
@@ -22,6 +31,8 @@ describe('JSON to SQLite migration', () => {
     expect(existsSync(result.backup)).toBe(true)
     expect(await readFile(result.backup, 'utf8')).toBe(JSON.stringify(state))
     await expect(migrateJsonToSqlite(json, join(dir, 'tower.db'))).rejects.toThrow(/already exists/)
-    await expect(migrateJsonToSqlite(join(dir, 'missing.json'), join(dir, 'other.db'))).rejects.toThrow(/No JSON/)
+    await expect(migrateJsonToSqlite(join(dir, 'missing.json'), join(dir, 'other.db'))).rejects.toThrow(
+      /No JSON/,
+    )
   })
 })

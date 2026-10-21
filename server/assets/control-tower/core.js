@@ -480,3 +480,252 @@ export function evaluateToolCall(policy, rules, root, tool, args) {
 
   return permit(tool, "NOT-PLUGIN-GATED", "The plugin does not gate this tool; OpenCode's own permission applies.")
 }
+
+// ---------------------------------------------------------------------------
+// Run Inspector capture: redaction and the durable producer outbox.
+// Redaction runs before anything is written to disk or sent, on both sides.
+// ---------------------------------------------------------------------------
+
+export const REDACTION_POLICY = 1
+const REDACTED = "[REDACTED]"
+const SECRET_KEY = /(pass(word|wd)?|secret|token|api[-_]?key|authorization|credential|private[-_]?key|cookie|session[-_]?(id|token))/i
+const SECRET_PATTERNS = [
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, REDACTED],
+  [/\bBearer\s+[A-Za-z0-9._~+\/=-]{8,}/gi, "Bearer " + REDACTED],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, REDACTED],
+  [/\bct_[A-Za-z0-9_-]{16,}/g, REDACTED],
+  [/\bsk-[A-Za-z0-9_-]{16,}/g, REDACTED],
+  [/\bgh[pousr]_[A-Za-z0-9]{20,}/g, REDACTED],
+  [/\bAKIA[0-9A-Z]{16}\b/g, REDACTED],
+  [/\bxox[baprs]-[A-Za-z0-9-]{10,}/g, REDACTED],
+  // NAME=value / NAME: value where the name looks like a secret.
+  [/(\b[A-Za-z0-9_-]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY)[A-Za-z0-9_-]*\s*[=:]\s*)(["']?)[^\s"']+\2/gi, "$1" + REDACTED],
+]
+const MAX_STRING = 4000
+
+/** Replaces known credential shapes in text. Returns the cleaned text and how many were replaced. */
+export function redactText(input) {
+  let text = String(input == null ? "" : input)
+  let markers = 0
+  for (const [pattern, replacement] of SECRET_PATTERNS) {
+    text = text.replace(pattern, () => {
+      markers++
+      return replacement.replace("$1", "")
+    })
+  }
+  return { text, markers }
+}
+
+/** Same as redactText but keeps the NAME= prefix of an assignment so the log stays readable. */
+export function redactLine(input) {
+  let text = String(input == null ? "" : input)
+  let markers = 0
+  for (const [pattern, replacement] of SECRET_PATTERNS) {
+    text = text.replace(pattern, (...match) => {
+      markers++
+      return replacement.includes("$1") ? match[1] + REDACTED : replacement
+    })
+  }
+  if (text.length > MAX_STRING) text = text.slice(0, MAX_STRING) + "…[truncated]"
+  return { text, markers }
+}
+
+/** Redacts a JSON-like value in place of a copy: secret-named keys and credential-shaped strings. */
+export function redactValue(value, depth = 0) {
+  if (depth > 6) return { value: "[depth limit]", markers: 0 }
+  if (typeof value === "string") {
+    const out = redactLine(value)
+    return { value: out.text, markers: out.markers }
+  }
+  if (Array.isArray(value)) {
+    let markers = 0
+    const items = value.slice(0, 100).map((item) => {
+      const out = redactValue(item, depth + 1)
+      markers += out.markers
+      return out.value
+    })
+    return { value: items, markers }
+  }
+  if (value && typeof value === "object") {
+    let markers = 0
+    const result = {}
+    for (const [key, item] of Object.entries(value).slice(0, 100)) {
+      if (SECRET_KEY.test(key) && (typeof item === "string" || typeof item === "number")) {
+        result[key] = REDACTED
+        markers++
+        continue
+      }
+      const out = redactValue(item, depth + 1)
+      markers += out.markers
+      result[key] = out.value
+    }
+    return { value: result, markers }
+  }
+  return { value, markers: 0 }
+}
+
+const BATCH = 100
+const BACKOFF_BASE_MS = 1000
+const BACKOFF_MAX_MS = 60000
+
+/**
+ * Bounded, persisted queue of trace events awaiting delivery.
+ *
+ * Each event gets a stable ID and a persisted per-producer sequence before it is ever sent, so a
+ * retry (or a replay after a restart) is recognised by the Tower rather than duplicated. Events
+ * leave the queue only when the Tower acknowledges a durable commit. When the byte or age cap
+ * forces events out, the lost sequence range is remembered and reported with the next batch, so
+ * the gap is visible instead of silent.
+ *
+ * `io` is { read(): string | null, write(text): void }; `send(batch)` resolves to
+ * { ok: true, receipts } or { ok: false, permanent, error }.
+ */
+export class Outbox {
+  constructor({ io, send, now = () => Date.now(), maxBytes = 2000000, maxAgeMs = 86400000, newId = () => Math.random().toString(36).slice(2, 10) }) {
+    this.io = io
+    this.send = send
+    this.now = now
+    this.maxBytes = maxBytes
+    this.maxAgeMs = maxAgeMs
+    this.failures = 0
+    this.nextAttemptAt = 0
+    this.lastSuccessAt = null
+    this.lastError = null
+    this.inflight = false
+    this.rejected = 0
+    let saved = null
+    try {
+      saved = JSON.parse(io.read() || "null")
+    } catch {
+      saved = null
+    }
+    this.state = saved && saved.producerId ? saved : { producerId: "plugin-" + newId(), nextSeq: 0, queue: [], lost: [] }
+    this.state.queue = this.state.queue || []
+    this.state.lost = this.state.lost || []
+    this.recovered = this.state.queue.length
+  }
+
+  get producerId() {
+    return this.state.producerId
+  }
+
+  persist() {
+    try {
+      this.io.write(JSON.stringify(this.state))
+    } catch (error) {
+      this.lastError = "outbox could not be persisted: " + (error && error.message)
+    }
+  }
+
+  /** Adds an event (redacted, bounded) and returns its eventId. */
+  enqueue(partial) {
+    const seq = this.state.nextSeq++
+    const summary = redactLine(partial.summary || "")
+    const target = partial.target == null ? undefined : redactLine(partial.target)
+    const payload = partial.payload == null ? undefined : redactValue(partial.payload)
+    let body = payload ? payload.value : undefined
+    if (body && JSON.stringify(body).length > 16000) body = { truncated: true }
+    const event = {
+      ...partial,
+      schema: 1,
+      eventId: this.state.producerId + "-" + seq,
+      producerSeq: seq,
+      sourceTime: new Date(this.now()).toISOString(),
+      summary: summary.text.slice(0, 500),
+    }
+    if (target) event.target = target.text.slice(0, 2000)
+    if (body !== undefined) event.payload = body
+    for (const key of Object.keys(event)) if (event[key] === undefined || event[key] === null) delete event[key]
+    this.state.queue.push(event)
+    this.enforceCaps()
+    this.persist()
+    return event.eventId
+  }
+
+  enforceCaps() {
+    const dropped = []
+    const cutoff = this.now() - this.maxAgeMs
+    const size = () => this.state.queue.reduce((total, event) => total + JSON.stringify(event).length, 0)
+    while (this.state.queue.length > 0) {
+      const oldest = this.state.queue[0]
+      const expired = Date.parse(oldest.sourceTime) < cutoff
+      if (!expired && size() <= this.maxBytes) break
+      dropped.push(this.state.queue.shift())
+    }
+    if (dropped.length === 0) return
+    const from = dropped[0].producerSeq
+    const to = dropped[dropped.length - 1].producerSeq
+    const reason = "outbox cap reached while the Tower was unreachable"
+    const last = this.state.lost[this.state.lost.length - 1]
+    if (last && last.to + 1 === from) last.to = to
+    else this.state.lost.push({ from, to, reason })
+    this.state.lost = this.state.lost.slice(-50)
+  }
+
+  health() {
+    return {
+      producerId: this.state.producerId,
+      queued: this.state.queue.length,
+      recovered: this.recovered,
+      lostRanges: this.state.lost.length,
+      rejected: this.rejected,
+      failures: this.failures,
+      lastSuccessAt: this.lastSuccessAt,
+      lastError: this.lastError,
+    }
+  }
+
+  /** Delivers up to one batch. Resolves to 'idle' | 'sent' | 'backoff' | 'failed'. */
+  async flush() {
+    if (this.inflight) return "busy"
+    if (this.state.queue.length === 0 && this.state.lost.length === 0) return "idle"
+    if (this.now() < this.nextAttemptAt) return "backoff"
+    this.inflight = true
+    try {
+      const events = this.state.queue.slice(0, BATCH)
+      const lostRanges = this.state.lost.slice()
+      const batch = { schema: 1, producerId: this.state.producerId, events }
+      if (lostRanges.length > 0) batch.lostRanges = lostRanges
+      if (events.length === 0) return "idle"
+      let result
+      try {
+        result = await this.send(batch)
+      } catch (error) {
+        result = { ok: false, permanent: false, error: String((error && error.message) || error) }
+      }
+      if (!result.ok) {
+        this.lastError = result.error || "delivery failed"
+        if (result.permanent) {
+          // The Tower will never accept this batch as sent; drop it but keep the gap visible.
+          const from = events[0].producerSeq
+          const to = events[events.length - 1].producerSeq
+          this.state.queue.splice(0, events.length)
+          this.state.lost.push({ from, to, reason: "rejected by the Tower: " + this.lastError })
+          this.state.lost = this.state.lost.slice(-50)
+          this.rejected += events.length
+          this.persist()
+          return "failed"
+        }
+        this.failures++
+        this.nextAttemptAt = this.now() + Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.min(this.failures, 10))
+        return "failed"
+      }
+      const acked = new Set()
+      for (const receipt of result.receipts || []) {
+        // Every status except an explicit retryable one finishes the event.
+        if (receipt.status !== "retry") acked.add(receipt.eventId)
+        if (receipt.status === "rejected" || receipt.status === "conflict") this.rejected++
+      }
+      this.state.queue = this.state.queue.filter((event) => !acked.has(event.eventId))
+      if (acked.size > 0) this.state.lost = []
+      this.failures = 0
+      this.nextAttemptAt = 0
+      this.lastError = null
+      this.lastSuccessAt = new Date(this.now()).toISOString()
+      this.persist()
+      return "sent"
+    } finally {
+      this.inflight = false
+    }
+  }
+}

@@ -10,12 +10,21 @@ import {
 } from './auto-review.js'
 import { REVIEWER_ID } from './catalog.js'
 import { textOf, type InstancePool } from './opencode-server.js'
-import { archiveAttempt, freshStage, missingInRepo, planTextOf, STAGE_TITLES, type SessionRegistry } from './run-logic.js'
+import {
+  archiveAttempt,
+  freshStage,
+  missingInRepo,
+  planTextOf,
+  STAGE_TITLES,
+  type SessionRegistry,
+} from './run-logic.js'
 import type { StateStore } from './store.js'
 
 /** What the reviewer needs from the orchestrator that owns the run. */
 export interface ReviewHost {
   store: StateStore<TowerState>
+  /** Runs a mutation, recording the trace events it produces once it is stored. */
+  transact<R>(durable: boolean, mutator: (state: TowerState) => R): Promise<R>
   pool: InstancePool
   sessions: SessionRegistry
   cancelled: Set<string>
@@ -27,7 +36,18 @@ export interface ReviewHost {
     reason: EscalationReason,
     detail: string,
   ): Promise<void>
-  audit(state: TowerState, input: AuditInput): void
+  audit(
+    state: TowerState,
+    input: AuditInput,
+    trace?: {
+      category: 'review'
+      status: 'info' | 'allowed' | 'denied'
+      attemptId?: string | null
+      sessionId?: string | null
+      agentId?: string | null
+      payload?: Record<string, unknown>
+    },
+  ): void
 }
 
 export class StageReviewer {
@@ -147,7 +167,7 @@ export class StageReviewer {
     const humanGate = binding.pipeline.find((gate) => gate.stage === stage)?.review === 'blocking'
     const action = nextReviewAction(decided.verdict, reworks, maxRounds, humanGate)
 
-    await this.host.store.update((state) => {
+    await this.host.transact(false, (state) => {
       const target = state.runs.find((entry) => entry.id === runId)
       if (!target) return
       if (action === 'rework') archiveAttempt(target, stage, 'review_revision')
@@ -158,21 +178,32 @@ export class StageReviewer {
           ? { ...freshStage(entry), autoReviews: reviews }
           : { ...entry, autoReviews: reviews }
       })
-      this.host.audit(state, {
-        kind: decided.verdict === 'pass' ? 'approval' : 'review',
-        title: `${STAGE_TITLES[stage]} auto-review #${round}: ${decided.verdict}`,
-        detail:
-          action === 'rework'
-            ? `Rework ${reworks} of ${maxRounds}. ${decided.feedback}`.trim()
-            : action === 'continue'
-              ? `Rework budget used; continuing with open findings passed to the next stage. ${decided.feedback}`.trim()
-              : decided.feedback || `${decided.findings.length} finding(s).`,
-        bindingId: binding.id,
-        runId,
-        stage,
-        policyVersion: binding.policyVersion,
-        ruleId: null,
-      })
+      this.host.audit(
+        state,
+        {
+          kind: decided.verdict === 'pass' ? 'approval' : 'review',
+          title: `${STAGE_TITLES[stage]} auto-review #${round}: ${decided.verdict}`,
+          detail:
+            action === 'rework'
+              ? `Rework ${reworks} of ${maxRounds}. ${decided.feedback}`.trim()
+              : action === 'continue'
+                ? `Rework budget used; continuing with open findings passed to the next stage. ${decided.feedback}`.trim()
+                : decided.feedback || `${decided.findings.length} finding(s).`,
+          bindingId: binding.id,
+          runId,
+          stage,
+          policyVersion: binding.policyVersion,
+          ruleId: null,
+        },
+        {
+          category: 'review',
+          status: decided.verdict === 'pass' ? 'allowed' : 'info',
+          attemptId: stageRun.attemptId ?? null,
+          sessionId,
+          agentId: REVIEWER_ID,
+          payload: { round, verdict: decided.verdict, action, findings: decided.findings.length },
+        },
+      )
     })
 
     if (action === 'pass' || action === 'continue') return 'pass'

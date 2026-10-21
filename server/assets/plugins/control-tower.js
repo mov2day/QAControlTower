@@ -8,11 +8,13 @@
  * Throwing inside tool.execute.before is a hard denial.
  */
 
-import { createHmac } from "node:crypto"
+import { createHash, createHmac } from "node:crypto"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import {
+  Outbox,
   buildManualReviewPrompt,
+  canonicalJson,
   detectInjection,
   evaluateToolCall,
   extractTaskResult,
@@ -44,6 +46,7 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
   const pipelines = new Map()
   const pendingCalls = new Map()
   const stateDir = join(root, ".opencode", "control-tower", "state")
+  const outboxFile = join(root, ".opencode", "control-tower", "outbox.json")
 
   /** Per orchestrator session; persisted so gates survive an OpenCode restart. */
   function pipelineState(sessionID) {
@@ -126,6 +129,84 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
     }
   }
 
+  // --- Run Inspector capture -------------------------------------------------------
+  // Events are queued on disk with stable IDs and delivered with retry; the Tower acknowledges
+  // only after a durable commit. Capture never affects enforcement: every call here is guarded.
+  const outbox = new Outbox({
+    io: {
+      read: () => {
+        try {
+          return readFileSync(outboxFile, "utf8")
+        } catch {
+          return null
+        }
+      },
+      write: (text) => {
+        mkdirSync(join(root, ".opencode", "control-tower"), { recursive: true })
+        writeFileSync(outboxFile, text)
+      },
+    },
+    send: async (batch) => {
+      const policy = safePolicy()
+      if (!policy) return { ok: false, permanent: false, error: "policy unreadable" }
+      try {
+        const response = await towerFetch(policy, "POST", "/api/plugin/events", JSON.stringify(batch), 5000)
+        if (response.ok) return { ok: true, receipts: (await response.json()).receipts || [] }
+        // A malformed batch will never succeed; anything else (auth skew, outage) is worth retrying.
+        const permanent = response.status === 400
+        let error = "HTTP " + response.status
+        try {
+          error += " " + String((await response.json()).error || "")
+        } catch {
+          // body not JSON
+        }
+        return { ok: false, permanent, error }
+      } catch (error) {
+        return { ok: false, permanent: false, error: String((error && error.message) || error) }
+      }
+    },
+  })
+  let flushTimer = null
+  function scheduleFlush() {
+    if (flushTimer) return
+    flushTimer = setTimeout(async () => {
+      flushTimer = null
+      try {
+        const result = await outbox.flush()
+        if (result === "failed" || result === "backoff" || outbox.health().queued > 0) scheduleFlush()
+      } catch {
+        // delivery problems surface through outbox.health(), never through enforcement
+      }
+    }, 300)
+    if (flushTimer.unref) flushTimer.unref()
+  }
+  function trace(event) {
+    try {
+      outbox.enqueue(event)
+      scheduleFlush()
+    } catch {
+      // capture is best effort; the policy decision has already been made
+    }
+  }
+  function policyHashOf(policy) {
+    try {
+      return createHash("sha256").update(canonicalJson(policy)).digest("hex")
+    } catch {
+      return undefined
+    }
+  }
+  function describe(tool, args) {
+    const a = args || {}
+    return String(a.command || a.filePath || a.path || a.url || a.query || a.subagent_type || a.agent || "").slice(0, 300)
+  }
+  if (outbox.health().recovered > 0) {
+    trace({
+      category: "capture",
+      status: "info",
+      summary: "Plugin restarted; " + outbox.health().recovered + " unacknowledged event(s) recovered and will be redelivered",
+    })
+  }
+
   function alertIfInjected(sessionID, tool, source, raw, extra) {
     const found = detectInjection(raw).concat(extra || [])
     if (found.length === 0) return
@@ -180,8 +261,19 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
     return policy.floor || null
   }
 
-  function deny(sessionID, tool, target, rule, detail) {
+  function deny(sessionID, tool, target, rule, detail, callID) {
     report({ sessionID, kind: "deny", tool, target, ruleId: rule, detail })
+    trace({
+      category: "policy",
+      status: "denied",
+      sessionId: sessionID,
+      callId: callID,
+      tool,
+      target,
+      ruleId: rule,
+      policyHash: policyHashOf(safePolicy()),
+      summary: tool + " denied by " + rule,
+    })
     throw new Error(
       "Control Tower denied " + tool + " on '" + target + "' (rule " + rule + "). " + detail,
     )
@@ -200,6 +292,15 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
         throw new Error("Control Tower policy missing or unreadable. Failing closed.")
       }
       const sessionID = input.sessionID
+      trace({
+        category: "tool",
+        status: "started",
+        sessionId: sessionID,
+        callId: input.callID,
+        tool: input.tool,
+        target: describe(input.tool, output && output.args),
+        summary: input.tool + " requested",
+      })
       // An unsigned, edited or expired policy grants nothing: the Tower may be gone, or the file forged.
       const trust = policyTrust(policy, towerSecret(), Date.now())
       if (trust.state === "unsigned" || trust.state === "tampered" || trust.state === "expired") {
@@ -209,13 +310,13 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
           tampered: "The policy file does not match its signature. Failing closed.",
           expired: "The policy expired and the Tower has not renewed it. Failing closed.",
         }[trust.state]
-        deny(sessionID, input.tool, "*", rule, detail)
+        deny(sessionID, input.tool, "*", rule, detail, input.callID)
       }
       if (policy.orgDeny) {
-        deny(sessionID, input.tool, "*", "ORG-DENY", "An organisation-wide emergency deny is in force: " + (policy.orgDeny.reason || "no reason recorded"))
+        deny(sessionID, input.tool, "*", "ORG-DENY", "An organisation-wide emergency deny is in force: " + (policy.orgDeny.reason || "no reason recorded"), input.callID)
       }
       if (policy.revoked) {
-        deny(sessionID, input.tool, "*", "POLICY-REVOKED", "This binding has been revoked by the Tower.")
+        deny(sessionID, input.tool, "*", "POLICY-REVOKED", "This binding has been revoked by the Tower.", input.callID)
       }
 
       const agentId = await agentFor(policy, sessionID)
@@ -231,7 +332,19 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
 
       // Everything stateless is decided by one shared function (also used by the Tower's dry-run).
       const verdict = evaluateToolCall(policy, rules, root, tool, args)
-      if (!verdict.allowed) deny(sessionID, tool, verdict.target, verdict.ruleId, verdict.detail)
+      if (!verdict.allowed) deny(sessionID, tool, verdict.target, verdict.ruleId, verdict.detail, input.callID)
+      trace({
+        category: tool === "task" ? "delegation" : "policy",
+        status: "allowed",
+        sessionId: sessionID,
+        callId: input.callID,
+        agentId: agentId || undefined,
+        tool,
+        target: verdict.target,
+        ruleId: verdict.ruleId || undefined,
+        policyHash: policyHashOf(policy),
+        summary: tool + " allowed",
+      })
       if (verdict.report) report({ sessionID, tool, target: verdict.target, ...verdict.report })
 
       if (tool === "webfetch" && output.args) {
@@ -245,7 +358,7 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
         const pipeline = policy.pipeline
         const state = pipelineState(sessionID)
         const step = pipelineDecision(state, pipeline.gates, pipeline.maxReviewRounds, pipeline.reviewerId, child)
-        if (!step.allowed) deny(sessionID, tool, child, "PIPELINE-GATE", step.reason)
+        if (!step.allowed) deny(sessionID, tool, child, "PIPELINE-GATE", step.reason, input.callID)
         pendingCalls.set(input.callID, { root: sessionID, stage: step.stage, review: Boolean(step.review) })
         if (step.review) {
           output.args.prompt = buildManualReviewPrompt(pipeline, step.stage, state.outputs[step.stage], args.prompt)
@@ -258,6 +371,18 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
       if (!policy || !output) return
       const tool = input.tool
       const args = input.args || {}
+      const exit = output.metadata && typeof output.metadata.exit === "number" ? output.metadata.exit : undefined
+      trace({
+        category: tool === "bash" ? "command" : tool === "task" ? "delegation" : "tool",
+        status: "completed",
+        sessionId: input.sessionID,
+        callId: input.callID,
+        tool,
+        target: describe(tool, args),
+        // The runtime reports an exit code only for shell commands; otherwise it stays unknown.
+        exitCode: exit === undefined ? null : exit,
+        summary: tool + " completed" + (exit === undefined ? "" : " (exit " + exit + ")"),
+      })
 
       if (tool === "webfetch" || tool === "websearch") {
         const source = args.url || args.query || tool
@@ -284,6 +409,15 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
           savePipeline(pending.root)
           const hint = nextStepHint(pipeline, state, pending.stage, pending.review, verdict)
           output.output = String(output.output) + "\n\n[Control Tower] " + hint
+          trace({
+            category: "review",
+            status: "info",
+            sessionId: pending.root,
+            tool,
+            target: pending.stage,
+            ruleId: pending.review ? "REVIEW-" + String(verdict || "unreadable").toUpperCase() : "STAGE-RAN",
+            summary: hint,
+          })
           report({
             sessionID: pending.root,
             kind: "pipeline",
@@ -332,6 +466,15 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
           ": no stage is waiting for a human decision. Continue the pipeline."
       const text = (output.parts || []).find((part) => part && part.type === "text")
       if (text) text.text = message
+      trace({
+        category: "review",
+        status: accepted ? "allowed" : "info",
+        sessionId: input.sessionID,
+        tool: "command",
+        target: stage,
+        ruleId: accepted ? "HUMAN-" + input.command.toUpperCase() : "HUMAN-IGNORED",
+        summary: message,
+      })
       report({
         sessionID: input.sessionID,
         kind: "pipeline",
@@ -346,6 +489,15 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
       if (event.type === "session.created") {
         const info = (event.properties && event.properties.info) || {}
         if (info.id && info.parentID) parents.set(info.id, info.parentID)
+        if (info.id) {
+          trace({
+            category: info.parentID ? "delegation" : "session",
+            status: "started",
+            sessionId: info.id,
+            parentSessionId: info.parentID || undefined,
+            summary: info.parentID ? "child session created" : "session created",
+          })
+        }
       }
       if (event.type === "session.error") {
         const properties = event.properties || {}
@@ -354,6 +506,12 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
           typeof error === "string"
             ? error
             : [error.name, error.data && error.data.message, error.message].filter(Boolean).join(": ") || JSON.stringify(error)
+        trace({
+          category: "session",
+          status: "failed",
+          sessionId: properties.sessionID,
+          summary: "session error: " + detail.slice(0, 300),
+        })
         report({
           sessionID: properties.sessionID,
           kind: "error",

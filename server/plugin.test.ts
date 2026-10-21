@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -194,6 +194,78 @@ describe('ControlTowerPlugin in a manually launched session', () => {
     await hooks['chat.message']({ sessionID: 'ses_1', agent: 'implementer' })
     await expect(call('ses_1', 'write', { filePath: 'tests/cart.test.js' })).resolves.toBeUndefined()
     await expect(call('ses_1', 'write', { filePath: '.opencode/opencode.json' })).rejects.toThrow(/denied/)
+  })
+
+  it('captures tool requests, policy decisions and completions into a signed, acknowledged outbox', async () => {
+    const batches: { events: Record<string, unknown>[]; producerId: string }[] = []
+    const headers: Record<string, string>[] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (String(url).endsWith('/api/plugin/events')) {
+        const batch = JSON.parse(String(init.body))
+        batches.push(batch)
+        headers.push(init.headers as Record<string, string>)
+        return new Response(
+          JSON.stringify({
+            receipts: batch.events.map((e: { eventId: string }) => ({
+              eventId: e.eventId,
+              status: 'accepted',
+            })),
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response('{}', { status: 202 })
+    })
+    const { root, hooks, call } = await setup('plugin-secret')
+    await hooks['chat.message']({ sessionID: 'ses_c', agent: 'implementer' })
+    await call('ses_c', 'read', { filePath: 'src/cart.ts' })
+    await expect(call('ses_c', 'write', { filePath: '.opencode/opencode.json' })).rejects.toThrow(/denied/)
+    await hooks['tool.execute.after'](
+      { sessionID: 'ses_c', tool: 'bash', callID: 'c9', args: { command: 'npm test TOKEN=abcdef123456' } },
+      { output: 'x', metadata: { exit: 1 } },
+    )
+    await new Promise((done) => setTimeout(done, 600))
+
+    // Timers of earlier tests' plugins may still flush through this stub; keep only this producer.
+    const mine = batches.find((b) => b.events.some((e) => e.sessionId === 'ses_c'))!.producerId
+    const events = batches.filter((b) => b.producerId === mine).flatMap((b) => b.events)
+    const summaries = events.map((e) => `${e.category}:${e.status}`)
+    expect(summaries).toEqual(
+      expect.arrayContaining(['tool:started', 'policy:allowed', 'policy:denied', 'command:completed']),
+    )
+    expect(events.find((e) => e.category === 'policy' && e.status === 'denied')).toMatchObject({
+      tool: 'write',
+      sessionId: 'ses_c',
+    })
+    const done = events.find((e) => e.category === 'command')!
+    expect(done.exitCode).toBe(1)
+    expect(JSON.stringify(done)).not.toContain('abcdef123456')
+    expect(events.every((e, i) => e.producerSeq === i)).toBe(true)
+    expect(new Set(events.map((e) => e.eventId)).size).toBe(events.length)
+    expect(headers[batches.findIndex((b) => b.producerId === mine)]['x-ct-signature']).toMatch(
+      /^[0-9a-f]{64}$/,
+    )
+    expect(existsSync(join(root, '.opencode', 'control-tower', 'outbox.json'))).toBe(true)
+    const persisted = JSON.parse(
+      readFileSync(join(root, '.opencode', 'control-tower', 'outbox.json'), 'utf8'),
+    )
+    expect(persisted.queue).toEqual([])
+    expect(persisted.nextSeq).toBe(events.length)
+  })
+
+  it('keeps events queued when the Tower is unreachable and still enforces policy', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new Error('ECONNREFUSED')
+    })
+    const { root, hooks, call } = await setup('plugin-secret')
+    await hooks['chat.message']({ sessionID: 'ses_d', agent: 'implementer' })
+    await call('ses_d', 'read', { filePath: 'src/cart.ts' })
+    await expect(call('ses_d', 'write', { filePath: '.opencode/opencode.json' })).rejects.toThrow(/denied/)
+    await new Promise((done) => setTimeout(done, 500))
+    const persisted = JSON.parse(
+      readFileSync(join(root, '.opencode', 'control-tower', 'outbox.json'), 'utf8'),
+    )
+    expect(persisted.queue.length).toBeGreaterThanOrEqual(3)
   })
 
   it('signs every callback to the Tower so it can reject forgeries', async () => {

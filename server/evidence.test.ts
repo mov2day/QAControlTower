@@ -115,7 +115,13 @@ describe('evidence bundle', () => {
   })
 
   it('exports preserved attempts', () => {
-    const attempt = { id: 'att_1', stage: { ...run.stages[0], output: 'first try' }, ordinal: 1, cause: 'initial', supersededBy: 'repair' }
+    const attempt = {
+      id: 'att_1',
+      stage: { ...run.stages[0], output: 'first try' },
+      ordinal: 1,
+      cause: 'initial',
+      supersededBy: 'repair',
+    }
     const withAttempts = { ...run, attempts: [attempt] } as unknown as Run
     const bundle = buildEvidence({ ...stateWith(), runs: [withAttempts] }, 'run_1')!
     expect(bundle.attempts[0].stage.output).toBe('first try')

@@ -19,7 +19,10 @@ const seed = (): TowerState => ({ bindings: [], runs: [], audit: [], settings: {
  * durable traces and audit history. The JSON file is left in place (and copied to a backup first);
  * the database is refused if it already exists so nothing is overwritten.
  */
-export async function migrateJsonToSqlite(jsonFile: string, databaseFile: string): Promise<JsonMigrationResult> {
+export async function migrateJsonToSqlite(
+  jsonFile: string,
+  databaseFile: string,
+): Promise<JsonMigrationResult> {
   if (!existsSync(jsonFile)) throw new Error(`No JSON state found at ${jsonFile}.`)
   if (existsSync(databaseFile)) throw new Error(`${databaseFile} already exists; refusing to overwrite it.`)
   const backup = `${jsonFile}.pre-sqlite.bak`

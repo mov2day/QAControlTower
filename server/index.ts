@@ -46,6 +46,7 @@ import { listDirectory, safeDirectory, trackedFiles } from './repo-files.js'
 import { checkRules } from './rules.js'
 import { buildEvidence, evidenceMarkdown } from './evidence.js'
 import { deployBinding, readPolicyFile, renewPolicy, revokeInRepo } from './deploy.js'
+import { traceBatch, MAX_BATCH_EVENTS } from './trace-events.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
 import { discoverMcpServers } from './mcp.js'
 import { InstancePool } from './opencode-server.js'
@@ -81,8 +82,7 @@ import {
   verifyPluginRequest,
   type Principal,
 } from './security.js'
-import { AuditRepository } from './audit-repo.js'
-import { SessionLinks } from './session-links.js'
+import { createInspector } from './inspector.js'
 import { SqliteTowerStore } from './sqlite-store.js'
 import { StorageError, Store, type StateStore } from './store.js'
 
@@ -165,8 +165,9 @@ const auth = new AuthStore(join(dirname(DATA_FILE), 'auth.json'), process.env.CT
 const registry = new ProcessRegistry(join(dirname(DATA_FILE), `opencode-processes.${PORT}.json`))
 const pool = new InstancePool(registry)
 const durable = baseStore instanceof SqliteTowerStore ? baseStore : null
-const auditRepo = durable ? new AuditRepository(durable.database) : null
-const orchestrator = new Orchestrator(store, pool, durable ? new SessionLinks(durable.database) : null)
+const inspector = durable ? createInspector(durable.database) : null
+const auditRepo = inspector?.audit ?? null
+const orchestrator = new Orchestrator(store, pool, inspector)
 
 const readRaw = (req: IncomingMessage) =>
   new Promise<string>((resolve, reject) => {
@@ -331,7 +332,8 @@ if (!durable) {
 }
 if (durable?.migration.applied.length) {
   console.log(`[tower] database migrated: ${durable.migration.applied.join(', ')}`)
-  if (durable.migration.backup) console.log(`[tower] backup of the previous database: ${durable.migration.backup}`)
+  if (durable.migration.backup)
+    console.log(`[tower] backup of the previous database: ${durable.migration.backup}`)
 }
 await store.load()
 const bootstrapToken = await auth.load()
@@ -489,7 +491,9 @@ const server = createServer(async (req, res) => {
         return send(res, 200, { events, total: store.get().audit.length, nextCursor: null })
       }
       const param = (name: string) => url.searchParams.get(name) ?? undefined
-      const cursor = url.searchParams.has('cursor') ? pageParam(url, 'cursor', 0, Number.MAX_SAFE_INTEGER) : null
+      const cursor = url.searchParams.has('cursor')
+        ? pageParam(url, 'cursor', 0, Number.MAX_SAFE_INTEGER)
+        : null
       return send(
         res,
         200,
@@ -560,10 +564,7 @@ const server = createServer(async (req, res) => {
     if (owner) {
       if (!pluginAuthorised(req, method, req.url ?? '', ''))
         return send(res, 401, { error: 'Invalid plugin signature.' })
-      const found = orchestrator.ownerOf(
-        decodeURIComponent(owner[1]),
-        String(req.headers['x-ct-binding']),
-      )
+      const found = orchestrator.ownerOf(decodeURIComponent(owner[1]), String(req.headers['x-ct-binding']))
       return send(res, found ? 200 : 404, found ?? { error: 'Unknown session.' })
     }
 
@@ -594,14 +595,54 @@ const server = createServer(async (req, res) => {
       return send(res, 202, { accepted: true })
     }
 
+    if (route('POST', /^\/api\/plugin\/events$/, url, method)) {
+      const raw = await readRaw(req)
+      if (!pluginAuthorised(req, method, req.url ?? '', raw))
+        return send(res, 401, { error: 'Invalid plugin signature.' })
+      if (!inspector) {
+        return send(res, 503, { error: 'Trace capture needs the SQLite store; run `pnpm migrate:sqlite`.' })
+      }
+      const bindingId = String(req.headers['x-ct-binding'])
+      const parsed = traceBatch.safeParse(parseJson(raw))
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0]
+        return send(res, 400, {
+          error: `Invalid batch: ${issue.path.join('.')} ${issue.message}`.trim(),
+          maxEvents: MAX_BATCH_EVENTS,
+        })
+      }
+      const result = inspector.trace.ingest(bindingId, parsed.data)
+      if (result.crossBinding > 0) {
+        await store.update((state) => {
+          appendAudit(state, {
+            actor: 'plugin',
+            kind: 'alert',
+            title: 'Trace events refused: session belongs to another binding',
+            detail: `${result.crossBinding} event(s) from producer ${parsed.data.producerId} named a session owned by a different binding.`,
+            bindingId,
+            runId: null,
+            stage: null,
+            policyVersion: null,
+            ruleId: 'TRACE-CROSS-BINDING',
+          })
+        })
+      }
+      // Acknowledged only now: every accepted event has been committed.
+      return send(res, 200, { receipts: result.receipts })
+    }
+
     // --- identity, tokens, audit integrity -----------------------------------
     if (route('GET', /^\/api\/me$/, url, method)) return send(res, 200, principal)
 
     if (route('GET', /^\/api\/audit\/verify$/, url, method)) {
       if (!auditRepo) return send(res, 200, verifyAuditChain(store.get().audit))
       const range = {
-        fromSeq: url.searchParams.has('fromSeq') ? pageParam(url, 'fromSeq', 0, Number.MAX_SAFE_INTEGER) : undefined,
-        toSeq: url.searchParams.has('toSeq') ? pageParam(url, 'toSeq', 0, Number.MAX_SAFE_INTEGER) : undefined,
+        fromSeq: url.searchParams.has('fromSeq')
+          ? pageParam(url, 'fromSeq', 0, Number.MAX_SAFE_INTEGER)
+          : undefined,
+        toSeq: url.searchParams.has('toSeq')
+          ? pageParam(url, 'toSeq', 0, Number.MAX_SAFE_INTEGER)
+          : undefined,
       }
       return send(res, 200, auditRepo.verify(range))
     }
@@ -1234,6 +1275,111 @@ const server = createServer(async (req, res) => {
         })
       }
       return send(res, 201, await orchestrator.startRun(binding, task, actor))
+    }
+
+    // --- Run Inspector reads ---------------------------------------------------------
+    const runDetail = route('GET', /^\/api\/runs\/([^/]+)$/, url, method)
+    if (runDetail) {
+      const run = store.get().runs.find((entry) => entry.id === runDetail[1])
+      if (!run) return send(res, 404, { error: 'Run not found.' })
+      return send(res, 200, {
+        run,
+        inspector: inspector !== null,
+        events: inspector ? inspector.trace.countForRun(run.id) : null,
+        coverage: inspector ? inspector.trace.coverage(run.id) : null,
+        storage: store.health(),
+      })
+    }
+
+    const runSnapshot = route('GET', /^\/api\/runs\/([^/]+)\/snapshot$/, url, method)
+    if (runSnapshot) {
+      const run = store.get().runs.find((entry) => entry.id === runSnapshot[1])
+      if (!run) return send(res, 404, { error: 'Run not found.' })
+      return send(
+        res,
+        200,
+        run.snapshot
+          ? { available: true, snapshot: run.snapshot }
+          : {
+              available: false,
+              reason: 'This run predates configuration snapshots; its history was not captured.',
+            },
+      )
+    }
+
+    const runAttempts = route('GET', /^\/api\/runs\/([^/]+)\/attempts$/, url, method)
+    if (runAttempts) {
+      const run = store.get().runs.find((entry) => entry.id === runAttempts[1])
+      if (!run) return send(res, 404, { error: 'Run not found.' })
+      return send(res, 200, { attempts: run.attempts ?? [], current: run.stages })
+    }
+
+    const runEvents = route('GET', /^\/api\/runs\/([^/]+)\/events$/, url, method)
+    if (runEvents) {
+      if (!inspector) return send(res, 503, { error: 'Trace capture needs the SQLite store.' })
+      if (!store.get().runs.some((entry) => entry.id === runEvents[1]))
+        return send(res, 404, { error: 'Run not found.' })
+      const param = (name: string) => url.searchParams.get(name) ?? undefined
+      return send(
+        res,
+        200,
+        inspector.trace.forRun(
+          runEvents[1],
+          {
+            attemptId: param('attemptId'),
+            category: param('category') as never,
+            status: param('status') as never,
+            agentId: param('agentId'),
+            tool: param('tool'),
+            sessionId: param('sessionId'),
+            from: param('from'),
+            to: param('to'),
+            text: param('text'),
+            attention: url.searchParams.get('attention') === '1',
+          },
+          pageParam(url, 'after', 0, Number.MAX_SAFE_INTEGER),
+          pageParam(url, 'limit', 100, 200),
+        ),
+      )
+    }
+
+    const runEvent = route('GET', /^\/api\/runs\/([^/]+)\/events\/([^/]+)$/, url, method)
+    if (runEvent) {
+      if (!inspector) return send(res, 503, { error: 'Trace capture needs the SQLite store.' })
+      const event = inspector.trace.get(decodeURIComponent(runEvent[2]), runEvent[1])
+      return event ? send(res, 200, event) : send(res, 404, { error: 'Event not found.' })
+    }
+
+    const runSessions = route('GET', /^\/api\/runs\/([^/]+)\/sessions$/, url, method)
+    if (runSessions) {
+      if (!inspector) return send(res, 503, { error: 'Trace capture needs the SQLite store.' })
+      return send(res, 200, { sessions: inspector.links.forRun(runSessions[1]) })
+    }
+
+    // Events from sessions no run claims (manual OpenCode sessions), kept apart from governed runs.
+    const unresolvedEvents = route('GET', /^\/api\/bindings\/([^/]+)\/unresolved-events$/, url, method)
+    if (unresolvedEvents) {
+      if (!inspector) return send(res, 503, { error: 'Trace capture needs the SQLite store.' })
+      findBinding(unresolvedEvents[1])
+      return send(res, 200, {
+        events: inspector.trace.unresolvedFor(unresolvedEvents[1], pageParam(url, 'limit', 100, 200)),
+      })
+    }
+
+    const captureHealth = route('GET', /^\/api\/bindings\/([^/]+)\/capture-health$/, url, method)
+    if (captureHealth) {
+      if (!inspector) return send(res, 503, { error: 'Trace capture needs the SQLite store.' })
+      findBinding(captureHealth[1])
+      return send(res, 200, {
+        producers: inspector.trace.producerHealth(captureHealth[1]),
+        storage: store.health(),
+      })
+    }
+
+    const runCoverage = route('GET', /^\/api\/runs\/([^/]+)\/coverage$/, url, method)
+    if (runCoverage) {
+      if (!inspector) return send(res, 503, { error: 'Trace capture needs the SQLite store.' })
+      return send(res, 200, inspector.trace.coverage(runCoverage[1]))
     }
 
     const evidence = route('GET', /^\/api\/runs\/([^/]+)\/evidence$/, url, method)
