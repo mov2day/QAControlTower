@@ -659,3 +659,73 @@ export interface DirectoryListing {
   truncated: boolean
   unavailable?: boolean
 }
+
+// --- Run Inspector: trace events ---------------------------------------------
+
+export const TRACE_CATEGORIES = [
+  'run',
+  'stage',
+  'session',
+  'delegation',
+  'tool',
+  'policy',
+  'command',
+  'review',
+  'control',
+  'evidence',
+  'capture',
+] as const
+export type TraceCategory = (typeof TRACE_CATEGORIES)[number]
+
+export const TRACE_STATUSES = [
+  'info',
+  'started',
+  'completed',
+  'failed',
+  'denied',
+  'allowed',
+  'interrupted',
+  'unknown',
+] as const
+export type TraceStatus = (typeof TRACE_STATUSES)[number]
+
+/** Where a trace event came from. `tower` events are Tower lifecycle; the rest are observed. */
+export type TraceSource = 'tower' | 'plugin' | 'ingestion' | 'operator'
+
+export interface TraceEvent {
+  schema: 1
+  /** Producer-generated, stable across retries. */
+  eventId: string
+  /** Server-assigned, strictly increasing; the pagination cursor. */
+  seq: number
+  source: TraceSource
+  producerId: string
+  producerSeq: number | null
+  /** When the producer says it happened, and when the Tower durably received it. */
+  sourceTime: string
+  receivedAt: string
+  bindingId: string | null
+  runId: string | null
+  attemptId: string | null
+  sessionId: string | null
+  parentSessionId: string | null
+  callId: string | null
+  /** Explicit causal link; never inferred from timestamps. */
+  parentEventId: string | null
+  category: TraceCategory
+  status: TraceStatus
+  tool: string | null
+  target: string | null
+  agentId: string | null
+  ruleId: string | null
+  /** Hash of the policy file in force when a decision was made. */
+  policyHash: string | null
+  exitCode: number | null
+  summary: string
+  /** Redacted and bounded; large content lives in artifacts. */
+  payload: Record<string, unknown> | null
+  redaction: { applied: boolean; markers: number; policy: number }
+  artifactIds: string[]
+  /** Set while the owning run/attempt cannot yet be determined (manual sessions). */
+  unresolved: boolean
+}
