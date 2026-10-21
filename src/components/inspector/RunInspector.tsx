@@ -3,7 +3,13 @@ import { Link, useParams, useSearchParams } from 'react-router'
 import { api } from '../../api'
 import { useRunDetail, useRunEvents } from '../../hooks/useRunInspector'
 import { attemptsOf, incompleteCallIds, STAGE_LABEL } from '../../lib/trace'
-import type { Role, RunAttemptsResponse, TraceEvent, TraceFilter } from '../../types'
+import {
+  isActiveRun,
+  type Role,
+  type RunAttemptsResponse,
+  type TraceEvent,
+  type TraceFilter,
+} from '../../types'
 import { AttemptsPanel } from './AttemptsPanel'
 import { CoveragePanel } from './CoveragePanel'
 import { EventDetails } from './EventDetails'
@@ -44,15 +50,13 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
   const { detail, connection, missing, refresh } = useRunDetail(runId, onSignOut)
   const [archived, setArchived] = useState<RunAttemptsResponse | null>(null)
   const [actor, setActor] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [actionError, setActionError] = useState<string | null>(null)
   const [tab, setTab] = useState<'attempts' | 'snapshot' | 'coverage'>('attempts')
   const [pinned, setPinned] = useState<TraceEvent | null>(null)
 
   const filters = readFilters(params)
   const selectedId = params.get('event')
   const run = detail?.run ?? null
-  const live = run ? ['running', 'awaiting_review', 'pending'].includes(run.status) : false
+  const live = run ? isActiveRun(run) : false
 
   const attemptKey = run
     ? `${run.status}:${run.stages.map((s) => `${s.attemptId}${s.status}`).join(',')}:${run.attempts?.length ?? 0}`
@@ -157,20 +161,6 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
       )
     : []
 
-  const act = async (action: () => Promise<unknown>) => {
-    setBusy(true)
-    setActionError(null)
-    try {
-      await action()
-      await refresh()
-      onChanged?.()
-    } catch (caught) {
-      setActionError(caught instanceof Error ? caught.message : 'Request failed.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
   if (missing) {
     return (
       <div className="inspector">
@@ -226,11 +216,6 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
           Disconnected from the Tower ({connection.error}). Showing the last known state; retrying.
         </p>
       )}
-      {actionError && (
-        <p className="banner error" role="alert">
-          {actionError}
-        </p>
-      )}
       {run.escalation && (
         <div className="banner warn" role="status">
           <strong>Escalated: {run.escalation.reason.replace(/_/g, ' ')}.</strong> {run.escalation.detail}
@@ -275,9 +260,10 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
       <RunControls
         run={run}
         role={role}
-        busy={busy}
-        onReview={(stage, decision, note) => void act(() => api.review(run.id, stage, decision, note))}
-        onStop={() => void act(() => api.cancelRun(run.id))}
+        onChanged={async () => {
+          await refresh()
+          onChanged?.()
+        }}
       />
 
       <div className="inspector-body">

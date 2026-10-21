@@ -204,24 +204,22 @@ describe('migrations', () => {
       CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
       INSERT INTO schema_migrations VALUES (1, 'baseline', 'x');
       INSERT INTO meta VALUES ('settings', '{"repositoryRoots":["/old"]}');`)
-    old
-      .prepare('INSERT INTO audit (id, json) VALUES (?, ?)')
-      .run(
-        'evt_old',
-        JSON.stringify({
-          id: 'evt_old',
-          at: '2025-01-01T00:00:00Z',
-          kind: 'system',
-          title: 'old',
-          detail: '',
-          actor: 'ann',
-          bindingId: 'b',
-          runId: 'r',
-          ruleId: null,
-          stage: null,
-          policyVersion: null,
-        }),
-      )
+    old.prepare('INSERT INTO audit (id, json) VALUES (?, ?)').run(
+      'evt_old',
+      JSON.stringify({
+        id: 'evt_old',
+        at: '2025-01-01T00:00:00Z',
+        kind: 'system',
+        title: 'old',
+        detail: '',
+        actor: 'ann',
+        bindingId: 'b',
+        runId: 'r',
+        ruleId: null,
+        stage: null,
+        policyVersion: null,
+      }),
+    )
     old.close()
 
     const store = new SqliteTowerStore(file, seed)

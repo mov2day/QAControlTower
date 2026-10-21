@@ -231,6 +231,8 @@ export interface Baseline {
 export interface Governance {
   /** When set, publishing is refused while any agent's current instruction is an unapproved draft. */
   requireInstructionApproval: boolean
+  /** `human`: a failed Execute stops for an owner or admin to authorize each repair attempt. */
+  repairAuthorization?: 'automatic' | 'human'
 }
 
 /** A pending request to bring a revoked binding back, awaiting a second person's approval. */
@@ -339,7 +341,32 @@ export interface Webhook {
 }
 
 export type RunStatus =
-  'pending' | 'running' | 'awaiting_review' | 'passed' | 'failed' | 'denied' | 'cancelled'
+  | 'pending'
+  | 'running'
+  | 'awaiting_review'
+  /** A pause was requested while work is in flight; it takes effect at the next safe boundary. */
+  | 'pause_requested'
+  | 'paused'
+  /** Stop was requested and recorded; the runtime has not yet confirmed. */
+  | 'cancelling'
+  /** The Tower restarted mid-run; what happened to the in-flight work is unknown and needs an operator. */
+  | 'recovery_required'
+  | 'passed'
+  | 'failed'
+  | 'denied'
+  | 'cancelled'
+
+/** Statuses in which a run can still change, so stopping it and showing it as live both apply. */
+export const ACTIVE_RUN_STATUSES: RunStatus[] = [
+  'pending',
+  'running',
+  'awaiting_review',
+  'pause_requested',
+  'paused',
+  'cancelling',
+  'recovery_required',
+]
+export const isActiveRun = (run: { status: RunStatus }) => ACTIVE_RUN_STATUSES.includes(run.status)
 
 export type StageStatus =
   | 'pending'
@@ -391,6 +418,8 @@ export type EscalationReason =
   | 'review_rounds_exhausted'
   | 'injection_suspected'
   | 'mcp_write_used'
+  /** The binding requires a person to authorize each repair attempt. */
+  | 'repair_authorization'
 
 export interface ReviewFinding {
   severity: 'blocker' | 'major' | 'minor'
@@ -474,7 +503,7 @@ export interface RunSnapshot {
   budgets: Budgets
 }
 
-export type AttemptCause = 'initial' | 'repair' | 'review_revision'
+export type AttemptCause = 'initial' | 'repair' | 'review_revision' | 'recovery'
 
 /** A stage execution that was superseded by a later one; kept whole so reviewers see every try. */
 export interface StageAttempt {
@@ -489,6 +518,46 @@ export interface StageAttempt {
   archivedAt: string
 }
 
+export type ControlAction = 'pause' | 'resume' | 'review' | 'stop' | 'repair'
+export type ControlRequestStatus = 'acknowledged' | 'completed' | 'rejected'
+
+/** One operator intervention: who asked for what, why, and what the Tower did about it. */
+export interface ControlRequest {
+  requestId: string
+  action: ControlAction
+  actor: string
+  actorId: string | null
+  actorRole: string | null
+  reason: string
+  /** The run revision the operator was looking at, when they said. */
+  expectedRevision: number | null
+  stage: Stage | null
+  attemptId: string | null
+  requestedAt: string
+  /** Set when the intent was durably recorded; until then the request is only pending in the client. */
+  acknowledgedAt: string | null
+  completedAt: string | null
+  status: ControlRequestStatus
+  /** Plain-language outcome, including what the Tower cannot confirm. */
+  result: string
+  revisionBefore: number
+  revisionAfter: number
+  fromStatus: RunStatus
+  toStatus: RunStatus
+  /** For stop: whether the runtime accepted the abort. It does not prove external processes ended. */
+  runtime?: { acknowledged: boolean | null; unconfirmedSessions: string[] }
+}
+
+export interface RunControl {
+  /** Increases on every control transition; requests may name the one they were based on. */
+  revision: number
+  /** `held`: an operator pause is in force, even while a review gate is pending. */
+  pause: 'none' | 'requested' | 'held'
+  requests: ControlRequest[]
+  /** Set when the Tower restarted while this run was in flight. */
+  recovery?: { at: string; previousStatus: RunStatus; interruptedStages: Stage[] }
+}
+
 export interface Run {
   id: string
   bindingId: string
@@ -498,6 +567,8 @@ export interface Run {
   task: string
   status: RunStatus
   stages: StageRun[]
+  /** Revisioned operator-control state; absent on runs recorded before controls existed. */
+  control?: RunControl
   /** Absent on runs recorded before snapshots existed; those show provenance as unavailable. */
   snapshot?: RunSnapshot
   /** Superseded stage attempts, oldest first. The current attempt is in `stages`. */
@@ -865,4 +936,12 @@ export interface RunSnapshotResponse {
 export interface RunAttemptsResponse {
   attempts: StageAttempt[]
   current: StageRun[]
+}
+
+/** What a control endpoint answers: the run as it now stands and the request that was recorded. */
+export interface ControlOutcome {
+  run: Run
+  request: ControlRequest
+  /** True when this was a retry of a request the Tower had already handled. */
+  replay: boolean
 }

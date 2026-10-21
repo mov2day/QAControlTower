@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, AuthError } from '../api'
-import type { RunDetail, TraceEvent, TraceFilter } from '../types'
+import { isActiveRun, type RunDetail, type TraceEvent, type TraceFilter } from '../types'
 
 const POLL_MS = 2000
 /** A poll that has not succeeded for this long is shown as stale. */
@@ -30,7 +30,7 @@ export function useRunDetail(runId: string, onSignOut?: (reason?: string) => voi
       setDetail(next)
       setMissing(false)
       setConnection({ lastOkAt: Date.now(), failures: 0, error: null })
-      active.current = ['running', 'awaiting_review', 'pending'].includes(next.run.status)
+      active.current = isActiveRun(next.run)
     } catch (caught) {
       if (caught instanceof AuthError) return onSignOut?.('Your token is no longer valid. Sign in again.')
       if (caught instanceof Error && caught.message === 'Run not found.') {

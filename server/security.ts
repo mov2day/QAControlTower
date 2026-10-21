@@ -34,6 +34,9 @@ export function requiredPermission(method: string, pathname: string): Permission
     return 'instruction:approve'
   if (method === 'POST' && /^\/api\/runs\/[^/]+\/review$/.test(pathname)) return 'run:review'
   if (method === 'POST' && /^\/api\/runs\/[^/]+\/cancel$/.test(pathname)) return 'run:cancel'
+  if (method === 'POST' && /^\/api\/runs\/[^/]+\/pause$/.test(pathname)) return 'run:pause'
+  if (method === 'POST' && /^\/api\/runs\/[^/]+\/resume$/.test(pathname)) return 'run:resume'
+  if (method === 'POST' && /^\/api\/runs\/[^/]+\/repair$/.test(pathname)) return 'run:repair'
   return 'admin'
 }
 

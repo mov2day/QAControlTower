@@ -119,7 +119,21 @@ const seedDatabase = async (file: string) => {
     }) as unknown as Run
   await store.update((s) => {
     s.bindings.push(binding('bnd_seed'), binding('bnd_other'))
-    s.runs.unshift(run('run_legacy', false), run('run_seed', true))
+    const live = (id: string, status: string, stageStatus: string) =>
+      ({
+        ...run(id, true),
+        status,
+        endedAt: null,
+        stages: [{ ...stage('execute', 'x', `att_${id}`), status: stageStatus }],
+        attempts: [],
+      }) as unknown as Run
+    s.runs.unshift(
+      run('run_legacy', false),
+      run('run_seed', true),
+      live('run_gate', 'awaiting_review', 'awaiting_review'),
+      live('run_flying', 'running', 'running'),
+      live('run_gate2', 'awaiting_review', 'awaiting_review'),
+    )
     for (let i = 0; i < 4; i++)
       appendAudit(s, {
         kind: i % 2 ? 'deny' : 'system',
@@ -382,6 +396,143 @@ describe('capture health', () => {
       unexplainedGaps: 1,
     })
     expect(health.storage.degraded).toBe(false)
+  })
+})
+
+describe('operator controls', () => {
+  const tokenFor = async (role: string) =>
+    (
+      (await (
+        await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name: role, role }) })
+      ).json()) as { token: string }
+    ).token
+  const post = (path: string, body: unknown, token = ADMIN, headers: Record<string, string> = {}) =>
+    fetch(`${base}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...headers },
+      body: JSON.stringify(body),
+    })
+
+  it('puts a run that was in flight at the last shutdown on hold, instead of restarting it', async () => {
+    const detail = (await (await api('/api/runs/run_flying')).json()) as { run: Run }
+    expect(detail.run.status).toBe('recovery_required')
+    expect(detail.run.control).toMatchObject({
+      pause: 'held',
+      recovery: { previousStatus: 'running', interruptedStages: ['execute'] },
+    })
+    const audit = (await (await api('/api/audit?ruleId=RUN-RECOVERY-REQUIRED')).json()) as { total: number }
+    expect(audit.total).toBe(1)
+  })
+
+  it('requires a reason for a review and records who decided, in the permanent audit trail', async () => {
+    const reviewer = await tokenFor('reviewer')
+    const noReason = await post(
+      '/api/runs/run_gate/review',
+      { stage: 'execute', decision: 'approved' },
+      reviewer,
+    )
+    expect(noReason.status).toBe(400)
+    expect(((await noReason.json()) as { error: string }).error).toContain('reason')
+    const stale = await post(
+      '/api/runs/run_gate/review',
+      { stage: 'execute', decision: 'rejected', note: 'Not good enough', expectedRevision: 7 },
+      reviewer,
+    )
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchObject({ code: 'stale_revision' })
+    const ok = await post(
+      '/api/runs/run_gate/review',
+      {
+        stage: 'execute',
+        decision: 'rejected',
+        note: 'Not good enough',
+        expectedRevision: 0,
+        requestId: 'review-gate-001',
+      },
+      reviewer,
+    )
+    expect(ok.status).toBe(200)
+    const body = (await ok.json()) as {
+      run: Run
+      request: { actorRole: string; reason: string; status: string }
+      replay: boolean
+    }
+    expect(body.run.status).toBe('failed')
+    expect(body.request).toMatchObject({
+      actorRole: 'reviewer',
+      reason: 'Not good enough',
+      status: 'completed',
+    })
+    const again = (await (
+      await post(
+        '/api/runs/run_gate/review',
+        {
+          stage: 'execute',
+          decision: 'rejected',
+          note: 'Not good enough',
+          expectedRevision: 0,
+          requestId: 'review-gate-001',
+        },
+        reviewer,
+      )
+    ).json()) as { replay: boolean }
+    expect(again.replay).toBe(true)
+    const audit = (await (await api('/api/audit?runId=run_gate&ruleId=CONTROL-REVIEW')).json()) as {
+      events: { actorRole: string; reason: string; correlationId: string }[]
+    }
+    expect(audit.events[0]).toMatchObject({
+      actorRole: 'reviewer',
+      reason: 'Not good enough',
+      correlationId: 'review-gate-001',
+    })
+  })
+
+  it('enforces the role for each action and uses the Idempotency-Key header', async () => {
+    const viewer = await tokenFor('viewer')
+    const reviewer = await tokenFor('reviewer')
+    const owner = await tokenFor('owner')
+    const reason = { reason: 'Looking into the output' }
+    expect((await post('/api/runs/run_gate2/pause', reason, viewer)).status).toBe(403)
+    expect((await post('/api/runs/run_gate2/resume', reason, reviewer)).status).toBe(403)
+    expect((await post('/api/runs/run_gate2/repair', reason, reviewer)).status).toBe(403)
+    expect((await post('/api/runs/run_gate2/cancel', {}, viewer)).status).toBe(403)
+
+    const paused = await post('/api/runs/run_gate2/pause', reason, reviewer, {
+      'idempotency-key': 'pause-key-0001',
+    })
+    expect(paused.status).toBe(200)
+    expect(((await paused.json()) as { run: Run }).run.control).toMatchObject({ pause: 'held' })
+    const replay = (await (
+      await post('/api/runs/run_gate2/pause', reason, reviewer, { 'idempotency-key': 'pause-key-0001' })
+    ).json()) as { replay: boolean }
+    expect(replay.replay).toBe(true)
+    expect((await post('/api/runs/run_gate2/pause', reason, reviewer)).status).toBe(409)
+
+    const stop = await post('/api/runs/run_gate2/cancel', { reason: 'Not needed any more' }, owner)
+    expect(stop.status).toBe(200)
+    expect(((await stop.json()) as { run: Run }).run.status).toBe('cancelled')
+    expect((await post('/api/runs/run_gate2/cancel', {}, owner)).status).toBe(409)
+    expect((await post('/api/runs/missing/pause', reason, reviewer)).status).toBe(404)
+  })
+
+  it('lets an owner explicitly resume an interrupted run, which is then run as a new attempt', async () => {
+    const reviewer = await tokenFor('reviewer')
+    const owner = await tokenFor('owner')
+    const reason = { reason: 'Nothing is still running there' }
+    expect((await post('/api/runs/run_flying/resume', reason, reviewer)).status).toBe(403)
+    const resumed = await post('/api/runs/run_flying/resume', reason, owner)
+    expect(resumed.status).toBe(200)
+    const body = (await resumed.json()) as {
+      request: { fromStatus: string; result: string; actorRole: string }
+    }
+    expect(body.request).toMatchObject({ fromStatus: 'recovery_required', actorRole: 'owner' })
+    expect(body.request.result).toMatch(/run again as a new attempt/)
+    const controls = (await (await api('/api/runs/run_flying/controls')).json()) as {
+      requests: unknown[]
+      revision: number
+    }
+    expect(controls.requests.length).toBeGreaterThan(0)
+    expect(controls.revision).toBeGreaterThan(0)
   })
 })
 

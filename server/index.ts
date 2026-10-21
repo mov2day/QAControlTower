@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import {
   STAGES,
+  isActiveRun,
   type AuditEvent,
   type AuditKind,
   type Webhook,
@@ -50,7 +51,8 @@ import { traceBatch, MAX_BATCH_EVENTS } from './trace-events.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
 import { discoverMcpServers } from './mcp.js'
 import { InstancePool } from './opencode-server.js'
-import { Orchestrator } from './orchestrator.js'
+import { Orchestrator, type ControlOptions } from './orchestrator.js'
+import { ControlError } from './run-control.js'
 import { ProcessRegistry } from './process-registry.js'
 import { DEFAULT_REVIEW_POLICY } from './review-policy.js'
 import {
@@ -69,6 +71,8 @@ import {
   parseBody,
   reasonBody,
   reviewBody,
+  controlBody,
+  stopBody,
   revokeBody,
   SKILL_ID,
   startRunBody,
@@ -336,6 +340,14 @@ if (durable?.migration.applied.length) {
     console.log(`[tower] backup of the previous database: ${durable.migration.backup}`)
 }
 await store.load()
+{
+  const recovered = await orchestrator.recover()
+  if (recovered.held.length) {
+    console.warn(
+      `[tower] ${recovered.held.length} run(s) were in flight at the last shutdown and now wait for an operator: ${recovered.held.join(', ')}`,
+    )
+  }
+}
 const bootstrapToken = await auth.load()
 if (bootstrapToken) {
   console.log('[tower] No API tokens existed, so an admin token was created. It is shown once:')
@@ -953,7 +965,7 @@ const server = createServer(async (req, res) => {
         return target
       })
       for (const run of store.get().runs) {
-        if (run.bindingId === binding.id && (run.status === 'running' || run.status === 'awaiting_review')) {
+        if (run.bindingId === binding.id && isActiveRun(run)) {
           await orchestrator.cancel(run.id, `Binding revoked: ${reason}`, actor)
         }
       }
@@ -1210,7 +1222,7 @@ const server = createServer(async (req, res) => {
       })
       // Stop the work first, then push the flag so every repository refuses the next tool call.
       for (const run of store.get().runs) {
-        if (run.status === 'running' || run.status === 'awaiting_review') {
+        if (isActiveRun(run)) {
           await orchestrator.cancel(run.id, `Emergency deny: ${parsed.reason}`, actor)
         }
       }
@@ -1408,30 +1420,78 @@ const server = createServer(async (req, res) => {
       return send(res, 200, bundle)
     }
 
+    // --- operator controls: every one is reasoned, idempotent and revision-checked ---------------------
+    const controlOptions = (body: {
+      requestId?: string
+      expectedRevision?: number
+      attemptId?: string
+    }): ControlOptions => ({
+      requestId:
+        body.requestId ??
+        (typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : undefined),
+      actorId: principal.id,
+      actorRole: principal.role,
+      expectedRevision: body.expectedRevision ?? null,
+      attemptId: body.attemptId ?? null,
+    })
+
     const review = route('POST', /^\/api\/runs\/([^/]+)\/review$/, url, method)
     if (review) {
-      const { stage, decision, note } = parseBody(reviewBody, await readBody(req))
-      await orchestrator.review(review[1], stage, decision, note, actor)
+      const body = parseBody(reviewBody, await readBody(req))
       return send(
         res,
         200,
-        store.get().runs.find((run) => run.id === review[1]),
+        await orchestrator.review(
+          review[1],
+          body.stage,
+          body.decision,
+          body.note,
+          actor,
+          controlOptions(body),
+        ),
+      )
+    }
+
+    const pauseRun = route('POST', /^\/api\/runs\/([^/]+)\/pause$/, url, method)
+    if (pauseRun) {
+      const body = parseBody(controlBody, await readBody(req))
+      return send(res, 200, await orchestrator.pause(pauseRun[1], body.reason, actor, controlOptions(body)))
+    }
+
+    const resumeRun = route('POST', /^\/api\/runs\/([^/]+)\/resume$/, url, method)
+    if (resumeRun) {
+      const body = parseBody(controlBody, await readBody(req))
+      return send(res, 200, await orchestrator.resume(resumeRun[1], body.reason, actor, controlOptions(body)))
+    }
+
+    const repairRun = route('POST', /^\/api\/runs\/([^/]+)\/repair$/, url, method)
+    if (repairRun) {
+      const body = parseBody(controlBody, await readBody(req))
+      return send(
+        res,
+        200,
+        await orchestrator.authorizeRepair(repairRun[1], body.reason, actor, controlOptions(body)),
       )
     }
 
     const cancel = route('POST', /^\/api\/runs\/([^/]+)\/cancel$/, url, method)
     if (cancel) {
-      await orchestrator.cancel(cancel[1], 'Cancelled by operator.', actor)
-      return send(
-        res,
-        200,
-        store.get().runs.find((run) => run.id === cancel[1]),
-      )
+      const body = parseBody(stopBody, await readBody(req))
+      return send(res, 200, await orchestrator.stop(cancel[1], body.reason, actor, controlOptions(body)))
+    }
+
+    const controls = route('GET', /^\/api\/runs\/([^/]+)\/controls$/, url, method)
+    if (controls) {
+      const run = store.get().runs.find((entry) => entry.id === controls[1])
+      if (!run) return send(res, 404, { error: 'Run not found.' })
+      return send(res, 200, run.control ?? { revision: 0, pause: 'none', requests: [] })
     }
 
     return send(res, 404, { error: 'Not found' })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Server error'
+    if (error instanceof ControlError)
+      return send(res, error.status, { error: error.message, code: error.code })
     if (error instanceof StorageError) return send(res, 503, { error: message, code: 'storage_unavailable' })
     return send(res, error instanceof BadRequest ? 400 : 400, { error: message })
   }

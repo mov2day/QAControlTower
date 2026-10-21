@@ -92,10 +92,41 @@ export const startRunBody = z.object({
   task: z.string().trim().min(8, 'Describe the task in 8+ characters.').max(20_000),
 })
 
+const requestId = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{7,99}$/, 'Request ids are 8-100 plain characters.')
+
+/** Fields every operator intervention may carry: its identity for retries, and the revision it was based on. */
+const controlBasics = {
+  requestId: requestId.optional(),
+  expectedRevision: z.number().int().min(0).optional(),
+}
+
 export const reviewBody = z.object({
   stage: z.enum(STAGES),
   decision: z.enum(['approved', 'rejected']),
-  note: z.string().max(5000).default(''),
+  /** The reason is mandatory: it becomes part of the permanent record. */
+  note: z
+    .string('A reason for the decision is required.')
+    .trim()
+    .min(3, 'A reason for the decision is required.')
+    .max(5000),
+  attemptId: z.string().max(100).optional(),
+  ...controlBasics,
+})
+
+export const controlBody = z.object({
+  reason: z
+    .string('A reason of 8+ characters is required.')
+    .trim()
+    .min(8, 'A reason of 8+ characters is required.')
+    .max(2000),
+  ...controlBasics,
+})
+
+export const stopBody = z.object({
+  reason: z.string().trim().min(3).max(2000).default('Stopped by an operator.'),
+  ...controlBasics,
 })
 
 export const reasonBody = z.object({

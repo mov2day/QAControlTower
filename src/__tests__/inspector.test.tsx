@@ -153,6 +153,8 @@ interface World {
   failEvents: boolean
   requests: string[]
   posts: { path: string; body: unknown }[]
+  /** Overrides the answer to a POST; return undefined for the default. */
+  post?: (path: string, body: Record<string, unknown>) => Response | undefined
 }
 
 let world: World
@@ -168,8 +170,9 @@ function install() {
       const url = new URL(path, 'http://x')
       const p = url.pathname
       if (init?.method === 'POST') {
-        world.posts.push({ path: p, body: JSON.parse(String(init.body ?? '{}')) })
-        return json(world.run)
+        const body = JSON.parse(String(init.body ?? '{}'))
+        world.posts.push({ path: p, body })
+        return world.post?.(p, body) ?? json({ run: world.run, request: {}, replay: false })
       }
       if (p === '/api/runs/run_1') {
         return json({
@@ -449,35 +452,219 @@ describe('Run Inspector', () => {
 })
 
 describe('Run Inspector controls', () => {
-  const waitingRun = () =>
+  const waitingRun = (over: Partial<Run> = {}) =>
     baseRun({
       status: 'awaiting_review',
       endedAt: null,
       stages: [{ ...stage('att_2', 'x'), status: 'awaiting_review' }],
+      control: { revision: 4, pause: 'none', requests: [] },
+      ...over,
     })
+  const reasonBox = () => screen.getByRole('textbox', { name: /Reason/ })
 
-  it('disables review and stop for a viewer and explains why', async () => {
+  it('disables every action for a viewer and explains why', async () => {
     world.run = waitingRun()
     open('/runs/run_1', 'viewer')
     const controls = await screen.findByRole('region', { name: 'Run controls' })
-    expect(within(controls).getByRole('button', { name: 'Approve and continue' })).toBeDisabled()
-    expect(within(controls).getByRole('button', { name: 'Reject and stop' })).toBeDisabled()
-    expect(within(controls).getByRole('button', { name: 'Stop run' })).toBeDisabled()
+    for (const name of ['Approve and continue', 'Reject and stop', 'Pause at next boundary', 'Stop run']) {
+      expect(within(controls).getByRole('button', { name })).toBeDisabled()
+    }
+    expect(within(controls).queryByRole('button', { name: /Resume/ })).not.toBeInTheDocument()
     expect(within(controls).getByText(/read-only access \(viewer\)/)).toBeInTheDocument()
   })
 
-  it('lets a reviewer approve with a reason', async () => {
+  it('records an approval with the reason, the attempt and the revision the reviewer saw', async () => {
     const user = userEvent.setup()
     world.run = waitingRun()
     open('/runs/run_1', 'reviewer')
-    const controls = await screen.findByRole('region', { name: 'Run controls' })
-    await user.type(within(controls).getByLabelText('Reason'), 'Diff looks right')
-    await user.click(within(controls).getByRole('button', { name: 'Approve and continue' }))
+    await screen.findByRole('region', { name: 'Run controls' })
+    await user.type(reasonBox(), 'Diff looks right')
+    await user.click(screen.getByRole('button', { name: 'Approve and continue' }))
     await waitFor(() => expect(world.posts).toHaveLength(1))
-    expect(world.posts[0]).toEqual({
-      path: '/api/runs/run_1/review',
-      body: { stage: 'execute', decision: 'approved', note: 'Diff looks right' },
+    expect(world.posts[0].path).toBe('/api/runs/run_1/review')
+    expect(world.posts[0].body).toMatchObject({
+      stage: 'execute',
+      decision: 'approved',
+      note: 'Diff looks right',
+      attemptId: 'att_2',
+      expectedRevision: 4,
     })
+    expect(String((world.posts[0].body as { requestId: string }).requestId)).toMatch(/^ui-/)
+  })
+
+  it('will not send a decision without a reason', async () => {
+    const user = userEvent.setup()
+    world.run = waitingRun()
+    open('/runs/run_1', 'reviewer')
+    await screen.findByRole('region', { name: 'Run controls' })
+    await user.click(screen.getByRole('button', { name: 'Approve and continue' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/reason of at least 3 characters/)
+    expect(world.posts).toHaveLength(0)
+  })
+
+  it('lets a reviewer request a pause, but only an owner resume', async () => {
+    const user = userEvent.setup()
+    world.run = baseRun({
+      status: 'running',
+      endedAt: null,
+      control: { revision: 1, pause: 'none', requests: [] },
+    })
+    open('/runs/run_1', 'reviewer')
+    await screen.findByRole('region', { name: 'Run controls' })
+    await user.type(reasonBox(), 'Want to look at the output')
+    await user.click(screen.getByRole('button', { name: 'Pause at next boundary' }))
+    await waitFor(() => expect(world.posts).toHaveLength(1))
+    expect(world.posts[0]).toMatchObject({
+      path: '/api/runs/run_1/pause',
+      body: { reason: 'Want to look at the output', expectedRevision: 1 },
+    })
+    cleanup()
+
+    world.run = baseRun({
+      status: 'paused',
+      endedAt: null,
+      control: { revision: 2, pause: 'held', requests: [] },
+    })
+    open('/runs/run_1', 'reviewer')
+    expect(await screen.findByRole('button', { name: 'Resume' })).toBeDisabled()
+    expect(screen.getByText(/Paused at a safe boundary/)).toBeInTheDocument()
+    cleanup()
+
+    world.posts = []
+    open('/runs/run_1', 'owner')
+    await user.type(await screen.findByRole('textbox', { name: /Reason/ }), 'Output confirmed fine')
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(world.posts[0]?.path).toBe('/api/runs/run_1/resume'))
+  })
+
+  it('shows requests that are recorded but not yet in effect, and what the runtime did not confirm', async () => {
+    const request = (over: object) => ({
+      requestId: 'r',
+      action: 'pause',
+      actor: 'bob (reviewer)',
+      actorId: null,
+      actorRole: 'reviewer',
+      reason: 'Looking',
+      expectedRevision: null,
+      stage: null,
+      attemptId: null,
+      requestedAt: 'x',
+      acknowledgedAt: 'x',
+      completedAt: null,
+      status: 'acknowledged',
+      result: 'Pause requested. The operation already running will finish.',
+      revisionBefore: 1,
+      revisionAfter: 2,
+      fromStatus: 'running',
+      toStatus: 'pause_requested',
+      ...over,
+    })
+    world.run = baseRun({
+      status: 'pause_requested',
+      endedAt: null,
+      control: {
+        revision: 2,
+        pause: 'requested',
+        requests: [
+          request({}),
+          request({
+            requestId: 's',
+            action: 'stop',
+            status: 'completed',
+            result: 'Stopped.',
+            runtime: { acknowledged: false, unconfirmedSessions: ['ses_1'] },
+          }),
+        ],
+      } as Run['control'],
+    })
+    open('/runs/run_1', 'owner')
+    expect(
+      await screen.findByText(
+        /Pause requested. The operation already running will finish; nothing new starts/,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('recorded, not yet in effect')).toBeInTheDocument()
+    expect(screen.getByText(/did not confirm 1 session\(s\)/)).toBeInTheDocument()
+  })
+
+  it('explains a run held after a restart and what resuming will do', async () => {
+    world.run = baseRun({
+      status: 'recovery_required',
+      endedAt: null,
+      control: {
+        revision: 3,
+        pause: 'held',
+        requests: [],
+        recovery: { at: 'x', previousStatus: 'running', interruptedStages: ['execute'] },
+      },
+    })
+    open('/runs/run_1', 'owner')
+    expect(await screen.findByText(/restarted while this run was in flight/)).toBeInTheDocument()
+    expect(screen.getByText(/Interrupted stage\(s\): Execute/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Resume and re-run interrupted work' })).toBeEnabled()
+  })
+
+  it('offers repair authorization instead of plain approval when the binding requires it', async () => {
+    world.run = waitingRun({
+      escalation: { reason: 'repair_authorization', stage: 'execute', detail: 'npm test failed', at: 'x' },
+    })
+    open('/runs/run_1', 'reviewer')
+    await screen.findByRole('region', { name: 'Run controls' })
+    expect(screen.queryByRole('button', { name: 'Approve and continue' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Authorize repair attempt' })).toBeDisabled()
+    cleanup()
+    open('/runs/run_1', 'owner')
+    expect(await screen.findByRole('button', { name: 'Authorize repair attempt' })).toBeEnabled()
+  })
+
+  it('prevents a double click from sending two requests', async () => {
+    const user = userEvent.setup()
+    world.run = waitingRun()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    world.post = () => undefined
+    const original = globalThis.fetch
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (init?.method === 'POST') await gate
+        return (original as typeof fetch)(input, init)
+      }),
+    )
+    open('/runs/run_1', 'reviewer')
+    await screen.findByRole('region', { name: 'Run controls' })
+    await user.type(reasonBox(), 'Stopping it now')
+    const stop = screen.getByRole('button', { name: 'Stop run' })
+    await user.click(stop)
+    await user.click(stop)
+    release()
+    await waitFor(() => expect(world.posts.length).toBeGreaterThan(0))
+    expect(world.posts).toHaveLength(1)
+  })
+
+  it('shows a conflict clearly and offers to reload instead of retrying blindly', async () => {
+    const user = userEvent.setup()
+    world.run = waitingRun()
+    world.post = () =>
+      json(
+        {
+          error:
+            'This run changed since you loaded it (revision 5, you were looking at 4). Reload it and decide again.',
+          code: 'stale_revision',
+        },
+        409,
+      )
+    open('/runs/run_1', 'reviewer')
+    await screen.findByRole('region', { name: 'Run controls' })
+    await user.type(reasonBox(), 'Approving this one')
+    await user.click(screen.getByRole('button', { name: 'Approve and continue' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/revision 5, you were looking at 4/)
+    const before = world.requests.filter((r) => r === '/api/runs/run_1').length
+    await user.click(screen.getByRole('button', { name: 'Reload the run' }))
+    await waitFor(() =>
+      expect(world.requests.filter((r) => r === '/api/runs/run_1').length).toBeGreaterThan(before),
+    )
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('offers nothing to act on once the run has finished', async () => {

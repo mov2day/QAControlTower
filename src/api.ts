@@ -2,6 +2,7 @@ import type { AgentRulesCheck } from './lib/rules'
 import type {
   AgentConfig,
   AuditFilter,
+  ControlOutcome,
   AuditPage,
   AuditVerification,
   AuditVerificationReport,
@@ -113,6 +114,12 @@ export async function downloadFile(path: string, filename: string) {
   link.download = filename
   link.click()
   URL.revokeObjectURL(url)
+}
+
+export interface ControlRequestOptions {
+  requestId?: string
+  expectedRevision?: number
+  attemptId?: string
 }
 
 const query = (params: Record<string, string | number | boolean | undefined | null>) => {
@@ -257,10 +264,35 @@ export const api = {
 
   startRun: (bindingId: string, task: string) =>
     call<Run>('/api/runs', { method: 'POST', body: JSON.stringify({ bindingId, task }) }),
-  review: (runId: string, stage: Stage, decision: 'approved' | 'rejected', note: string) =>
-    call<Run>(`/api/runs/${runId}/review`, {
+  review: (
+    runId: string,
+    stage: Stage,
+    decision: 'approved' | 'rejected',
+    note: string,
+    options: ControlRequestOptions = {},
+  ) =>
+    call<ControlOutcome>(`/api/runs/${runId}/review`, {
       method: 'POST',
-      body: JSON.stringify({ stage, decision, note }),
+      body: JSON.stringify({ stage, decision, note, ...options }),
     }),
-  cancelRun: (runId: string) => call<Run>(`/api/runs/${runId}/cancel`, { method: 'POST' }),
+  pauseRun: (runId: string, reason: string, options: ControlRequestOptions = {}) =>
+    call<ControlOutcome>(`/api/runs/${runId}/pause`, {
+      method: 'POST',
+      body: JSON.stringify({ reason, ...options }),
+    }),
+  resumeRun: (runId: string, reason: string, options: ControlRequestOptions = {}) =>
+    call<ControlOutcome>(`/api/runs/${runId}/resume`, {
+      method: 'POST',
+      body: JSON.stringify({ reason, ...options }),
+    }),
+  authorizeRepair: (runId: string, reason: string, options: ControlRequestOptions = {}) =>
+    call<ControlOutcome>(`/api/runs/${runId}/repair`, {
+      method: 'POST',
+      body: JSON.stringify({ reason, ...options }),
+    }),
+  cancelRun: (runId: string, reason?: string, options: ControlRequestOptions = {}) =>
+    call<ControlOutcome>(`/api/runs/${runId}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ ...(reason ? { reason } : {}), ...options }),
+    }),
 }

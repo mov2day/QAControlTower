@@ -195,6 +195,10 @@ main > * {
 
 .badge.awaiting_review,
 .badge.running,
+.badge.pause_requested,
+.badge.paused,
+.badge.cancelling,
+.badge.recovery_required,
 .badge.warn {
   color: var(--warn);
   border-color: var(--warn);

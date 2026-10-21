@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '../api'
-import type { Run, Stage, StageRun } from '../types'
+import { isActiveRun, type Run, type Stage, type StageRun } from '../types'
 
 interface Props {
   run: Run
@@ -131,7 +131,7 @@ function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onRe
 
       {stage.status === 'awaiting_review' && (
         <div className="review-gate">
-          <label htmlFor={`note-${stage.stage}`}>Reviewer note</label>
+          <label htmlFor={`note-${stage.stage}`}>Reviewer reason (required)</label>
           <textarea
             id={`note-${stage.stage}`}
             rows={3}
@@ -140,10 +140,20 @@ function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onRe
             onChange={(event) => setNote(event.target.value)}
           />
           <div className="row">
-            <button type="button" className="primary" onClick={() => onReview(stage.stage, 'approved', note)}>
+            <button
+              type="button"
+              className="primary"
+              disabled={note.trim().length < 3}
+              onClick={() => onReview(stage.stage, 'approved', note.trim())}
+            >
               Approve and continue
             </button>
-            <button type="button" className="danger" onClick={() => onReview(stage.stage, 'rejected', note)}>
+            <button
+              type="button"
+              className="danger"
+              disabled={note.trim().length < 3}
+              onClick={() => onReview(stage.stage, 'rejected', note.trim())}
+            >
               Reject and stop
             </button>
           </div>
@@ -154,7 +164,7 @@ function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onRe
 }
 
 export function RunTimeline({ run, onReview, onCancel }: Props) {
-  const active = run.status === 'running' || run.status === 'awaiting_review'
+  const active = isActiveRun(run)
   const repairs = run.repairs ?? []
 
   return (
