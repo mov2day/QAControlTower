@@ -244,3 +244,9 @@ export const credentialBody = z.object({
   ttlMinutes: z.number().int().min(1).max(1440).default(60),
   reason: z.string().trim().min(8).max(2000),
 })
+
+export const retentionBody = z.object({
+  artifactDays: z.number().int().min(1).max(3650).nullable(),
+  traceDays: z.number().int().min(1).max(3650).nullable(),
+  reason: z.string('A reason is required.').trim().min(8, 'A reason of 8+ characters is required.').max(2000),
+})

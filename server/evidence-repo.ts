@@ -231,6 +231,15 @@ export class EvidenceRepository {
     )
   }
 
+  /** Whether any artifact row, whatever its state, names these bytes. */
+  anyReference(storageKey: string): boolean {
+    return (
+      Number(
+        this.db.prepare('SELECT COUNT(*) AS n FROM artifacts WHERE storage_key = ?').get(storageKey)?.n ?? 0,
+      ) > 0
+    )
+  }
+
   setAvailability(id: string, availability: ArtifactAvailability, expiredAt: string | null = null) {
     this.db
       .prepare('UPDATE artifacts SET availability = ?, expired_at = ? WHERE id = ?')

@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Binding, Run, StageRun, TowerState } from '../src/types.js'
 import { appendAudit } from './audit.js'
+import type { EvidenceBundleV2 } from './export-v2.js'
 import { createInspector } from './inspector.js'
 import { signPluginRequest } from './security.js'
 import { SqliteTowerStore } from './sqlite-store.js'
@@ -836,6 +837,73 @@ describe('test evidence API', () => {
       artifacts: { origin: string }[]
     }
     expect(artifacts.artifacts.some((a) => a.origin === 'inline')).toBe(true)
+  })
+})
+
+describe('evidence export v2 and retention', () => {
+  it('exports a verifiable record and logs the export after its own cutoff', async () => {
+    const res = await api('/api/runs/run_seed/evidence?version=2')
+    expect(res.status).toBe(200)
+    const bundle = (await res.json()) as EvidenceBundleV2
+    expect(bundle).toMatchObject({
+      schema: 2,
+      snapshot: { available: true },
+      retention: { auditDeletion: 'never' },
+    })
+    expect(bundle.auditChain.ok).toBe(true)
+    expect(bundle.attempts.map((a) => a.id)).toEqual(['att_1'])
+    const { verifyBundleV2 } = await import('./export-v2.js')
+    const check = await verifyBundleV2(bundle)
+    expect(check.digest.ok && check.chain.ok).toBe(true)
+
+    const logged = (await (await api('/api/audit?ruleId=EVIDENCE-EXPORTED&runId=run_seed')).json()) as {
+      events: { seq: number; detail: string; refs: string[] }[]
+    }
+    expect(logged.events[0].refs).toEqual([bundle.integrity.digest])
+    expect(logged.events[0].seq).toBeGreaterThan(bundle.cutoff.auditSeq!)
+    expect(bundle.audit.some((e) => e.id && e.seq === logged.events[0].seq)).toBe(false)
+
+    const download = await api('/api/runs/run_seed/evidence?version=2&download=1')
+    expect(download.headers.get('content-disposition')).toContain('run_seed-evidence-v2.json')
+    expect((await api('/api/runs/missing/evidence?version=2')).status).toBe(404)
+    expect(((await (await api('/api/runs/run_seed/evidence')).json()) as { schema: number }).schema).toBe(1)
+  })
+
+  it('changes retention only for an administrator, with a reason, and records it', async () => {
+    const owner = (
+      (await (
+        await api('/api/tokens', {
+          method: 'POST',
+          body: JSON.stringify({ name: 'ret-owner', role: 'owner' }),
+        })
+      ).json()) as { token: string }
+    ).token
+    const put = (body: unknown, token = ADMIN) =>
+      api('/api/retention', { method: 'PUT', token, body: JSON.stringify(body) })
+    expect(
+      ((await (await api('/api/retention', { token: owner })).json()) as { auditDeletion: string })
+        .auditDeletion,
+    ).toBe('never')
+    expect((await put({ artifactDays: 30, traceDays: null, reason: 'Keep a month' }, owner)).status).toBe(403)
+    expect((await put({ artifactDays: 30, traceDays: null })).status).toBe(400)
+    expect(
+      (await put({ artifactDays: 0, traceDays: null, reason: 'Zero days is not a policy' })).status,
+    ).toBe(400)
+    const ok = await put({ artifactDays: 30, traceDays: 90, reason: 'Retention agreed with security' })
+    expect(ok.status).toBe(200)
+    expect(
+      ((await ok.json()) as { policy: { artifactDays: number; updatedBy: string } }).policy,
+    ).toMatchObject({ artifactDays: 30, updatedBy: 'admin (env) (admin)' })
+    const audit = (await (await api('/api/audit?ruleId=RETENTION-POLICY')).json()) as {
+      events: { reason: string; detail: string }[]
+    }
+    expect(audit.events[0]).toMatchObject({ reason: 'Retention agreed with security' })
+    expect(audit.events[0].detail).toContain('30')
+    const artifacts = (await (await api('/api/runs/run_seed/artifacts')).json()) as {
+      artifacts: { retainUntil: string | null }[]
+    }
+    expect(artifacts.artifacts.every((a) => a.retainUntil !== null)).toBe(true)
+    await put({ artifactDays: null, traceDays: null, reason: 'Back to keeping everything' })
   })
 })
 

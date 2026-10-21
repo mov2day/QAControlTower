@@ -460,7 +460,13 @@ export class TraceRepository {
       producers.push({ producerId, received: seqs.length, gaps: unexplained, declaredLost })
     }
 
+    const boundary = this.db
+      .prepare('SELECT deleted, before, at FROM trace_retention WHERE run_id = ?')
+      .get(runId)
     return {
+      retention: boundary
+        ? { deleted: Number(boundary.deleted), before: String(boundary.before), at: String(boundary.at) }
+        : null,
       total: Number(totals?.n ?? 0),
       firstSeq: totals?.first === null || totals?.first === undefined ? null : Number(totals.first),
       lastSeq: totals?.last === null || totals?.last === undefined ? null : Number(totals.last),

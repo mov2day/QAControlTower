@@ -76,12 +76,14 @@ export interface IngestDeps {
   artifacts: ArtifactStore
   trace: TraceRepository
   evidenceRoots: string[]
+  /** When a new artifact should expire, from the retention policy in force. */
+  retainUntil?: (createdAt: string) => string | null
 }
 
 export class IngestionRejected extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 409 | 413 | 415 | 422 = 422,
+    readonly status: 400 | 409 | 413 | 415 | 422 | 507 = 422,
     readonly receipt: IngestionReceipt | null = null,
   ) {
     super(message)
@@ -177,11 +179,7 @@ export async function ingestReport(deps: IngestDeps, input: IngestInput): Promis
   } catch (error) {
     if (!(error instanceof ArtifactRejected)) throw error
     const receipt = await recordRejection(deps, input, payloadHash, key, error.message)
-    throw new IngestionRejected(
-      error.message,
-      error.status === 413 ? 413 : error.status === 415 ? 415 : 422,
-      receipt,
-    )
+    throw new IngestionRejected(error.message, error.status === 400 ? 422 : error.status, receipt)
   }
 
   const now = new Date()
@@ -480,6 +478,10 @@ async function prepareArtifacts(
     origin: ArtifactRecord['origin'],
     declaredHash?: string | null,
   ): Promise<ArtifactRecord & { storageKey: string }> => {
+    await deps.artifacts.ensureSpace(staged.size).catch(async (error) => {
+      await deps.artifacts.discard(staged)
+      throw error
+    })
     usedBytes += staged.size
     if (usedBytes > LIMITS.runArtifactBytes) {
       await deps.artifacts.discard(staged)
@@ -506,7 +508,7 @@ async function prepareArtifacts(
       availability: 'available',
       createdAt: now,
       createdBy: input.submitter.actor,
-      retainUntil: null,
+      retainUntil: deps.retainUntil?.(now) ?? null,
       expiredAt: null,
       storageKey: stored.storageKey,
     }
@@ -561,7 +563,7 @@ async function prepareArtifacts(
         }
       } catch (error) {
         // An attachment that cannot be kept is recorded as missing with the reason; the results still import.
-        if (error instanceof ArtifactRejected && error.status !== 413) {
+        if (error instanceof ArtifactRejected && error.status !== 413 && error.status !== 507) {
           notices.push(`Attachment "${ref.name}" was not kept: ${error.message}`)
           continue
         }

@@ -254,7 +254,7 @@ export function RunControls({ run, role, onChanged }: Props) {
       )}
 
       {recent.length > 0 && (
-        <details open={recent.some((request) => request.status === 'acknowledged')}>
+        <details open>
           <summary>Recent interventions (revision {control.revision})</summary>
           <ol className="control-log">
             {recent.map((request) => (

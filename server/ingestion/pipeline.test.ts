@@ -250,6 +250,21 @@ describe('rejecting a report', () => {
   })
 })
 
+describe('storage pressure', () => {
+  it('rejects the whole import with 507 instead of quietly dropping attachments', async () => {
+    const run = await withRun(baseRun())
+    deps.artifacts = new ArtifactStore(join(dir, 'full'), async () => 1024, 256 * 1024 * 1024)
+    const body = generic([{ name: 'a', status: 'passed', attachments: [{ name: 'note', path: 'p' }] }])
+    const manifestLocal = [{ path: 'p', localPath: 'x.png' }]
+    await mkdir(join(dir, 'evidence'), { recursive: true })
+    await writeFile(join(dir, 'evidence', 'x.png'), PNG)
+    await expect(submit(run, { body, manifest: manifestLocal })).rejects.toMatchObject({ status: 507 })
+    expect(evidence.allResultsForRun('run_1')).toEqual([])
+    expect(evidence.receiptsForRun('run_1')[0]).toMatchObject({ outcome: 'rejected' })
+    expect(evidence.receiptsForRun('run_1')[0].reason).toMatch(/nearly full/)
+  })
+})
+
 describe('governance', () => {
   it('never changes the run’s outcome, whatever the report says', async () => {
     const failed = await withRun(

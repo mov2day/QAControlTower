@@ -294,10 +294,12 @@ export const api = {
       method: 'POST',
       body: '{}',
     }),
-  downloadEvidence: (runId: string, format: 'json' | 'markdown') =>
+  downloadEvidence: (runId: string, format: 'json' | 'markdown' | 'v2') =>
     downloadFile(
-      `/api/runs/${runId}/evidence?download=1${format === 'markdown' ? '&format=markdown' : ''}`,
-      `${runId}-evidence.${format === 'markdown' ? 'md' : 'json'}`,
+      `/api/runs/${runId}/evidence?download=1${format === 'markdown' ? '&format=markdown' : format === 'v2' ? '&version=2' : ''}`,
+      format === 'v2'
+        ? `${runId}-evidence-v2.json`
+        : `${runId}-evidence.${format === 'markdown' ? 'md' : 'json'}`,
     ),
   me: () => call<Principal>('/api/me'),
   auditVerify: () => call<AuditVerification>('/api/audit/verify'),

@@ -258,3 +258,18 @@ MIGRATIONS.push({
     )`)
   },
 })
+
+MIGRATIONS.push({
+  version: 6,
+  name: 'trace-retention-boundaries',
+  up(db) {
+    // Where trace history was removed under a retention policy, so coverage never reads the gap as "nothing happened".
+    db.exec(`CREATE TABLE IF NOT EXISTS trace_retention (
+      run_id TEXT PRIMARY KEY,
+      deleted INTEGER NOT NULL,
+      before TEXT NOT NULL,
+      at TEXT NOT NULL
+    )`)
+    db.exec('CREATE INDEX IF NOT EXISTS trace_received ON trace_events(received_at)')
+  },
+})

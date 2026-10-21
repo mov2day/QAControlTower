@@ -1,6 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
-import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  statfs,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Readable } from 'node:stream'
 import { REDACTION_POLICY_VERSION, redactString } from './redact.js'
@@ -8,7 +19,7 @@ import { REDACTION_POLICY_VERSION, redactString } from './redact.js'
 export class ArtifactRejected extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 413 | 415 = 400,
+    readonly status: 400 | 413 | 415 | 507 = 400,
   ) {
     super(message)
     this.name = 'ArtifactRejected'
@@ -118,7 +129,67 @@ export interface StoredArtifact {
  * only moved into place after their size, hash and type have been checked.
  */
 export class ArtifactStore {
-  constructor(private readonly root: string) {}
+  constructor(
+    private readonly root: string,
+    /** Free bytes on the volume holding the store; injectable so storage pressure can be tested. */
+    private readonly freeBytes: () => Promise<number> = async () => {
+      await mkdir(root, { recursive: true })
+      const info = await statfs(root)
+      return Number(info.bavail) * Number(info.bsize)
+    },
+    /** Space that must stay free for the database and the rest of the system. */
+    private readonly reserveBytes = 256 * 1024 * 1024,
+  ) {}
+
+  /** Refuses new bytes when keeping them would eat into the reserve, rather than filling the disk. */
+  async ensureSpace(needed: number): Promise<void> {
+    const free = await this.freeBytes()
+    if (free - needed < this.reserveBytes) {
+      throw new ArtifactRejected(
+        `Storage is nearly full (${Math.round(free / 1024 / 1024)} MB free); the Tower keeps ${Math.round(this.reserveBytes / 1024 / 1024)} MB in reserve and will not store more evidence until space is freed.`,
+        507,
+      )
+    }
+  }
+
+  /** Removes quarantine leftovers and stored files nothing refers to, once they are old enough to be abandoned. */
+  async sweepOrphans(
+    isReferenced: (storageKey: string) => boolean,
+    now = new Date(),
+    graceMs = 60 * 60_000,
+  ): Promise<number> {
+    let removed = 0
+    const old = async (path: string) => now.getTime() - (await stat(path)).mtimeMs > graceMs
+    try {
+      for (const name of await readdir(this.quarantine)) {
+        const path = join(this.quarantine, name)
+        if (await old(path)) {
+          await rm(path, { force: true })
+          removed += 1
+        }
+      }
+    } catch {
+      // no quarantine folder yet
+    }
+    try {
+      for (const a of await readdir(this.root)) {
+        if (!/^[0-9a-f]{2}$/.test(a)) continue
+        for (const b of await readdir(join(this.root, a))) {
+          for (const key of await readdir(join(this.root, a, b))) {
+            if (!/^[0-9a-f]{64}$/.test(key)) continue
+            const path = join(this.root, a, b, key)
+            if (!isReferenced(key) && (await old(path))) {
+              await rm(path, { force: true })
+              removed += 1
+            }
+          }
+        }
+      }
+    } catch {
+      // nothing stored yet
+    }
+    return removed
+  }
 
   private get quarantine() {
     return join(this.root, '_quarantine')

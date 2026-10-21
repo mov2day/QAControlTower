@@ -209,6 +209,15 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
           <button type="button" onClick={() => void api.downloadEvidence(run.id, 'json')}>
             Evidence (.json)
           </button>
+          {detail.inspector && (
+            <button
+              type="button"
+              title="Full record with hashes, audit chain, coverage and artifact manifest"
+              onClick={() => void api.downloadEvidence(run.id, 'v2')}
+            >
+              Verifiable export (v2)
+            </button>
+          )}
         </div>
       </header>
 

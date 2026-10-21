@@ -85,6 +85,13 @@ export function CoveragePanel({ detail }: { detail: RunDetail }) {
           </ul>
         </div>
       )}
+      {coverage?.retention && (
+        <p className="banner warn" role="status">
+          {coverage.retention.deleted} trace event(s) were removed under the retention policy (events received
+          before {new Date(coverage.retention.before).toLocaleString()}). What happened in that period is no
+          longer visible here.
+        </p>
+      )}
       {(coverage?.unresolved ?? 0) > 0 && (
         <p className="hint">{coverage?.unresolved} event(s) could not be attributed to an attempt.</p>
       )}

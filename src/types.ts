@@ -620,6 +620,8 @@ export interface TowerState {
     repositoryRoots: string[]
     /** Organisation-wide emergency deny; while set, no governed agent may use any tool. */
     emergencyDeny?: { reason: string; at: string; by: string } | null
+    /** Artifact and trace retention. Audit history is never deleted automatically. */
+    retention?: RetentionPolicy | null
     orgPolicy?: OrgPolicy | null
     webhooks?: Webhook[]
     /** Hash of the org policy in force; a deployment made under a different one must be republished. */
@@ -900,6 +902,8 @@ export interface ProducerHealth {
 }
 
 export interface TraceCoverage {
+  /** Set when part of this run’s trace was removed under the retention policy. */
+  retention?: TraceRetentionBoundary | null
   total: number
   firstSeq: number | null
   lastSeq: number | null
@@ -1118,4 +1122,21 @@ export interface ProducerCredentialInfo {
   createdAt: string
   expiresAt: string
   revokedAt: string | null
+}
+
+export interface RetentionPolicy {
+  /** Days to keep artifact bytes; null keeps them until an administrator says otherwise. */
+  artifactDays: number | null
+  /** Days to keep a finished run’s trace events; null keeps them. */
+  traceDays: number | null
+  updatedAt: string
+  updatedBy: string
+  reason: string
+}
+
+export interface TraceRetentionBoundary {
+  deleted: number
+  /** Events received before this moment were removed. */
+  before: string
+  at: string
 }

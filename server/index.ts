@@ -72,6 +72,7 @@ import {
   reasonBody,
   reviewBody,
   controlBody,
+  retentionBody,
   ingestBody,
   credentialBody,
   stopBody,
@@ -90,9 +91,11 @@ import {
 } from './security.js'
 import { ArtifactRejected, ArtifactStore, deliveryOf, safeName } from './artifact-store.js'
 import { EvidenceRepository, type ProducerCredential } from './evidence-repo.js'
+import { buildEvidenceV2 } from './export-v2.js'
 import { buildFailures } from './failures.js'
 import { LIMITS, IngestionRejected, ingestReport, attemptIdsOf } from './ingestion/pipeline.js'
 import { createInspector } from './inspector.js'
+import { applyArtifactPolicy, retainUntilFor, sweepRetention } from './retention.js'
 import { SqliteTowerStore } from './sqlite-store.js'
 import { StorageError, Store, type StateStore } from './store.js'
 
@@ -423,6 +426,14 @@ async function renewPolicies(force = false) {
       console.error(`[tower] could not renew the policy for ${binding.repositoryName}:`, error)
     }
   }
+}
+if (kit && durable) {
+  const sweep = () =>
+    void sweepRetention({ db: durable.database, evidence: kit.repo, artifacts: kit.artifacts, store }).catch(
+      (error) => console.error('[tower] retention sweep failed:', error),
+    )
+  sweep()
+  setInterval(sweep, 60 * 60_000).unref()
 }
 await renewPolicies()
 setInterval(() => void renewPolicies(), 5 * 60_000).unref()
@@ -1428,6 +1439,46 @@ const server = createServer(async (req, res) => {
 
     const evidence = route('GET', /^\/api\/runs\/([^/]+)\/evidence$/, url, method)
     if (evidence) {
+      if (url.searchParams.get('version') === '2') {
+        if (!kit || !inspector) return send(res, 503, { error: 'Evidence export v2 needs the SQLite store.' })
+        const bundle = await buildEvidenceV2(
+          {
+            state: store.get(),
+            audit: inspector.audit,
+            trace: inspector.trace,
+            evidence: kit.repo,
+            artifacts: kit.artifacts,
+          },
+          evidence[1],
+        )
+        if (!bundle) return send(res, 404, { error: 'Run not found.' })
+        // The export is a fixed snapshot; recording that it was made comes after its cutoff.
+        await store.update((state) => {
+          appendAudit(state, {
+            actor,
+            actorId: principal.id,
+            actorRole: principal.role,
+            kind: 'system',
+            title: 'Evidence exported',
+            detail: `Version 2, digest ${bundle.integrity.digest.slice(0, 16)}, through audit #${bundle.cutoff.auditSeq ?? 'none'} and trace #${bundle.cutoff.traceSeq ?? 'none'}.`,
+            bindingId: bundle.run.bindingId,
+            runId: bundle.run.id,
+            stage: null,
+            policyVersion: bundle.run.policyVersion,
+            ruleId: 'EVIDENCE-EXPORTED',
+            refs: [bundle.integrity.digest],
+          })
+        })
+        return url.searchParams.has('download')
+          ? sendText(
+              res,
+              200,
+              'application/json',
+              JSON.stringify(bundle, null, 2),
+              `${bundle.run.id}-evidence-v2.json`,
+            )
+          : send(res, 200, bundle)
+      }
       const bundle = buildEvidence(store.get(), evidence[1])
       if (!bundle) return send(res, 404, { error: 'Run not found.' })
       const download = url.searchParams.has('download')
@@ -1527,7 +1578,12 @@ const server = createServer(async (req, res) => {
       const room = LIMITS.runArtifactBytes - kit.repo.runBytes(run.id)
       if (room <= 0) return send(res, 413, { error: 'This run has reached its artifact storage limit.' })
       try {
+        await kit.artifacts.ensureSpace(Number(req.headers['content-length']) || 0)
         const staged = await kit.artifacts.stage(req, Math.min(LIMITS.artifactBytes, room))
+        await kit.artifacts.ensureSpace(staged.size).catch(async (error) => {
+          await kit.artifacts.discard(staged)
+          throw error
+        })
         const stored = await kit.artifacts.commit(staged, {
           mime: String(req.headers['content-type'] ?? '') || null,
           sha256: declaredHash,
@@ -1549,7 +1605,7 @@ const server = createServer(async (req, res) => {
           availability: 'available' as const,
           createdAt: new Date().toISOString(),
           createdBy: actor,
-          retainUntil: null,
+          retainUntil: retainUntilFor(store.get().settings.retention, new Date().toISOString()),
           expiredAt: null,
           storageKey: stored.storageKey,
         }
@@ -1752,6 +1808,55 @@ const server = createServer(async (req, res) => {
       })
       kit.artifacts.open(record.storageKey).pipe(res)
       return
+    }
+
+    // --- retention: artifact and trace expiry; audit history is never deleted automatically -------------
+    if (route('GET', /^\/api\/retention$/, url, method)) {
+      return send(res, 200, {
+        policy: store.get().settings.retention ?? null,
+        auditDeletion: 'never',
+        note: 'Artifact bytes expire but their records stay as tombstones. A finished run’s trace is thinned only under an explicit policy, and the gap is shown in its coverage.',
+      })
+    }
+
+    if (route('PUT', /^\/api\/retention$/, url, method)) {
+      if (!kit) return send(res, 503, { error: 'Retention needs the SQLite store.' })
+      const body = parseBody(retentionBody, await readBody(req))
+      const policy = {
+        artifactDays: body.artifactDays,
+        traceDays: body.traceDays,
+        updatedAt: new Date().toISOString(),
+        updatedBy: actor,
+        reason: body.reason,
+      }
+      await store.commit(
+        (state) => {
+          const before = state.settings.retention ?? null
+          state.settings.retention = policy
+          appendAudit(state, {
+            actor,
+            actorId: principal.id,
+            actorRole: principal.role,
+            reason: body.reason,
+            kind: 'system',
+            title: 'Retention policy changed',
+            detail: `Artifacts: ${before?.artifactDays ?? 'kept'} → ${policy.artifactDays ?? 'kept'} day(s). Trace: ${before?.traceDays ?? 'kept'} → ${policy.traceDays ?? 'kept'} day(s).`,
+            bindingId: null,
+            runId: null,
+            stage: null,
+            policyVersion: null,
+            ruleId: 'RETENTION-POLICY',
+          })
+        },
+        () => applyArtifactPolicy(durable!.database, policy),
+      )
+      const swept = await sweepRetention({
+        db: durable!.database,
+        evidence: kit.repo,
+        artifacts: kit.artifacts,
+        store,
+      })
+      return send(res, 200, { policy, swept })
     }
 
     // --- operator controls: every one is reasoned, idempotent and revision-checked ---------------------
