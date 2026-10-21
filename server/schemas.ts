@@ -214,3 +214,33 @@ export const rulesCheckBody = z.object({
 export const patternCountsBody = z.object({
   patterns: z.array(z.string().max(500)).max(200),
 })
+
+const manifestEntry = z.object({
+  path: z.string().min(1).max(1000),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-fA-F]{64}$/)
+    .optional(),
+  artifactId: z.string().max(100).optional(),
+  localPath: z.string().max(1000).optional(),
+})
+
+/** A report submission: the report itself plus the manifest that ties its attachment paths to stored bytes. */
+export const ingestBody = z.object({
+  format: z.enum(['generic', 'junit', 'playwright']),
+  attemptId: z.string().max(100).optional(),
+  /** An object for the JSON formats, the XML text for JUnit. */
+  report: z.union([z.string().max(25_000_000), z.record(z.string(), z.unknown())]),
+  manifest: z.array(manifestEntry).max(5000).default([]),
+  idempotencyKey: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{7,99}$/)
+    .optional(),
+})
+
+export const credentialBody = z.object({
+  label: z.string().trim().min(2).max(60),
+  attemptId: z.string().max(100).optional(),
+  ttlMinutes: z.number().int().min(1).max(1440).default(60),
+  reason: z.string().trim().min(8).max(2000),
+})

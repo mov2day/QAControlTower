@@ -72,6 +72,8 @@ import {
   reasonBody,
   reviewBody,
   controlBody,
+  ingestBody,
+  credentialBody,
   stopBody,
   revokeBody,
   SKILL_ID,
@@ -86,6 +88,10 @@ import {
   verifyPluginRequest,
   type Principal,
 } from './security.js'
+import { ArtifactRejected, ArtifactStore, deliveryOf, safeName } from './artifact-store.js'
+import { EvidenceRepository, type ProducerCredential } from './evidence-repo.js'
+import { buildFailures } from './failures.js'
+import { LIMITS, IngestionRejected, ingestReport, attemptIdsOf } from './ingestion/pipeline.js'
 import { createInspector } from './inspector.js'
 import { SqliteTowerStore } from './sqlite-store.js'
 import { StorageError, Store, type StateStore } from './store.js'
@@ -98,6 +104,7 @@ const csv = (value: string | undefined) =>
     ?.split(',')
     .map((entry) => entry.trim())
     .filter(Boolean) ?? []
+const csvPaths = (value: string | undefined) => value?.split(delimiter).filter(Boolean) ?? []
 const allowed = allowedRequestOrigins(
   PORT,
   csv(process.env.CT_ALLOWED_HOSTS),
@@ -168,17 +175,29 @@ const auth = new AuthStore(join(dirname(DATA_FILE), 'auth.json'), process.env.CT
 // Per port: only this Tower's successor may reap its servers, never a sibling Tower.
 const registry = new ProcessRegistry(join(dirname(DATA_FILE), `opencode-processes.${PORT}.json`))
 const pool = new InstancePool(registry)
+const artifactAccess = new Map<string, number>()
 const durable = baseStore instanceof SqliteTowerStore ? baseStore : null
 const inspector = durable ? createInspector(durable.database) : null
 const auditRepo = inspector?.audit ?? null
+const kit =
+  durable && inspector
+    ? {
+        repo: new EvidenceRepository(durable.database),
+        artifacts: new ArtifactStore(join(dirname(DATA_FILE), 'artifacts')),
+        roots: csvPaths(process.env.CT_EVIDENCE_ROOTS),
+      }
+    : null
 const orchestrator = new Orchestrator(store, pool, inspector)
 
-const readRaw = (req: IncomingMessage) =>
+const readRaw = (req: IncomingMessage, limit = 5_000_000) =>
   new Promise<string>((resolve, reject) => {
     let raw = ''
     req.on('data', (chunk) => {
       raw += chunk
-      if (raw.length > 5_000_000) reject(new BadRequest('Request body too large.'))
+      if (raw.length > limit) {
+        reject(new BadRequest('Request body too large.'))
+        req.destroy()
+      }
     })
     req.on('end', () => resolve(raw))
     req.on('error', reject)
@@ -454,15 +473,28 @@ const server = createServer(async (req, res) => {
 
   try {
     let principal: Principal = { id: 'plugin', name: 'plugin', role: 'viewer' }
+    let producer: ProducerCredential | null = null
     if (!url.pathname.startsWith('/api/plugin/')) {
-      const found = auth.authenticate(bearerToken(req.headers.authorization))
-      if (!found) return send(res, 401, { error: 'Authentication required.' })
-      if (!can(found.role, requiredPermission(method, url.pathname))) {
-        return send(res, 403, { error: `Your role (${found.role}) cannot do that.` })
+      const bearer = bearerToken(req.headers.authorization)
+      if (bearer?.startsWith('ctp_')) {
+        // A producer credential can submit evidence for exactly one run (and attempt), and nothing else.
+        const submit = /^\/api\/runs\/([^/]+)\/(ingestions|artifacts)$/.exec(url.pathname)
+        producer = kit ? kit.repo.authenticate(bearer) : null
+        if (!producer) return send(res, 401, { error: 'Authentication required.' })
+        if (method !== 'POST' || !submit || submit[1] !== producer.runId) {
+          return send(res, 403, { error: 'This credential can only submit evidence for its own run.' })
+        }
+        principal = { id: producer.id, name: `producer ${producer.label}`, role: 'viewer' }
+      } else {
+        const found = auth.authenticate(bearer)
+        if (!found) return send(res, 401, { error: 'Authentication required.' })
+        if (!can(found.role, requiredPermission(method, url.pathname))) {
+          return send(res, 403, { error: `Your role (${found.role}) cannot do that.` })
+        }
+        principal = found
       }
-      principal = found
     }
-    const actor = `${principal.name} (${principal.role})`
+    const actor = producer ? principal.name : `${principal.name} (${principal.role})`
     const who: Actor = { id: principal.id, label: actor }
 
     if (route('GET', /^\/api\/state$/, url, method)) {
@@ -1418,6 +1450,308 @@ const server = createServer(async (req, res) => {
         )
       }
       return send(res, 200, bundle)
+    }
+
+    // --- test evidence: import, upload, read ---------------------------------------------------
+    const needEvidence = () =>
+      evidence
+        ? null
+        : send(res, 503, { error: 'Test evidence needs the SQLite store; run `pnpm migrate:sqlite`.' })
+    const runOf = (id: string) => store.get().runs.find((entry) => entry.id === id)
+
+    const importRun = route('POST', /^\/api\/runs\/([^/]+)\/ingestions$/, url, method)
+    if (importRun) {
+      if (!kit || !inspector) return needEvidence()
+      const run = runOf(importRun[1])
+      if (!run) return send(res, 404, { error: 'Run not found.' })
+      const body = parseBody(ingestBody, parseJson(await readRaw(req, LIMITS.reportBytes + 1_000_000)))
+      let attemptId = body.attemptId ?? null
+      if (producer?.attemptId) {
+        if (attemptId && attemptId !== producer.attemptId)
+          return send(res, 403, { error: 'This credential is limited to another attempt.' })
+        attemptId = producer.attemptId
+      }
+      const text = typeof body.report === 'string' ? body.report : JSON.stringify(body.report)
+      try {
+        const outcome = await ingestReport(
+          {
+            store,
+            evidence: kit.repo,
+            artifacts: kit.artifacts,
+            trace: inspector.trace,
+            evidenceRoots: kit.roots,
+          },
+          {
+            run,
+            format: body.format,
+            body: text,
+            attemptId,
+            manifest: body.manifest,
+            idempotencyKey:
+              body.idempotencyKey ??
+              (typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : null),
+            submitter: producer
+              ? { kind: 'producer', id: producer.id, name: producer.label, role: null, actor }
+              : { kind: 'manual', id: principal.id, name: principal.name, role: principal.role, actor },
+          },
+        )
+        return send(res, outcome.replay ? 200 : 201, outcome)
+      } catch (error) {
+        if (error instanceof IngestionRejected)
+          return send(res, error.status, { error: error.message, receipt: error.receipt })
+        throw error
+      }
+    }
+
+    const uploadArtifact = route('POST', /^\/api\/runs\/([^/]+)\/artifacts$/, url, method)
+    if (uploadArtifact) {
+      if (!kit) return needEvidence()
+      const run = runOf(uploadArtifact[1])
+      if (!run) return send(res, 404, { error: 'Run not found.' })
+      let attemptId = url.searchParams.get('attemptId')
+      if (producer?.attemptId) {
+        if (attemptId && attemptId !== producer.attemptId)
+          return send(res, 403, { error: 'This credential is limited to another attempt.' })
+        attemptId = producer.attemptId
+      }
+      if (attemptId && !attemptIdsOf(run).has(attemptId))
+        return send(res, 400, { error: 'That attempt does not belong to this run.' })
+      const name = safeName(
+        url.searchParams.get('name') ?? String(req.headers['x-artifact-name'] ?? ''),
+        'artifact',
+      )
+      const declaredHash =
+        (url.searchParams.get('sha256') ?? String(req.headers['x-artifact-sha256'] ?? '')) || null
+      if (declaredHash && !/^[0-9a-fA-F]{64}$/.test(declaredHash))
+        return send(res, 400, { error: 'sha256 must be 64 hex characters.' })
+      const room = LIMITS.runArtifactBytes - kit.repo.runBytes(run.id)
+      if (room <= 0) return send(res, 413, { error: 'This run has reached its artifact storage limit.' })
+      try {
+        const staged = await kit.artifacts.stage(req, Math.min(LIMITS.artifactBytes, room))
+        const stored = await kit.artifacts.commit(staged, {
+          mime: String(req.headers['content-type'] ?? '') || null,
+          sha256: declaredHash,
+        })
+        const record = {
+          id: `art_${randomUUID().slice(0, 12)}`,
+          bindingId: run.bindingId,
+          runId: run.id,
+          attemptId,
+          executionId: null,
+          testResultId: null,
+          name,
+          mime: stored.mime,
+          size: stored.size,
+          sha256: stored.sha256,
+          originalSha256: stored.originalSha256,
+          origin: 'upload' as const,
+          redaction: stored.redaction,
+          availability: 'available' as const,
+          createdAt: new Date().toISOString(),
+          createdBy: actor,
+          retainUntil: null,
+          expiredAt: null,
+          storageKey: stored.storageKey,
+        }
+        await store.commit(
+          (state) => {
+            appendAudit(state, {
+              actor,
+              actorId: principal.id,
+              actorRole: producer ? undefined : principal.role,
+              kind: 'system',
+              title: 'Artifact uploaded',
+              detail: `${name} (${stored.mime}, ${stored.size} bytes)${stored.redaction.applied ? `, ${stored.redaction.markers} value(s) redacted` : ''}`,
+              bindingId: run.bindingId,
+              runId: run.id,
+              stage: null,
+              policyVersion: run.policyVersion,
+              ruleId: 'ARTIFACT-UPLOADED',
+              refs: [record.id],
+              attemptId: attemptId ?? undefined,
+            })
+          },
+          () => kit.repo.insertArtifact(record),
+        )
+        const { storageKey: _key, ...visible } = record
+        return send(res, 201, visible)
+      } catch (error) {
+        if (error instanceof ArtifactRejected) return send(res, error.status, { error: error.message })
+        throw error
+      }
+    }
+
+    const credentialCreate = route('POST', /^\/api\/runs\/([^/]+)\/ingestion-credentials$/, url, method)
+    if (credentialCreate) {
+      if (!kit) return needEvidence()
+      const run = runOf(credentialCreate[1])
+      if (!run) return send(res, 404, { error: 'Run not found.' })
+      const body = parseBody(credentialBody, await readBody(req))
+      if (body.attemptId && !attemptIdsOf(run).has(body.attemptId))
+        return send(res, 400, { error: 'That attempt does not belong to this run.' })
+      const created = kit.repo.createCredential({
+        label: body.label,
+        bindingId: run.bindingId,
+        runId: run.id,
+        attemptId: body.attemptId ?? null,
+        createdBy: actor,
+        ttlMinutes: body.ttlMinutes,
+      })
+      await store.update((state) => {
+        appendAudit(state, {
+          actor,
+          actorId: principal.id,
+          actorRole: principal.role,
+          reason: body.reason,
+          kind: 'system',
+          title: 'Evidence credential issued',
+          detail: `${body.label}: limited to run ${run.id}${body.attemptId ? ` attempt ${body.attemptId}` : ''}, expires ${created.credential.expiresAt}`,
+          bindingId: run.bindingId,
+          runId: run.id,
+          stage: null,
+          policyVersion: run.policyVersion,
+          ruleId: 'EVIDENCE-CREDENTIAL',
+          refs: [created.credential.id],
+        })
+      })
+      // The token is shown exactly once.
+      return send(res, 201, { ...created.credential, token: created.token })
+    }
+
+    const credentialList = route('GET', /^\/api\/runs\/([^/]+)\/ingestion-credentials$/, url, method)
+    if (credentialList) {
+      if (!kit) return needEvidence()
+      return send(res, 200, { credentials: kit.repo.credentialsForRun(credentialList[1]) })
+    }
+
+    const credentialRevoke = route(
+      'DELETE',
+      /^\/api\/runs\/([^/]+)\/ingestion-credentials\/([^/]+)$/,
+      url,
+      method,
+    )
+    if (credentialRevoke) {
+      if (!kit) return needEvidence()
+      if (!kit.repo.revokeCredential(credentialRevoke[2], credentialRevoke[1]))
+        return send(res, 404, { error: 'No active credential with that id on this run.' })
+      return send(res, 200, { revoked: credentialRevoke[2] })
+    }
+
+    const testList = route('GET', /^\/api\/runs\/([^/]+)\/tests$/, url, method)
+    if (testList) {
+      if (!kit) return needEvidence()
+      if (!runOf(testList[1])) return send(res, 404, { error: 'Run not found.' })
+      const status = url.searchParams.get('status') as never
+      const page = kit.repo.resultsForRun(
+        testList[1],
+        {
+          attemptId: url.searchParams.get('attemptId') ?? undefined,
+          status: status ?? undefined,
+          text: url.searchParams.get('q') ?? undefined,
+          failingOnly: url.searchParams.get('failing') === '1',
+        },
+        pageParam(url, 'limit', 200, 500),
+        url.searchParams.has('after') ? pageParam(url, 'after', -1, Number.MAX_SAFE_INTEGER) : -1,
+        url.searchParams.get('executionId') ?? undefined,
+      )
+      return send(res, 200, { executions: kit.repo.executionsForRun(testList[1]), ...page })
+    }
+
+    const failureList = route('GET', /^\/api\/runs\/([^/]+)\/failures$/, url, method)
+    if (failureList) {
+      if (!kit || !inspector) return needEvidence()
+      const run = runOf(failureList[1])
+      if (!run) return send(res, 404, { error: 'Run not found.' })
+      const failures = buildFailures({
+        run,
+        stored: kit.repo.failuresForRun(run.id),
+        results: kit.repo.allResultsForRun(run.id),
+        receipts: kit.repo.receiptsForRun(run.id),
+        coverage: inspector.trace.coverage(run.id),
+      })
+      const reach: Record<string, { runs: number; occurrences: number }> = {}
+      for (const failure of failures)
+        reach[failure.fingerprint] ??= kit.repo.fingerprintReach(run.bindingId, failure.fingerprint)
+      return send(res, 200, { failures, reach })
+    }
+
+    const artifactList = route('GET', /^\/api\/runs\/([^/]+)\/artifacts$/, url, method)
+    if (artifactList) {
+      if (!kit) return needEvidence()
+      if (!runOf(artifactList[1])) return send(res, 404, { error: 'Run not found.' })
+      const records = kit.repo.artifactsForRun(artifactList[1])
+      // Integrity is re-checked against the bytes on disk, so a changed or missing file is visible here.
+      const checked = await Promise.all(
+        records.map(async (record) => ({
+          ...record,
+          integrity:
+            record.availability === 'available'
+              ? (await kit.artifacts.verify(record.sha256))
+                ? 'intact'
+                : 'mismatch'
+              : 'not_kept',
+        })),
+      )
+      return send(res, 200, { artifacts: checked })
+    }
+
+    const receiptList = route('GET', /^\/api\/runs\/([^/]+)\/ingestions$/, url, method)
+    if (receiptList) {
+      if (!kit) return needEvidence()
+      if (!runOf(receiptList[1])) return send(res, 404, { error: 'Run not found.' })
+      return send(res, 200, { receipts: kit.repo.receiptsForRun(receiptList[1]) })
+    }
+
+    const artifactContent = route('GET', /^\/api\/artifacts\/([^/]+)\/content$/, url, method)
+    if (artifactContent) {
+      if (!kit) return needEvidence()
+      const record = kit.repo.artifact(artifactContent[1])
+      if (!record) return send(res, 404, { error: 'Artifact not found.' })
+      if (record.availability !== 'available') {
+        return send(res, 410, {
+          error: `This artifact is ${record.availability}: its metadata is kept, its content is not.`,
+        })
+      }
+      if (!(await kit.artifacts.verify(record.storageKey))) {
+        return send(res, 409, {
+          error: 'The stored bytes no longer match their recorded hash, so they are not served.',
+        })
+      }
+      const delivery = deliveryOf(record.mime)
+      const attachment = !delivery.inline || url.searchParams.get('download') === '1'
+      const key = `${principal.id}:${record.id}`
+      const last = artifactAccess.get(key) ?? 0
+      if (Date.now() - last > 10 * 60_000) {
+        artifactAccess.set(key, Date.now())
+        await store.update((state) => {
+          appendAudit(state, {
+            actor,
+            actorId: principal.id,
+            actorRole: principal.role,
+            kind: 'system',
+            title: attachment ? 'Artifact downloaded' : 'Artifact viewed',
+            detail: `${record.name} (${record.mime}, ${record.size} bytes)`,
+            bindingId: record.bindingId,
+            runId: record.runId,
+            stage: null,
+            policyVersion: null,
+            ruleId: 'ARTIFACT-ACCESS',
+            refs: [record.id],
+          })
+        })
+      }
+      res.writeHead(200, {
+        'content-type': delivery.contentType,
+        'content-length': String(record.size),
+        'content-disposition': `${attachment ? 'attachment' : 'inline'}; filename="${record.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(record.name)}`,
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox",
+        'cross-origin-resource-policy': 'same-origin',
+        'cache-control': 'private, no-store',
+        'x-artifact-sha256': record.sha256,
+      })
+      kit.artifacts.open(record.storageKey).pipe(res)
+      return
     }
 
     // --- operator controls: every one is reasoned, idempotent and revision-checked ---------------------

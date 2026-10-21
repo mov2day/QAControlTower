@@ -536,6 +536,309 @@ describe('operator controls', () => {
   })
 })
 
+describe('test evidence API', () => {
+  const tokenOf = async (role: string) =>
+    (
+      (await (
+        await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name: `ev-${role}`, role }) })
+      ).json()) as { token: string }
+    ).token
+  const PNG = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(40, 3),
+  ])
+  const report = (tests: unknown[]) => ({ schema: 1, framework: 'runner', tests })
+  const importReport = (runId: string, body: unknown, token = ADMIN, headers: Record<string, string> = {}) =>
+    fetch(`${base}/api/runs/${runId}/ingestions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...headers },
+      body: JSON.stringify(body),
+    })
+  const upload = (runId: string, bytes: Buffer | string, type: string, query = '', token = ADMIN) =>
+    fetch(`${base}/api/runs/${runId}/artifacts?name=shot.png${query}`, {
+      method: 'POST',
+      headers: { 'content-type': type, authorization: `Bearer ${token}` },
+      body: bytes,
+    })
+
+  it('imports a report, lists tests, failures and receipts, and leaves the run’s outcome alone', async () => {
+    const before = ((await (await api('/api/runs/run_seed')).json()) as { run: Run }).run.status
+    const res = await importReport('run_seed', {
+      format: 'generic',
+      attemptId: 'att_2',
+      report: report([
+        { suite: 'cart', name: 'adds', status: 'passed' },
+        { suite: 'cart', name: 'discount', status: 'failed', error: { message: 'expect(90).toBe(95)' } },
+      ]),
+    })
+    expect(res.status).toBe(201)
+    const outcome = (await res.json()) as {
+      receipt: { outcome: string; accepted: number }
+      execution: { counts: { failed: number } }
+    }
+    expect(outcome.receipt).toMatchObject({ outcome: 'accepted', accepted: 2 })
+    expect(outcome.execution.counts.failed).toBe(1)
+
+    const tests = (await (await api('/api/runs/run_seed/tests?failing=1')).json()) as {
+      results: { name: string; attemptId: string }[]
+      executions: unknown[]
+    }
+    expect(tests.results.map((t) => t.name)).toEqual(['discount'])
+    expect(tests.results[0].attemptId).toBe('att_2')
+
+    const failures = (await (await api('/api/runs/run_seed/failures')).json()) as {
+      failures: { category: string; source: string; resolution: string }[]
+      reach: Record<string, unknown>
+    }
+    expect(failures.failures.find((f) => f.source === 'test')).toMatchObject({
+      category: 'test_assertion',
+      resolution: 'open',
+    })
+    expect(Object.keys(failures.reach).length).toBeGreaterThan(0)
+
+    const receipts = (await (await api('/api/runs/run_seed/ingestions')).json()) as { receipts: unknown[] }
+    expect(receipts.receipts.length).toBeGreaterThan(0)
+    expect(((await (await api('/api/runs/run_seed')).json()) as { run: Run }).run.status).toBe(before)
+    const audit = (await (await api('/api/audit?runId=run_seed&ruleId=EVIDENCE-IMPORTED')).json()) as {
+      events: { actorRole: string }[]
+    }
+    expect(audit.events[0].actorRole).toBe('admin')
+  })
+
+  it('replays an identical import and refuses a reused key with different content', async () => {
+    const body = {
+      format: 'generic',
+      attemptId: 'att_2',
+      report: report([{ name: 'replayed', status: 'passed' }]),
+    }
+    const first = await importReport('run_seed', body, ADMIN, { 'idempotency-key': 'import-key-001' })
+    expect(first.status).toBe(201)
+    const again = await importReport('run_seed', body, ADMIN, { 'idempotency-key': 'import-key-001' })
+    expect(again.status).toBe(200)
+    expect(((await again.json()) as { replay: boolean }).replay).toBe(true)
+    const conflict = await importReport(
+      'run_seed',
+      { ...body, report: report([{ name: 'different', status: 'passed' }]) },
+      ADMIN,
+      { 'idempotency-key': 'import-key-001' },
+    )
+    expect(conflict.status).toBe(409)
+  })
+
+  it('records a rejection as a receipt and answers 422', async () => {
+    const res = await importReport('run_seed', {
+      format: 'junit',
+      report: '<!DOCTYPE a [<!ENTITY x "y">]><testsuite/>',
+    })
+    expect(res.status).toBe(422)
+    const body = (await res.json()) as { error: string; receipt: { outcome: string } }
+    expect(body.error).toMatch(/DOCTYPE/)
+    expect(body.receipt.outcome).toBe('rejected')
+    const failures = (await (await api('/api/runs/run_seed/failures')).json()) as {
+      failures: { category: string }[]
+    }
+    expect(failures.failures.some((f) => f.category === 'evidence_ingestion')).toBe(true)
+    expect((await importReport('run_seed', { format: 'nope', report: {} })).status).toBe(400)
+    expect((await importReport('missing', { format: 'generic', report: report([]) })).status).toBe(404)
+    expect(
+      (await importReport('run_seed', { format: 'generic', attemptId: 'att_other', report: report([]) }))
+        .status,
+    ).toBe(400)
+  })
+
+  it('limits who can import, and gives viewers and reviewers only the reading side', async () => {
+    const viewer = await tokenOf('viewer')
+    const reviewer = await tokenOf('reviewer')
+    const body = { format: 'generic', report: report([]) }
+    expect((await importReport('run_seed', body, viewer)).status).toBe(403)
+    expect((await importReport('run_seed', body, reviewer)).status).toBe(403)
+    expect((await upload('run_seed', PNG, 'image/png', '', reviewer)).status).toBe(403)
+    expect((await api('/api/runs/run_seed/tests', { token: viewer })).status).toBe(200)
+    expect((await api('/api/runs/run_seed/failures', { token: viewer })).status).toBe(200)
+  })
+
+  it('stores an upload and serves it with defensive headers, recording the access', async () => {
+    const res = await upload('run_seed', PNG, 'image/png', '&attemptId=att_2')
+    expect(res.status).toBe(201)
+    const artifact = (await res.json()) as {
+      id: string
+      mime: string
+      sha256: string
+      name: string
+      storageKey?: string
+    }
+    expect(artifact).toMatchObject({ mime: 'image/png', name: 'shot.png' })
+    expect(artifact.storageKey).toBeUndefined()
+
+    const content = await api(`/api/artifacts/${artifact.id}/content`)
+    expect(content.status).toBe(200)
+    expect(content.headers.get('content-type')).toBe('image/png')
+    expect(content.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(content.headers.get('content-security-policy')).toContain("default-src 'none'")
+    expect(content.headers.get('content-disposition')).toMatch(/^inline;/)
+    expect(Buffer.from(await content.arrayBuffer()).equals(PNG)).toBe(true)
+    expect((await api(`/api/artifacts/${artifact.id}/content`, { token: null })).status).toBe(401)
+
+    const download = await api(`/api/artifacts/${artifact.id}/content?download=1`)
+    expect(download.headers.get('content-disposition')).toMatch(/^attachment;/)
+    const audit = (await (await api('/api/audit?ruleId=ARTIFACT-ACCESS')).json()) as { total: number }
+    expect(audit.total).toBeGreaterThan(0)
+    const list = (await (await api('/api/runs/run_seed/artifacts')).json()) as {
+      artifacts: { id: string; integrity: string }[]
+    }
+    expect(list.artifacts.find((a) => a.id === artifact.id)!.integrity).toBe('intact')
+  })
+
+  it('never renders uploaded HTML or scripts as page content', async () => {
+    const res = await upload('run_seed', '<html><script>alert(1)</script></html>', 'text/html')
+    expect(res.status).toBe(201)
+    const { id } = (await res.json()) as { id: string }
+    const content = await api(`/api/artifacts/${id}/content`)
+    expect(content.headers.get('content-type')).toBe('application/octet-stream')
+    expect(content.headers.get('content-disposition')).toMatch(/^attachment;/)
+    expect((await upload('run_seed', '<svg onload=alert(1)/>', 'image/svg+xml')).status).toBe(415)
+  })
+
+  it('rejects a mismatched hash, a contradicting type and an unknown attempt', async () => {
+    expect((await upload('run_seed', PNG, 'image/png', `&sha256=${'f'.repeat(64)}`)).status).toBe(400)
+    expect((await upload('run_seed', PNG, 'image/jpeg')).status).toBe(415)
+    expect((await upload('run_seed', PNG, 'image/png', '&attemptId=att_other')).status).toBe(400)
+    expect((await upload('missing', PNG, 'image/png')).status).toBe(404)
+  })
+
+  it('redacts secrets in uploaded text and reports the stored hash separately', async () => {
+    const res = await upload('run_seed', 'ok\nexport API_TOKEN=abcdef123456\n', 'text/plain')
+    const artifact = (await res.json()) as {
+      id: string
+      redaction: { applied: boolean; markers: number }
+      sha256: string
+      originalSha256: string
+    }
+    expect(artifact.redaction).toMatchObject({ applied: true })
+    expect(artifact.sha256).not.toBe(artifact.originalSha256)
+    const text = await (await api(`/api/artifacts/${artifact.id}/content`)).text()
+    expect(text).not.toContain('abcdef123456')
+  })
+
+  it('detects an artifact changed on disk and refuses to serve it', async () => {
+    const { id, sha256 } = (await (
+      await upload('run_seed', Buffer.concat([PNG, Buffer.from('unique-tamper-target')]), 'image/png')
+    ).json()) as { id: string; sha256: string }
+    const { writeFile } = await import('node:fs/promises')
+    await writeFile(join(dataDir, 'artifacts', sha256.slice(0, 2), sha256.slice(2, 4), sha256), 'altered')
+    const content = await api(`/api/artifacts/${id}/content`)
+    expect(content.status).toBe(409)
+    expect(((await content.json()) as { error: string }).error).toMatch(/no longer match/)
+    const list = (await (await api('/api/runs/run_seed/artifacts')).json()) as {
+      artifacts: { id: string; integrity: string }[]
+    }
+    expect(list.artifacts.find((a) => a.id === id)!.integrity).toBe('mismatch')
+  })
+
+  it('lets a scoped producer submit only for its own run and attempt, until revoked or expired', async () => {
+    const owner = await tokenOf('owner')
+    const asOwner = await fetch(`${base}/api/runs/run_seed/ingestion-credentials`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${owner}` },
+      body: JSON.stringify({
+        label: 'ci',
+        attemptId: 'att_2',
+        ttlMinutes: 30,
+        reason: 'CI uploads for this run',
+      }),
+    })
+    expect(asOwner.status).toBe(201)
+    const issued = (await asOwner.json()) as { id: string; token: string }
+    expect(issued.token).toMatch(/^ctp_/)
+
+    const ok = await importReport(
+      'run_seed',
+      { format: 'generic', report: report([{ name: 'from ci', status: 'passed' }]) },
+      issued.token,
+    )
+    expect(ok.status).toBe(201)
+    const accepted = (await ok.json()) as {
+      execution: { attemptId: string; source: string; importedBy: string }
+    }
+    expect(accepted.execution).toMatchObject({
+      attemptId: 'att_2',
+      source: 'producer',
+      importedBy: 'producer ci',
+    })
+
+    expect(
+      (
+        await importReport(
+          'run_seed',
+          { format: 'generic', attemptId: 'att_1', report: report([]) },
+          issued.token,
+        )
+      ).status,
+    ).toBe(403)
+    expect(
+      (await importReport('run_legacy', { format: 'generic', report: report([]) }, issued.token)).status,
+    ).toBe(403)
+    expect((await upload('run_seed', PNG, 'image/png', '', issued.token)).status).toBe(201)
+    expect((await api('/api/state', { token: issued.token })).status).toBe(403)
+    expect((await api('/api/runs/run_seed/tests', { token: issued.token })).status).toBe(403)
+    expect(
+      (await api('/api/runs/run_seed/pause', { method: 'POST', token: issued.token, body: '{}' })).status,
+    ).toBe(403)
+    expect(
+      (await importReport('run_seed', { format: 'generic', report: report([]) }, 'ctp_forged')).status,
+    ).toBe(401)
+
+    const viewer = await tokenOf('viewer')
+    expect(
+      (
+        await fetch(`${base}/api/runs/run_seed/ingestion-credentials`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${viewer}` },
+          body: '{}',
+        })
+      ).status,
+    ).toBe(403)
+    const revoke = await api(`/api/runs/run_seed/ingestion-credentials/${issued.id}`, { method: 'DELETE' })
+    expect(revoke.status).toBe(200)
+    expect(
+      (await importReport('run_seed', { format: 'generic', report: report([]) }, issued.token)).status,
+    ).toBe(401)
+    const audit = (await (await api('/api/audit?ruleId=EVIDENCE-CREDENTIAL')).json()) as {
+      events: { reason: string }[]
+    }
+    expect(audit.events[0].reason).toBe('CI uploads for this run')
+  })
+
+  it('ingests a JUnit report and a real Playwright report', async () => {
+    const { readFile } = await import('node:fs/promises')
+    const playwright = JSON.parse(
+      await readFile(join(import.meta.dirname, 'ingestion', 'fixtures', 'playwright-1.63.json'), 'utf8'),
+    )
+    const pw = await importReport('run_seed', {
+      format: 'playwright',
+      attemptId: 'att_2',
+      report: playwright,
+    })
+    expect(pw.status).toBe(201)
+    const junit = await importReport('run_seed', {
+      format: 'junit',
+      attemptId: 'att_1',
+      report: await readFile(join(import.meta.dirname, 'ingestion', 'fixtures', 'junit-basic.xml'), 'utf8'),
+    })
+    expect(junit.status).toBe(201)
+    const tests = (await (await api('/api/runs/run_seed/tests?limit=500')).json()) as {
+      results: { name: string }[]
+      executions: { format: string }[]
+    }
+    expect(tests.executions.map((e) => e.format)).toEqual(expect.arrayContaining(['playwright', 'junit']))
+    expect(tests.results.length).toBeGreaterThan(30)
+    const artifacts = (await (await api('/api/runs/run_seed/artifacts')).json()) as {
+      artifacts: { origin: string }[]
+    }
+    expect(artifacts.artifacts.some((a) => a.origin === 'inline')).toBe(true)
+  })
+})
+
 describe('audit queries', () => {
   it('filters server-side, pages by cursor and verifies a requested range', async () => {
     const byActor = (await (await api('/api/audit?actor=alice')).json()) as {
