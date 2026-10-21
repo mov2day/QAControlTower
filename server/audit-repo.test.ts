@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import type { Run, TowerState } from '../src/types.js'
 import { AUDIT_CAP, appendAudit } from './audit.js'
 import { AuditRepository } from './audit-repo.js'
+import { MIGRATIONS } from './migrations.js'
 import { SqliteTowerStore } from './sqlite-store.js'
 import { StorageError } from './store.js'
 
@@ -223,11 +224,11 @@ describe('migrations', () => {
     old.close()
 
     const store = new SqliteTowerStore(file, seed)
-    expect(store.migration.applied).toEqual([
-      '2:audit-append-only-queryable',
-      '3:session-links',
-      '4:trace-events',
-    ])
+    expect(store.migration.applied).toEqual(
+      MIGRATIONS.filter((migration) => migration.version > 1).map(
+        (migration) => `${migration.version}:${migration.name}`,
+      ),
+    )
     expect(store.migration.backup && existsSync(store.migration.backup)).toBe(true)
     const state = await store.load()
     expect(state.settings.repositoryRoots).toEqual(['/old'])
