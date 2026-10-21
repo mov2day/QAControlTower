@@ -197,6 +197,38 @@ describe('Orchestrator pipeline', () => {
     expect(prompts[2].text).toContain('Repair attempt 1')
   })
 
+  it('captures a snapshot at start and keeps every superseded attempt', async () => {
+    const { pool } = fakePool({
+      reply: (agent, _t, call) => `${agent} output ${call}`,
+      commands: (agent, call) =>
+        agent === 'executer' ? [{ command: 'npm test', exit: call === 1 ? 1 : 0 }] : [],
+    })
+    const binding = await seed(
+      newBinding(['implement', 'execute'], {
+        lastDeployment: {
+          compilerVersion: 4,
+          deployedAt: 'then',
+          instructions: [{ agentId: 'implementer', hash: 'a'.repeat(64) }],
+          skills: [],
+          verification: { ok: true },
+        } as unknown as Binding['lastDeployment'],
+      }),
+    )
+    const run = await new Orchestrator(store, pool).startRun(binding, 'fix it')
+    const done = await settle(run.id)
+
+    expect(done.snapshot).toMatchObject({ schema: 1, policyVersion: 1, compilerVersion: 4, deployedAt: 'then' })
+    expect(done.snapshot?.hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(done.attempts?.map((a) => `${a.stage.stage}#${a.ordinal}:${a.cause}`)).toEqual([
+      'implement#1:initial',
+      'execute#1:initial',
+    ])
+    expect(done.attempts?.[0].stage.output).toBe('implementer output 1')
+    expect(done.attempts?.[1].stage.commands[0]).toMatchObject({ command: 'npm test', exit: 1 })
+    expect(done.attempts?.[0].previousAttemptId).toBeNull()
+    expect(done.stages[0].output).toBe('implementer output 2')
+  })
+
   it('escalates to a human when the repair budget is spent', async () => {
     const { pool } = fakePool({
       reply: () => 'ok',
@@ -264,6 +296,9 @@ describe('Orchestrator pipeline', () => {
     expect(done.status).toBe('passed')
     expect(done.stages[0].autoReviews?.map((r) => r.verdict)).toEqual(['revise', 'pass'])
     expect(prompts.filter((p) => p.agent === 'research')[1].text).toContain('Independent review feedback')
+    expect(done.attempts).toHaveLength(1)
+    expect(done.attempts?.[0]).toMatchObject({ cause: 'initial', ordinal: 1 })
+    expect(done.attempts?.[0].stage.output).toBe('research v1')
   })
 
   it('escalates when automated review is enabled but the reviewer has no model', async () => {

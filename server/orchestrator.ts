@@ -12,7 +12,9 @@ import type {
 import { appendAudit, type AuditInput } from './audit.js'
 import { StageReviewer } from './stage-review.js'
 import {
+  archiveAttempt,
   assessExecution,
+  buildRunSnapshot,
   composeStagePrompt,
   freshStage,
   planTextOf,
@@ -87,6 +89,8 @@ export class Orchestrator {
       task,
       status: 'running',
       stages,
+      snapshot: buildRunSnapshot(binding),
+      attempts: [],
       repairs: [],
       escalation: null,
       startedAt: new Date().toISOString(),
@@ -263,6 +267,7 @@ export class Orchestrator {
         implementDiff: implement?.diff ?? '',
         implementReview: implement?.review ?? null,
       })
+      for (const name of ['implement', 'execute'] as const) archiveAttempt(target, name, 'repair')
       target.stages = target.stages.map((entry) =>
         entry.stage === 'implement' || entry.stage === 'execute' ? freshStage(entry) : entry,
       )

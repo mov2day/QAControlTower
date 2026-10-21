@@ -10,7 +10,7 @@ import {
 } from './auto-review.js'
 import { REVIEWER_ID } from './catalog.js'
 import { textOf, type InstancePool } from './opencode-server.js'
-import { freshStage, missingInRepo, planTextOf, STAGE_TITLES, type SessionOwner } from './run-logic.js'
+import { archiveAttempt, freshStage, missingInRepo, planTextOf, STAGE_TITLES, type SessionOwner } from './run-logic.js'
 import type { StateStore } from './store.js'
 
 /** What the reviewer needs from the orchestrator that owns the run. */
@@ -144,6 +144,7 @@ export class StageReviewer {
     await this.host.store.update((state) => {
       const target = state.runs.find((entry) => entry.id === runId)
       if (!target) return
+      if (action === 'rework') archiveAttempt(target, stage, 'review_revision')
       target.stages = target.stages.map((entry) => {
         if (entry.stage !== stage) return entry
         const reviews = [...(entry.autoReviews ?? []), record]

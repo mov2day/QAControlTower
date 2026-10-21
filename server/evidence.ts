@@ -1,4 +1,4 @@
-import type { AuditEvent, Binding, Run, TowerState } from '../src/types.js'
+import type { AuditEvent, Run, StageAttempt, TowerState } from '../src/types.js'
 import { verifyAuditChain } from './audit.js'
 import { canonicalJson, sha256 } from './hash.js'
 
@@ -10,6 +10,9 @@ export interface EvidenceBundle {
     repositoryPath: string
   }
   policy: {
+    /** False for runs recorded before snapshots existed; the fields below are then unknown, not current. */
+    snapshotAvailable: boolean
+    snapshotHash: string | null
     bindingId: string
     version: number
     compilerVersion: number | null
@@ -21,6 +24,8 @@ export interface EvidenceBundle {
     verificationOk: boolean | null
   }
   stages: Run['stages']
+  /** Superseded stage attempts (repairs, review revisions), oldest first. */
+  attempts: StageAttempt[]
   /** Audit events for this run, oldest first. */
   audit: AuditEvent[]
   auditChainIntact: boolean
@@ -32,8 +37,8 @@ export interface EvidenceBundle {
 export function buildEvidence(state: TowerState, runId: string, now = new Date()): EvidenceBundle | null {
   const run = state.runs.find((entry) => entry.id === runId)
   if (!run) return null
-  const binding: Binding | undefined = state.bindings.find((entry) => entry.id === run.bindingId)
-  const deployment = binding?.lastDeployment ?? null
+  // Historical provenance comes from the run's own snapshot; the binding's latest deployment may differ.
+  const snapshot = run.snapshot ?? null
 
   const body = {
     schema: 1 as const,
@@ -50,15 +55,18 @@ export function buildEvidence(state: TowerState, runId: string, now = new Date()
       repositoryPath: run.repositoryPath,
     },
     policy: {
+      snapshotAvailable: snapshot !== null,
+      snapshotHash: snapshot?.hash ?? null,
       bindingId: run.bindingId,
       version: run.policyVersion,
-      compilerVersion: deployment?.compilerVersion ?? null,
-      deployedAt: deployment?.deployedAt ?? null,
-      instructions: deployment?.instructions ?? [],
-      skills: deployment?.skills ?? [],
-      verificationOk: deployment?.verification.ok ?? null,
+      compilerVersion: snapshot?.compilerVersion ?? null,
+      deployedAt: snapshot?.deployedAt ?? null,
+      instructions: snapshot?.instructions ?? [],
+      skills: snapshot?.skills ?? [],
+      verificationOk: snapshot?.verificationOk ?? null,
     },
     stages: run.stages,
+    attempts: run.attempts ?? [],
     audit: state.audit.filter((event) => event.runId === runId).reverse(),
     auditChainIntact: verifyAuditChain(state.audit).ok,
   }
@@ -82,6 +90,9 @@ export function evidenceMarkdown(bundle: EvidenceBundle): string {
     `- Task: ${run.task}`,
     `- Status: **${run.status}**${run.escalation ? ` (escalated: ${run.escalation.reason} at ${run.escalation.stage})` : ''}`,
     `- Started: ${run.startedAt}   Ended: ${run.endedAt ?? 'still running'}`,
+    ...(policy.snapshotAvailable
+      ? []
+      : ['- Run snapshot unavailable: this run predates snapshots, so deployment details are unknown.']),
     `- Policy: v${policy.version}, compiler ${policy.compilerVersion ?? 'unknown'}, deployed ${policy.deployedAt ?? 'unknown'}, verification ${policy.verificationOk === null ? 'unknown' : policy.verificationOk ? 'ok' : 'FAILED'}`,
     `- Skills mounted: ${policy.skills.map((skill) => `${skill.id} (${skill.hash.slice(0, 12)})`).join(', ') || 'none'}`,
     `- Instructions: ${policy.instructions.map((entry) => `${entry.agentId} ${entry.hash.slice(0, 12)}`).join(', ') || 'none recorded'}`,
@@ -89,8 +100,15 @@ export function evidenceMarkdown(bundle: EvidenceBundle): string {
     `- Bundle integrity: sha256 ${bundle.integrity.digest}`,
     '',
   ]
-  for (const stage of bundle.stages) {
-    lines.push(`## ${stage.stage} (${stage.agentId}) — ${stage.status}`, '')
+  const sections = [
+    ...bundle.attempts.map((attempt) => ({
+      stage: attempt.stage,
+      title: `${attempt.stage.stage} attempt ${attempt.ordinal} (${attempt.cause}, superseded by ${attempt.supersededBy.replace(/_/g, ' ')})`,
+    })),
+    ...bundle.stages.map((stage) => ({ stage, title: stage.stage })),
+  ]
+  for (const { stage, title } of sections) {
+    lines.push(`## ${title} (${stage.agentId}) — ${stage.status}`, '')
     if (stage.error) lines.push(`Error: ${stage.error}`, '')
     lines.push(`Output:${fence(stage.output)}`)
     lines.push(`Changed files: ${(stage.changedFiles ?? []).join(', ') || 'none'}`, '')

@@ -451,6 +451,42 @@ export interface StageRun {
   error: string | null
 }
 
+/** What a run was governed by, captured when it started. Never recomputed from current settings. */
+export interface RunSnapshot {
+  schema: 1
+  /** SHA-256 over every other field except `capturedAt`. */
+  hash: string
+  capturedAt: string
+  bindingId: string
+  policyVersion: number
+  compilerVersion: number | null
+  deployedAt: string | null
+  instructions: { agentId: string; hash: string }[]
+  skills: { id: string; hash: string }[]
+  verificationOk: boolean | null
+  orgPolicyHash: string
+  configHash: string | null
+  defaultModel: string | null
+  agents: { id: string; model: string | null }[]
+  pipeline: StageGate[]
+  budgets: Budgets
+}
+
+export type AttemptCause = 'initial' | 'repair' | 'review_revision'
+
+/** A stage execution that was superseded by a later one; kept whole so reviewers see every try. */
+export interface StageAttempt {
+  id: string
+  stage: StageRun
+  /** 1-based, per stage. */
+  ordinal: number
+  cause: AttemptCause
+  previousAttemptId: string | null
+  /** Why this attempt was replaced. */
+  supersededBy: Exclude<AttemptCause, 'initial'>
+  archivedAt: string
+}
+
 export interface Run {
   id: string
   bindingId: string
@@ -460,6 +496,10 @@ export interface Run {
   task: string
   status: RunStatus
   stages: StageRun[]
+  /** Absent on runs recorded before snapshots existed; those show provenance as unavailable. */
+  snapshot?: RunSnapshot
+  /** Superseded stage attempts, oldest first. The current attempt is in `stages`. */
+  attempts?: StageAttempt[]
   repairs: RepairRecord[]
   escalation: Escalation | null
   startedAt: string

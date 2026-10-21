@@ -1,6 +1,18 @@
 import { access } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
-import type { CommandRecord, EscalationReason, Run, Stage, StageRun } from '../src/types.js'
+import { randomUUID } from 'node:crypto'
+import type {
+  AttemptCause,
+  Binding,
+  CommandRecord,
+  EscalationReason,
+  Run,
+  RunSnapshot,
+  Stage,
+  StageAttempt,
+  StageRun,
+} from '../src/types.js'
+import { canonicalJson, sha256 } from './hash.js'
 
 /** Pure pieces of the run pipeline: verdicts, prompts and stage resets, with no I/O beyond file existence. */
 
@@ -50,6 +62,49 @@ export function assessExecution(
       ? `Still failing after ${repairsUsed} of ${maxRepairs} repair attempt(s): ${summary}.`
       : `Failing with no Implement stage enabled to repair it: ${summary}.`,
   }
+}
+
+/** Captures the governing configuration of a binding as it stands now. Contains no secrets. */
+export function buildRunSnapshot(binding: Binding, now = new Date()): RunSnapshot {
+  const deployment = binding.lastDeployment
+  const body = {
+    schema: 1 as const,
+    bindingId: binding.id,
+    policyVersion: binding.policyVersion,
+    compilerVersion: deployment?.compilerVersion ?? null,
+    deployedAt: deployment?.deployedAt ?? null,
+    instructions: structuredClone(deployment?.instructions ?? []),
+    skills: structuredClone(deployment?.skills ?? []),
+    verificationOk: deployment?.verification.ok ?? null,
+    orgPolicyHash: deployment?.orgPolicyHash ?? '',
+    configHash: deployment?.configHash ?? null,
+    defaultModel: binding.defaultModel,
+    agents: binding.agents.map((agent) => ({ id: agent.id, model: agent.model ?? null })),
+    pipeline: structuredClone(binding.pipeline),
+    budgets: structuredClone(binding.budgets),
+  }
+  return { ...body, capturedAt: now.toISOString(), hash: sha256(canonicalJson(body)) }
+}
+
+/**
+ * Preserves the current attempt of a stage before it is reset, so a repair or review revision
+ * never destroys the output, commands, reviews or diff of the attempt it replaces.
+ */
+export function archiveAttempt(run: Run, stage: Stage, supersededBy: Exclude<AttemptCause, 'initial'>): void {
+  const current = run.stages.find((entry) => entry.stage === stage)
+  if (!current) return
+  const attempts = (run.attempts ??= [])
+  const previous = attempts.filter((entry) => entry.stage.stage === stage).at(-1) ?? null
+  const attempt: StageAttempt = {
+    id: `att_${randomUUID().slice(0, 10)}`,
+    stage: structuredClone(current),
+    ordinal: (previous?.ordinal ?? 0) + 1,
+    cause: previous?.supersededBy ?? 'initial',
+    previousAttemptId: previous?.id ?? null,
+    supersededBy,
+    archivedAt: new Date().toISOString(),
+  }
+  attempts.push(attempt)
 }
 
 export const freshStage = (stage: StageRun): StageRun => ({
