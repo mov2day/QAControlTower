@@ -795,3 +795,74 @@ export interface AuditVerificationReport {
   head: AuditCheckpoint | null
   total: number
 }
+
+// --- Run Inspector: trace queries ---------------------------------------------
+
+export interface TraceFilter {
+  attemptId?: string
+  category?: TraceCategory
+  status?: TraceStatus
+  agentId?: string
+  tool?: string
+  sessionId?: string
+  from?: string
+  to?: string
+  text?: string
+  /** Failed, denied, interrupted, non-zero exit, or capture problems. */
+  attention?: boolean
+}
+
+export interface TracePage {
+  events: TraceEvent[]
+  /** `seq` of the last event returned; pass as `after` for the next page. */
+  nextAfter: number | null
+  hasMore: boolean
+}
+
+export interface ProducerHealth {
+  producerId: string
+  received: number
+  lastReceivedAt: string
+  lastProducerSeq: number | null
+  declaredLostRanges: number
+  unexplainedGaps: number
+}
+
+export interface TraceCoverage {
+  total: number
+  firstSeq: number | null
+  lastSeq: number | null
+  byCategory: Record<string, number>
+  /** Permitted calls with a request but no recorded completion. */
+  incompleteCalls: { callId: string; tool: string | null; target: string | null; sessionId: string | null }[]
+  unresolved: number
+  producers: {
+    producerId: string
+    received: number
+    /** Missing producer sequence numbers between the first and last received, not explained by the producer. */
+    gaps: { from: number; to: number }[]
+    declaredLost: { from: number; to: number; reason: string }[]
+  }[]
+  /** Statements about what these numbers cannot prove. */
+  caveats: string[]
+}
+
+export interface RunDetail {
+  run: Run
+  /** False when the Tower runs on the JSON store and cannot capture traces. */
+  inspector: boolean
+  events: number | null
+  coverage: TraceCoverage | null
+  storage: { durable: boolean; degraded: boolean; lastError: string | null; lastErrorAt: string | null }
+}
+
+export interface RunSnapshotResponse {
+  available: boolean
+  snapshot?: RunSnapshot
+  reason?: string
+}
+
+export interface RunAttemptsResponse {
+  attempts: StageAttempt[]
+  current: StageRun[]
+}

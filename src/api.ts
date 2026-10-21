@@ -1,7 +1,17 @@
 import type { AgentRulesCheck } from './lib/rules'
 import type {
   AgentConfig,
+  AuditFilter,
+  AuditPage,
   AuditVerification,
+  AuditVerificationReport,
+  RunAttemptsResponse,
+  RunDetail,
+  RunSnapshotResponse,
+  TraceCoverage,
+  TraceEvent,
+  TraceFilter,
+  TracePage,
   DirectoryListing,
   Binding,
   GovernanceTemplate,
@@ -105,7 +115,33 @@ export async function downloadFile(path: string, filename: string) {
   URL.revokeObjectURL(url)
 }
 
+const query = (params: Record<string, string | number | boolean | undefined | null>) => {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === '' || value === false) continue
+    search.set(key, value === true ? '1' : String(value))
+  }
+  const text = search.toString()
+  return text ? `?${text}` : ''
+}
+
 export const api = {
+  run: (runId: string) => call<RunDetail>(`/api/runs/${encodeURIComponent(runId)}`),
+  runSnapshot: (runId: string) =>
+    call<RunSnapshotResponse>(`/api/runs/${encodeURIComponent(runId)}/snapshot`),
+  runAttempts: (runId: string) =>
+    call<RunAttemptsResponse>(`/api/runs/${encodeURIComponent(runId)}/attempts`),
+  runCoverage: (runId: string) => call<TraceCoverage>(`/api/runs/${encodeURIComponent(runId)}/coverage`),
+  runEvents: (runId: string, filter: TraceFilter = {}, after = 0, limit = 100) =>
+    call<TracePage>(
+      `/api/runs/${encodeURIComponent(runId)}/events${query({ ...filter, after: after || undefined, limit })}`,
+    ),
+  runEvent: (runId: string, eventId: string) =>
+    call<TraceEvent>(`/api/runs/${encodeURIComponent(runId)}/events/${encodeURIComponent(eventId)}`),
+  auditSearch: (filter: AuditFilter = {}, cursor: number | null = null, limit = 50) =>
+    call<AuditPage>(`/api/audit${query({ ...filter, cursor: cursor ?? undefined, limit })}`),
+  auditVerifyRange: (range: { fromSeq?: number; toSeq?: number } = {}) =>
+    call<AuditVerificationReport>(`/api/audit/verify${query(range)}`),
   rulesCheck: (bindingId: string, agentId: string, authority: AgentConfig['authority']) =>
     call<AgentRulesCheck>(`/api/bindings/${bindingId}/rules-check`, {
       method: 'POST',

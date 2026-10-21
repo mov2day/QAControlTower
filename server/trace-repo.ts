@@ -1,6 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { TraceCategory, TraceEvent, TraceSource, TraceStatus } from '../src/types.js'
+import type {
+  ProducerHealth,
+  TraceCategory,
+  TraceCoverage,
+  TraceEvent,
+  TraceFilter,
+  TracePage,
+  TraceSource,
+  TraceStatus,
+} from '../src/types.js'
+
+export type { ProducerHealth, TraceCoverage, TraceFilter, TracePage }
 import { REDACTION_POLICY_VERSION, redactPayload, redactString } from './redact.js'
 import type { SessionLinks } from './session-links.js'
 import { MAX_PAYLOAD_BYTES, traceContentHash, type TraceBatch, type TraceEventInput } from './trace-events.js'
@@ -18,55 +29,6 @@ export interface IngestResult {
   receipts: EventReceipt[]
   /** Events refused because their session belongs to another binding. */
   crossBinding: number
-}
-
-export interface TraceFilter {
-  attemptId?: string
-  category?: TraceCategory
-  status?: TraceStatus
-  agentId?: string
-  tool?: string
-  sessionId?: string
-  from?: string
-  to?: string
-  text?: string
-  /** Failed, denied, interrupted, non-zero exit, or capture problems. */
-  attention?: boolean
-}
-
-export interface TracePage {
-  events: TraceEvent[]
-  /** `seq` of the last event returned; pass as `after` for the next page. */
-  nextAfter: number | null
-  hasMore: boolean
-}
-
-export interface ProducerHealth {
-  producerId: string
-  received: number
-  lastReceivedAt: string
-  lastProducerSeq: number | null
-  declaredLostRanges: number
-  unexplainedGaps: number
-}
-
-export interface TraceCoverage {
-  total: number
-  firstSeq: number | null
-  lastSeq: number | null
-  byCategory: Record<string, number>
-  /** Permitted calls with a request but no recorded completion. */
-  incompleteCalls: { callId: string; tool: string | null; target: string | null; sessionId: string | null }[]
-  unresolved: number
-  producers: {
-    producerId: string
-    received: number
-    /** Missing producer sequence numbers between the first and last received, not explained by the producer. */
-    gaps: { from: number; to: number }[]
-    declaredLost: { from: number; to: number; reason: string }[]
-  }[]
-  /** Statements about what these numbers cannot prove. */
-  caveats: string[]
 }
 
 const ATTENTION =
@@ -348,7 +310,11 @@ export class TraceRepository {
       clauses.push(`${column} = ?`)
       params.push(value)
     }
-    eq('attempt_id', filter.attemptId)
+    if (filter.attemptId) {
+      const ids = filter.attemptId.split(',').filter(Boolean).slice(0, 50)
+      clauses.push(`attempt_id IN (${ids.map(() => '?').join(',')})`)
+      params.push(...ids)
+    }
     eq('category', filter.category)
     eq('status', filter.status)
     eq('agent_id', filter.agentId)

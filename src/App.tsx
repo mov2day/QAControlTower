@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { BrowserRouter, Link, Route, Routes, useParams } from 'react-router'
 import { api, setToken } from './api'
 import { AuditFeed } from './components/AuditFeed'
+import { AuditPage } from './components/AuditPage'
+import { RunInspector } from './components/inspector/RunInspector'
 import { Dashboard } from './components/Dashboard'
 import { RolloutPanel } from './components/RolloutPanel'
 import { BindingPage } from './components/BindingPage'
@@ -74,6 +76,11 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
         <main>
           <Routes>
             <Route path="/bindings/:bindingId" element={<BindingRoute tower={tower} role={me.role} />} />
+            <Route
+              path="/runs/:runId"
+              element={<RunInspector role={me.role} onChanged={tower.refresh} onSignOut={onSignOut} />}
+            />
+            <Route path="/audit" element={<AuditPage bindings={tower.state.bindings} />} />
             <Route
               path="*"
               element={

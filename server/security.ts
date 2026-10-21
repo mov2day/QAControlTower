@@ -5,44 +5,9 @@ import { dirname } from 'node:path'
 export const ROLES = ['viewer', 'reviewer', 'owner', 'admin'] as const
 export type Role = (typeof ROLES)[number]
 
-export type Permission =
-  | 'read'
-  | 'bindings:write'
-  | 'publish'
-  | 'revoke'
-  | 'run:start'
-  | 'run:review'
-  | 'run:cancel'
-  | 'instruction:approve'
-  | 'admin'
-
-const GRANTS: Record<Role, Permission[]> = {
-  viewer: ['read'],
-  reviewer: ['read', 'run:review', 'run:cancel', 'instruction:approve'],
-  owner: [
-    'read',
-    'bindings:write',
-    'publish',
-    'revoke',
-    'run:start',
-    'run:review',
-    'run:cancel',
-    'instruction:approve',
-  ],
-  admin: [
-    'read',
-    'bindings:write',
-    'publish',
-    'revoke',
-    'run:start',
-    'run:review',
-    'run:cancel',
-    'instruction:approve',
-    'admin',
-  ],
-}
-
-export const can = (role: Role, permission: Permission) => GRANTS[role].includes(permission)
+export type { Permission } from '../src/lib/permissions.js'
+export { can } from '../src/lib/permissions.js'
+import type { Permission } from '../src/lib/permissions.js'
 
 /** Maps an API call to the permission it needs. Anything unrecognised needs admin. */
 export function requiredPermission(method: string, pathname: string): Permission {

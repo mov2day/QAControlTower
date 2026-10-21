@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 import type { Tower } from '../hooks/useTower'
 import type { Principal } from '../types'
 import { AccessPanel } from './AccessPanel'
@@ -70,6 +71,9 @@ export function AuditFeed({ tower, me }: { tower: Tower; me: Principal }) {
       {auditTotal !== undefined && auditTotal > 60 && (
         <p className="hint">Showing the latest 60 of {auditTotal} events.</p>
       )}
+      <p className="hint">
+        <Link to="/audit">Search the full audit log</Link>
+      </p>
     </aside>
   )
 }

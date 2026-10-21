@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { api } from '../api'
 import type { Run, Stage, StageRun } from '../types'
 
@@ -167,6 +168,9 @@ export function RunTimeline({ run, onReview, onCancel }: Props) {
         </div>
         <div className="row">
           <span className={`badge ${run.status}`}>{run.status.replace(/_/g, ' ')}</span>
+          <Link className="button" to={`/runs/${run.id}`}>
+            Inspect run
+          </Link>
           <button type="button" onClick={() => void api.downloadEvidence(run.id, 'markdown')}>
             Evidence (.md)
           </button>
