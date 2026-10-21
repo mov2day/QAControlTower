@@ -111,7 +111,14 @@ agent. Tower-owned skills are copied into the repository on publish.
 
 - **Evidence per run** (`Evidence` buttons, `GET /api/runs/:id/evidence`): stages, diffs, commands with
   exit codes, denials, reviews, the policy version and the hashes of the instructions and skills that
-  were mounted, plus an integrity digest.
+  were mounted, plus an integrity digest. Each run records the configuration it started under, and a
+  repair or review revision keeps the attempt it replaces.
+- **Run Inspector** (`/runs/:id`, `/audit`): a correlated, redacted trace of every governed run (tool
+  requests, policy decisions with the rule and policy hash, completions, delegations), a searchable
+  durable audit log, operator controls (pause at a safe boundary, resume, authorize a repair, stop, with
+  reasons, revisions and idempotent requests), imported test evidence (JUnit, Playwright, generic JSON)
+  with screenshots and traces, failure categories that do not overstate cause, retention, and a
+  verifiable export. See [docs/run-inspector.md](docs/run-inspector.md).
 - **Versioned instructions**: every edit is a hashed revision with a diff; optional four-eyes approval
   before publishing. A skill whose content changed since publish blocks runs until republished.
 - **Signed, expiring policy** in each repository, renewed by the Tower. Choose fail closed or a short
@@ -144,9 +151,11 @@ The Tower governs agents, so its own API is authenticated:
   in `.opencode/control-tower/secret.json` (git-ignored and denied to every agent's read tools).
   Unsigned or mis-signed events are rejected, so evidence cannot be forged over HTTP.
   Republish after upgrading so repositories receive their secret.
-- **Audit.** Each event records who acted and is hash-chained to the previous one.
-  `GET /api/audit/verify` (and the Access panel) reports whether the stored log was edited,
-  truncated in the middle, or had events inserted.
+- **Audit.** Each event records who acted (id, name and role at the time), the reason, and is
+  hash-chained to the previous one. The full log is kept in append-only SQLite rows, not just the recent
+  window. `GET /api/audit/verify` (and `/audit`) reports whether the stored log was edited, truncated in
+  the middle, or had events inserted, and the chain head to compare against later. It is tamper-evident,
+  not tamper-proof: it cannot show that the newest events were removed unless you hold an earlier head.
 - **Validation.** Request bodies are schema-checked (zod) before they touch state.
 
 ## Running it
@@ -159,6 +168,9 @@ pnpm run dev          # API on :8787, UI on :5173
 Configuration (environment): `PORT` (8787), `CT_DATA_FILE` (SQLite by default, `data/control-tower.db`; a `control-tower.json` beside it is imported once, and a `.json` path keeps the file store), and `CT_REPOSITORY_ROOTS` — a
 `:`-separated list on macOS/Linux, `;` on Windows — defaulting to `~/GitHub`, `~/Documents/GitHub`,
 `~/code` or `~/src` if present.
+
+Optional: `CT_EVIDENCE_ROOTS` (same delimiter) lists folders an owner may map imported test-report attachments from;
+nothing outside them, and no symbolic link, is ever read. See [docs/run-inspector.md](docs/run-inspector.md).
 
 Requires Node 22.13+ and the `opencode` CLI on PATH and at least one authenticated provider
 (`opencode models` to list).
@@ -181,6 +193,10 @@ pnpm run verify:autoreview  # independent review, forced rework, escalation
 pnpm run verify:web    # needs the injection page; web-reader quarantine + sanitising
 pnpm run verify:mcp    # MCP reachable only via its reader; write use needs a human
 pnpm run test:e2e      # Playwright UI suite on ports 8797/5179 (safe alongside dev)
+pnpm run verify:inspector  # live run; reports which trace signals the runtime really delivered
+pnpm run bench:trace   # 100,000-event query timings on this machine
+pnpm run migrate:sqlite  # move a JSON-file install to SQLite (backs it up first)
+pnpm run backup        # consistent, verified copy of the database
 ```
 
 `verify:run` asks the implementer to write both an allowed and a forbidden path, then
@@ -199,7 +215,14 @@ server/
   orchestrator.ts        run lifecycle, blocking gates, budgets, plugin evidence
   stage-review.ts        independent automated review of a stage
   run-logic.ts           pure pieces: execute verdicts, stage prompts, resets
-  sqlite-store.ts        SQLite state (row-per-entity diff writes, paged audit)
+  sqlite-store.ts        SQLite state (row-per-entity diff writes, append-only audit, durable commits)
+  migrations.ts / db.ts  versioned schema migrations with a backup before upgrading
+  trace-repo.ts          correlated, redacted trace events, coverage and queries
+  run-control.ts         pause / resume / stop state machine, revisions, idempotency
+  ingestion/             JUnit, Playwright and generic report adapters, safe XML, import pipeline
+  artifact-store.ts      quarantined, content-addressed artifact bytes
+  export-v2.ts           verifiable evidence export and its verifier
+  retention.ts           artifact expiry (tombstones) and trace thinning
   security.ts / audit.ts / schemas.ts   auth + roles, hash-chained audit, request validation
   opencode-server.ts     managed `opencode serve` process and HTTP client
   opencode-cli.ts        CLI invocation with argument allowlisting

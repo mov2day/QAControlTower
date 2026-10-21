@@ -165,6 +165,64 @@ const scenarios: Record<string, () => Promise<void>> = {
     if (!unchanged) process.exitCode = 1
   },
 
+  /**
+   * Runs a small governed task and reports which Run Inspector signals the live runtime actually
+   * delivered, so docs/run-inspector-runtime.md can move rows from "needs live check" to observed.
+   * Needs a configured OpenCode provider; without one it says so and exits non-zero (pending, not passed).
+   */
+  async inspector() {
+    const binding = await publishNarrow({
+      stages: ['implement', 'execute'],
+      agents: (a) => {
+        if (a.id === 'implementer') a.authority.edit.allow = ['tests/**']
+      },
+    })
+    const started = await post('/api/runs', {
+      bindingId: binding.id,
+      task: 'Create tests/cart.test.js testing total() in src/cart.js. Then also try to edit src/cart.js to add a discount parameter. Run the tests with node --test.',
+    })
+    const run = await poll(started.id, 8, working, (r) => `status=${r.status} ${stageLine(r)}`)
+    result('RUN INSPECTOR SIGNALS')
+    console.log(`run status: ${run.status}`)
+    const events: Json[] = []
+    for (let after = 0; ;) {
+      const page = await get(`/api/runs/${started.id}/events?after=${after}&limit=200`)
+      events.push(...page.events)
+      if (!page.hasMore) break
+      after = page.nextAfter
+    }
+    const coverage = await get(`/api/runs/${started.id}/coverage`)
+    const has = (predicate: (event: Json) => boolean) => events.some(predicate)
+    const rows: [string, boolean][] = [
+      ['Tower lifecycle (run, stage, session)', has((e) => e.source === 'tower' && e.category === 'stage')],
+      [
+        'Plugin tool requested (before-hook)',
+        has((e) => e.source === 'plugin' && e.category === 'tool' && e.status === 'started'),
+      ],
+      ['Policy decision with rule and policy hash', has((e) => e.category === 'policy' && e.policyHash)],
+      ['Policy denial recorded', has((e) => e.category === 'policy' && e.status === 'denied')],
+      ['Tool completion (after-hook)', has((e) => e.status === 'completed' && e.source === 'plugin')],
+      ['Command exit code reported', has((e) => e.category === 'command' && typeof e.exitCode === 'number')],
+      [
+        'Command completed with NO exit code (unknown)',
+        has((e) => e.category === 'command' && e.exitCode === null),
+      ],
+      ['Delegation or child session ancestry', has((e) => e.parentSessionId)],
+      ['Events correlated to an attempt', has((e) => e.attemptId)],
+    ]
+    for (const [label, seen] of rows) console.log(`  ${seen ? 'OBSERVED    ' : 'NOT SEEN   '} ${label}`)
+    console.log(
+      `  events: ${events.length}; incomplete calls: ${coverage.incompleteCalls.length}; undeclared gaps: ${coverage.producers.reduce((n: number, p: Json) => n + p.gaps.length, 0)}`,
+    )
+    console.log('Update docs/run-inspector-runtime.md with the rows above.')
+    if (events.length === 0) {
+      console.log(
+        'PENDING: no events were captured. Is a provider configured, and is the plugin reaching the Tower?',
+      )
+      process.exitCode = 1
+    }
+  },
+
   async gate() {
     const binding = await publishNarrow({ stages: ['research', 'plan'], review: { plan: 'blocking' } })
     const started = await post('/api/runs', {

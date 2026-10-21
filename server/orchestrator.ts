@@ -1060,8 +1060,8 @@ export class Orchestrator {
     const unconfirmed: string[] = []
     let asked = 0
     for (const stage of run.stages) {
-      if (!stage.sessionId || !['running', 'awaiting_review', 'passed'].includes(stage.status)) continue
-      if (stage.status !== 'running') continue
+      // Only a stage still running has a live session to abort.
+      if (!stage.sessionId || stage.status !== 'running') continue
       asked += 1
       try {
         const instance = await this.pool.get(run.repositoryPath)

@@ -16,6 +16,7 @@
     "typecheck": "tsc -b",
     "verify:repo": "tsx scripts/verify.ts repo",
     "verify:deploy": "tsx scripts/verify.ts deploy",
+    "verify:inspector": "tsx scripts/verify.ts inspector",
     "verify:run": "tsx scripts/verify.ts run",
     "verify:gate": "tsx scripts/verify.ts gate",
     "verify:repair": "tsx scripts/verify.ts repair",

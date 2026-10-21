@@ -22,18 +22,18 @@ Transparency means observable activity and recorded explanations. It does not me
 
 ## 2. Current implementation and gaps
 
-| Area | Current code | Required change |
-| --- | --- | --- |
-| Run identity | `src/types.ts`, `server/orchestrator.ts` capture policy version and stage summaries | Persist the configuration and deployment snapshot used by each run. |
-| Evidence export | `server/evidence.ts` reads `binding.lastDeployment` | Export historical run metadata; never substitute the latest deployment. |
-| Stage attempts | `server/orchestrator.ts` resets implement/execute summaries on repair; `server/run-logic.ts` supplies reset helpers | Preserve complete attempt records before starting another attempt, including review revisions. |
-| Audit history | `server/audit.ts` caps the array at 1,000; SQLite mirrors collection deletions | Separate durable append-only audit storage from the recent UI window. |
-| Persistence | `server/sqlite-store.ts` maintains in-memory state and logs persistence errors | Critical control acknowledgement must depend on durable commit; expose storage degradation. |
-| Plugin collection | `server/assets/plugins/control-tower.js` uses best-effort signed callbacks | Add stable event IDs, correlation, durable retry, acknowledgements, and explicit coverage gaps. |
-| Correlation | Orchestrator session ownership is held in a runtime map | Persist session-to-run/attempt relationships and validate authenticated binding ownership. |
-| UI | `RunTimeline.tsx` shows stage summaries; `AuditFeed.tsx` displays a recent window | Add paginated run inspection and searchable global audit. |
-| Controls | Review and cancel exist; no explicit safe-boundary pause | Define persistent transitions and control request outcomes. |
-| Browser evidence | `docs/status.md` explicitly marks screenshot/trace capture as absent | Ingest structured reports and attachments with provenance and limits. |
+| Area              | Current code                                                                                                        | Required change                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Run identity      | `src/types.ts`, `server/orchestrator.ts` capture policy version and stage summaries                                 | Persist the configuration and deployment snapshot used by each run.                             |
+| Evidence export   | `server/evidence.ts` reads `binding.lastDeployment`                                                                 | Export historical run metadata; never substitute the latest deployment.                         |
+| Stage attempts    | `server/orchestrator.ts` resets implement/execute summaries on repair; `server/run-logic.ts` supplies reset helpers | Preserve complete attempt records before starting another attempt, including review revisions.  |
+| Audit history     | `server/audit.ts` caps the array at 1,000; SQLite mirrors collection deletions                                      | Separate durable append-only audit storage from the recent UI window.                           |
+| Persistence       | `server/sqlite-store.ts` maintains in-memory state and logs persistence errors                                      | Critical control acknowledgement must depend on durable commit; expose storage degradation.     |
+| Plugin collection | `server/assets/plugins/control-tower.js` uses best-effort signed callbacks                                          | Add stable event IDs, correlation, durable retry, acknowledgements, and explicit coverage gaps. |
+| Correlation       | Orchestrator session ownership is held in a runtime map                                                             | Persist session-to-run/attempt relationships and validate authenticated binding ownership.      |
+| UI                | `RunTimeline.tsx` shows stage summaries; `AuditFeed.tsx` displays a recent window                                   | Add paginated run inspection and searchable global audit.                                       |
+| Controls          | Review and cancel exist; no explicit safe-boundary pause                                                            | Define persistent transitions and control request outcomes.                                     |
+| Browser evidence  | `docs/status.md` explicitly marks screenshot/trace capture as absent                                                | Ingest structured reports and attachments with provenance and limits.                           |
 
 These observations are from source inspection, not a live OpenCode verification. Phase 0 must establish which runtime events are actually available.
 
@@ -93,18 +93,18 @@ Route `/audit`. Search by actor, repository, run, action, outcome, rule, and tim
 
 Use dedicated SQLite tables for high-volume records, not growing arrays in `/api/state`. Introduce explicit schema migrations and a repository interface for transactions and queries. Preserve JSON-mode installations through a backed-up, explicit migration into SQLite before enabling the new capture features; existing JSON-mode behavior continues until migration.
 
-| Record | Main fields and rules |
-| --- | --- |
-| RunSnapshot | Run ID; snapshot schema/hash; binding/deployment identity; policy/compiler/plugin versions; effective agent configuration and model IDs; pipeline, budgets, review settings; instruction/skill hashes; organisation-policy hash; start commit and dirty-worktree summary when available. Exclude secrets. |
-| StageAttempt | Unique ID; run/stage; ordinal; attempt cause; previous attempt; agent/model/session; start/end; output/diff references; outcome. Completed attempts are not overwritten. |
-| SessionLink | Binding, session, parent session, run, attempt, agent, source; persisted ownership verified against signed callbacks. |
-| TraceEvent | Schema; event ID; server sequence; producer ID/sequence; source/receipt time; binding/run/attempt/session/call/parent IDs; category; status; policy decision reference; redacted payload or artifact reference. |
-| AuditEvent | Versioned canonical payload; actor ID/name/role at action time; action/target/reason; correlation; before/after state references where appropriate; hash chain fields. |
-| ControlRequest | Request ID/idempotency key; actor; reason; expected run revision; requested action; requested/acknowledged/completed/rejected timestamps; result. |
-| Artifact | ID; binding/run/attempt/test references; safe display name; content hash; MIME/size; storage key; origin; redaction and availability status; retention date. |
-| TestExecution/TestResult | Import ID; attempt; framework; suite/test identity; project/browser/parameters; retry number; status/duration; assertion/error; artifact references. |
-| FailureRecord | Category; severity; source event/test; attempt; fingerprint version; observation versus inference; related repair and resolution evidence. |
-| IngestionReceipt | Producer/import ID; payload hash; parser version; validation outcome; accepted/rejected counts; linked records; processing status. |
+| Record                   | Main fields and rules                                                                                                                                                                                                                                                                                     |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| RunSnapshot              | Run ID; snapshot schema/hash; binding/deployment identity; policy/compiler/plugin versions; effective agent configuration and model IDs; pipeline, budgets, review settings; instruction/skill hashes; organisation-policy hash; start commit and dirty-worktree summary when available. Exclude secrets. |
+| StageAttempt             | Unique ID; run/stage; ordinal; attempt cause; previous attempt; agent/model/session; start/end; output/diff references; outcome. Completed attempts are not overwritten.                                                                                                                                  |
+| SessionLink              | Binding, session, parent session, run, attempt, agent, source; persisted ownership verified against signed callbacks.                                                                                                                                                                                     |
+| TraceEvent               | Schema; event ID; server sequence; producer ID/sequence; source/receipt time; binding/run/attempt/session/call/parent IDs; category; status; policy decision reference; redacted payload or artifact reference.                                                                                           |
+| AuditEvent               | Versioned canonical payload; actor ID/name/role at action time; action/target/reason; correlation; before/after state references where appropriate; hash chain fields.                                                                                                                                    |
+| ControlRequest           | Request ID/idempotency key; actor; reason; expected run revision; requested action; requested/acknowledged/completed/rejected timestamps; result.                                                                                                                                                         |
+| Artifact                 | ID; binding/run/attempt/test references; safe display name; content hash; MIME/size; storage key; origin; redaction and availability status; retention date.                                                                                                                                              |
+| TestExecution/TestResult | Import ID; attempt; framework; suite/test identity; project/browser/parameters; retry number; status/duration; assertion/error; artifact references.                                                                                                                                                      |
+| FailureRecord            | Category; severity; source event/test; attempt; fingerprint version; observation versus inference; related repair and resolution evidence.                                                                                                                                                                |
+| IngestionReceipt         | Producer/import ID; payload hash; parser version; validation outcome; accepted/rejected counts; linked records; processing status.                                                                                                                                                                        |
 
 Snapshot semantics: run planning and attribution use the captured configuration. Emergency denial and revocation always use current restrictions. A republish that changes the runtime policy during a run must stop progression at a boundary and require a new run; it must never silently relabel the old run. Record the effective policy hash on observed decisions, including any mid-run change.
 
@@ -154,15 +154,15 @@ Separate audit decisions from verbose trace payloads. Audit points to event IDs 
 
 Add `pause_requested`, `paused`, and `cancelling` states, plus revision numbers for concurrent updates. Recovery uncertainty should be represented explicitly, rather than left indefinitely as running.
 
-| Action | Proposed permission | Behavior |
-| --- | --- | --- |
-| Inspect/export | Existing read | Authenticated access to retained, sanitized evidence. |
-| Request pause | Reviewer/owner/admin | Finish the active stage and its required automated review; launch no next work or repair. If already awaiting human review, retain that gate and record the hold. |
-| Resume | Owner/admin | Resume from a confirmed boundary after validating policy, revocation, pending gates, and capture health. |
-| Approve/reject | Existing review | Applies to the exact attempt and current revision; mandatory reason. Approval cannot clear an operator pause or override a non-overridable block. |
-| Stop | Existing cancel | Persist intent, request runtime abort, expose confirmation or uncertainty; prevent subsequent stages immediately. |
-| Authorize repair | Owner/admin | New linked attempt within configured budget; preserve the original failure. Required review gates still apply. |
-| Change retention | Admin | Explicit policy update with reason and audit event. |
+| Action           | Proposed permission  | Behavior                                                                                                                                                          |
+| ---------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Inspect/export   | Existing read        | Authenticated access to retained, sanitized evidence.                                                                                                             |
+| Request pause    | Reviewer/owner/admin | Finish the active stage and its required automated review; launch no next work or repair. If already awaiting human review, retain that gate and record the hold. |
+| Resume           | Owner/admin          | Resume from a confirmed boundary after validating policy, revocation, pending gates, and capture health.                                                          |
+| Approve/reject   | Existing review      | Applies to the exact attempt and current revision; mandatory reason. Approval cannot clear an operator pause or override a non-overridable block.                 |
+| Stop             | Existing cancel      | Persist intent, request runtime abort, expose confirmation or uncertainty; prevent subsequent stages immediately.                                                 |
+| Authorize repair | Owner/admin          | New linked attempt within configured budget; preserve the original failure. Required review gates still apply.                                                    |
+| Change retention | Admin                | Explicit policy update with reason and audit event.                                                                                                               |
 
 Before starting each stage, repair, and reviewer revision, check the persisted control state. Serialize state transitions and return conflict responses for stale revisions. Idempotent retries must not create another stage or review decision. If pause arrives after dispatch, report that the current operation is already running and the pause applies at the next boundary.
 
@@ -208,23 +208,23 @@ Digest the bytes actually retained; distinguish original-producer hashes from st
 
 Endpoint names are implementation targets, to be reconciled with existing routing and role mapping.
 
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /api/runs/:id` | One run summary, control state, coverage, and revision. |
-| `GET /api/runs/:id/snapshot` | Historical sanitized configuration and provenance. |
-| `GET /api/runs/:id/attempts` | Preserved stage and review attempts. |
-| `GET /api/runs/:id/events?after=...` | Cursor-paginated filtered trace. |
-| `GET /api/runs/:id/artifacts` | Artifact metadata and availability. |
-| `GET /api/runs/:id/tests` / `failures` | Structured results and categorized failures. |
-| `GET /api/artifacts/:id/content` | Authenticated content/download. |
-| `GET /api/audit?cursor=...` | Expanded server-side filters and stable pagination. |
-| `GET /api/audit/verify` | Version-aware chain and coverage verification. |
-| `POST /api/runs/:id/pause`, `/resume`, `/repair` | Reasoned, revision-checked, idempotent controls. |
-| Existing `/review` and `/cancel` | Extend with reason/revision/request identity. |
-| `POST /api/plugin/events` | Authenticated event batches with durable receipts. |
-| `POST /api/runs/:id/ingestions` | Report/manifest submission and receipt. |
-| `POST /api/runs/:id/artifacts` | Bounded authenticated artifact upload. |
-| Existing `/evidence` | Version 2 manifest/export; preserve legacy verification support. |
+| Endpoint                                         | Purpose                                                          |
+| ------------------------------------------------ | ---------------------------------------------------------------- |
+| `GET /api/runs/:id`                              | One run summary, control state, coverage, and revision.          |
+| `GET /api/runs/:id/snapshot`                     | Historical sanitized configuration and provenance.               |
+| `GET /api/runs/:id/attempts`                     | Preserved stage and review attempts.                             |
+| `GET /api/runs/:id/events?after=...`             | Cursor-paginated filtered trace.                                 |
+| `GET /api/runs/:id/artifacts`                    | Artifact metadata and availability.                              |
+| `GET /api/runs/:id/tests` / `failures`           | Structured results and categorized failures.                     |
+| `GET /api/artifacts/:id/content`                 | Authenticated content/download.                                  |
+| `GET /api/audit?cursor=...`                      | Expanded server-side filters and stable pagination.              |
+| `GET /api/audit/verify`                          | Version-aware chain and coverage verification.                   |
+| `POST /api/runs/:id/pause`, `/resume`, `/repair` | Reasoned, revision-checked, idempotent controls.                 |
+| Existing `/review` and `/cancel`                 | Extend with reason/revision/request identity.                    |
+| `POST /api/plugin/events`                        | Authenticated event batches with durable receipts.               |
+| `POST /api/runs/:id/ingestions`                  | Report/manifest submission and receipt.                          |
+| `POST /api/runs/:id/artifacts`                   | Bounded authenticated artifact upload.                           |
+| Existing `/evidence`                             | Version 2 manifest/export; preserve legacy verification support. |
 
 Use focused cursor polling first, keeping the existing authentication model and two-second refresh expectation. Full traces must never be returned by `/api/state`. Add streaming only if measured latency/load warrants it.
 
