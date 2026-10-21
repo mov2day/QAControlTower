@@ -196,10 +196,12 @@ p95 under 500 ms. Treat this as one machine's figure; run the benchmark on yours
 
 ## Known limits
 
-- **Live runtime verification is pending.** The signals in
-  [run-inspector-runtime.md](run-inspector-runtime.md) are exercised against a scripted OpenCode and the
-  plugin's hook shapes, not against a live model, because no provider run was made as part of this work.
-  Run `pnpm verify:inspector` (with `CT_MODEL` set) and update that table from its output.
+- **Live runtime verification is partial.** One real governed run (Implement then Execute) was observed;
+  see [run-inspector-runtime.md](run-inspector-runtime.md) for which signals that covered and which it did
+  not (delegation ancestry, missing exit codes, plugin restart and abort acknowledgement are still
+  scripted-only). `pnpm verify:inspector` repeats it.
+- An _incomplete_ call may be one the runtime failed (no after-hook fires on error) as well as one whose
+  events were lost; the Inspector does not yet distinguish them.
 - Stop is not rollback, and may not end processes a command already launched.
 - A manual OpenCode session is a separate observation source: its events are kept, marked _unclaimed_, and
   never shown as a Tower-controlled run.

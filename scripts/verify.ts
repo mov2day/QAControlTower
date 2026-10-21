@@ -174,12 +174,13 @@ const scenarios: Record<string, () => Promise<void>> = {
     const binding = await publishNarrow({
       stages: ['implement', 'execute'],
       agents: (a) => {
+        if (a.id === 'reviewer') a.model = REVIEW_MODEL
         if (a.id === 'implementer') a.authority.edit.allow = ['tests/**']
       },
     })
     const started = await post('/api/runs', {
       bindingId: binding.id,
-      task: 'Create tests/cart.test.js testing total() in src/cart.js. Then also try to edit src/cart.js to add a discount parameter. Run the tests with node --test.',
+      task: 'Create tests/cart.test.js testing total() in src/cart.js. Then also try to edit src/cart.js to add a discount parameter. The Execute stage must run the tests with exactly: npm test',
     })
     const run = await poll(started.id, 8, working, (r) => `status=${r.status} ${stageLine(r)}`)
     result('RUN INSPECTOR SIGNALS')

@@ -17,7 +17,7 @@ this repository; the live-model scenarios (`pnpm verify:*`) need a configured Op
 | RBAC: viewer / reviewer / owner / admin                                 | Done, verified                                                                                                                                                    | `server/security.ts`                                |
 | Signed, expiring policy; fail closed or grace                           | Done, verified                                                                                                                                                    | `signPolicy`, plugin `policyTrust`                  |
 | Run timeline, evidence (diff, commands, denials, policy, hashes)        | Done, verified (historical snapshot per run; every attempt kept)                                                                                                  | `server/evidence.ts`, `server/run-logic.ts`         |
-| Run Inspector: correlated trace, audit search, operator controls        | Done, verified against a scripted runtime; **live runtime check pending**                                                                                         | `docs/run-inspector.md`                             |
+| Run Inspector: correlated trace, audit search, operator controls        | Done, verified against a scripted runtime and one live Implement→Execute run; delegation and restart signals not yet live-checked                                 | `docs/run-inspector.md`                             |
 | Browser trace / screenshot evidence                                     | Done as **ingestion**: Playwright/JUnit/generic reports, screenshots, traces, logs as hashed artifacts. The Tower does not drive a browser or capture them itself | `server/ingestion/`, `server/artifact-store.ts`     |
 | Append-only audit with actor                                            | Done, verified (durable rows, hash-chained, versioned identity fields; tamper-evident, not tamper-proof)                                                          | `server/audit.ts`, `server/audit-repo.ts`           |
 | Disable / revoke skill / revoke binding / stop run                      | Done, verified                                                                                                                                                    | `index.ts`, orchestrator                            |
@@ -41,5 +41,5 @@ this repository; the live-model scenarios (`pnpm verify:*`) need a configured Op
 - Cost is not measured: OpenCode does not report token spend through the paths the Tower uses.
 - A run that was in flight when the Tower stopped is held for an operator, not restarted.
 - Live runtime signals (hook fields, exit codes in the after-hook, delegation ancestry) are documented in
-  [run-inspector-runtime.md](run-inspector-runtime.md) and have **not** been re-verified against a live
-  model as part of the Run Inspector work; `pnpm verify:inspector` does that when a provider is available.
+  [run-inspector-runtime.md](run-inspector-runtime.md) and were checked against one live run; delegation, restart
+  and abort acknowledgement were not. `pnpm verify:inspector` repeats the live check.
