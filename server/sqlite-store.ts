@@ -110,7 +110,7 @@ export class SqliteTowerStore implements StateStore<TowerState> {
     return next
   }
 
-  commit<R>(mutator: (state: TowerState) => R): Promise<R> {
+  commit<R>(mutator: (state: TowerState) => R, alongside?: () => void): Promise<R> {
     const next = this.queue.then(() => {
       const before = structuredClone(this.state)
       let result: R
@@ -121,7 +121,7 @@ export class SqliteTowerStore implements StateStore<TowerState> {
         throw error
       }
       try {
-        this.persist()
+        this.persist(alongside)
       } catch (error) {
         this.state = before
         this.resetWritten()
@@ -157,9 +157,11 @@ export class SqliteTowerStore implements StateStore<TowerState> {
     this.db.close()
   }
 
-  private persist() {
+  private persist(alongside?: () => void) {
     this.db.exec('BEGIN')
     try {
+      // Records in side tables share this transaction, so they and the state change stand or fall together.
+      alongside?.()
       this.appendAuditRows()
       this.syncCollection('bindings')
       this.syncCollection('runs')

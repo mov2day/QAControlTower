@@ -136,3 +136,125 @@ MIGRATIONS.push({
     )`)
   },
 })
+
+MIGRATIONS.push({
+  version: 5,
+  name: 'test-evidence',
+  up(db) {
+    db.exec(`CREATE TABLE IF NOT EXISTS artifacts (
+      id TEXT PRIMARY KEY,
+      binding_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      attempt_id TEXT,
+      execution_id TEXT,
+      test_result_id TEXT,
+      name TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      sha256 TEXT NOT NULL,
+      original_sha256 TEXT,
+      storage_key TEXT NOT NULL,
+      origin TEXT NOT NULL,
+      redaction TEXT NOT NULL,
+      availability TEXT NOT NULL DEFAULT 'available',
+      created_at TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      retain_until TEXT,
+      expired_at TEXT
+    )`)
+    db.exec('CREATE INDEX IF NOT EXISTS artifacts_run ON artifacts(run_id, created_at)')
+    db.exec('CREATE INDEX IF NOT EXISTS artifacts_sha ON artifacts(sha256)')
+    db.exec('CREATE INDEX IF NOT EXISTS artifacts_execution ON artifacts(execution_id)')
+    db.exec(`CREATE TABLE IF NOT EXISTS test_executions (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      attempt_id TEXT,
+      framework TEXT NOT NULL,
+      format TEXT NOT NULL,
+      format_version TEXT NOT NULL,
+      parser_version TEXT NOT NULL,
+      source TEXT NOT NULL,
+      imported_by TEXT NOT NULL,
+      imported_at TEXT NOT NULL,
+      receipt_id TEXT NOT NULL,
+      counts TEXT NOT NULL
+    )`)
+    db.exec('CREATE INDEX IF NOT EXISTS executions_run ON test_executions(run_id, imported_at)')
+    db.exec(`CREATE TABLE IF NOT EXISTS test_results (
+      id TEXT PRIMARY KEY,
+      execution_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      attempt_id TEXT,
+      suite TEXT NOT NULL,
+      name TEXT NOT NULL,
+      file TEXT,
+      project TEXT,
+      browser TEXT,
+      parameters TEXT,
+      identity TEXT NOT NULL,
+      retry INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      duration_ms INTEGER,
+      error_message TEXT,
+      error_stack TEXT,
+      error_kind TEXT NOT NULL,
+      stdout TEXT,
+      attachments TEXT NOT NULL,
+      ordinal INTEGER NOT NULL
+    )`)
+    db.exec('CREATE INDEX IF NOT EXISTS results_run ON test_results(run_id, attempt_id, ordinal)')
+    db.exec('CREATE INDEX IF NOT EXISTS results_identity ON test_results(identity)')
+    db.exec('CREATE INDEX IF NOT EXISTS results_execution ON test_results(execution_id, ordinal)')
+    db.exec(`CREATE TABLE IF NOT EXISTS failure_records (
+      id TEXT PRIMARY KEY,
+      binding_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      attempt_id TEXT,
+      category TEXT NOT NULL,
+      severity TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      fingerprint_version INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      observation TEXT NOT NULL,
+      inference TEXT,
+      source TEXT NOT NULL,
+      execution_id TEXT,
+      result_id TEXT,
+      event_id TEXT,
+      at TEXT NOT NULL
+    )`)
+    db.exec('CREATE INDEX IF NOT EXISTS failures_run ON failure_records(run_id)')
+    db.exec('CREATE INDEX IF NOT EXISTS failures_fingerprint ON failure_records(binding_id, fingerprint)')
+    db.exec(`CREATE TABLE IF NOT EXISTS ingestion_receipts (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      attempt_id TEXT,
+      format TEXT NOT NULL,
+      producer TEXT NOT NULL,
+      idempotency_key TEXT,
+      payload_hash TEXT NOT NULL,
+      parser_version TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      reason TEXT,
+      accepted INTEGER NOT NULL,
+      rejected INTEGER NOT NULL,
+      execution_id TEXT,
+      received_at TEXT NOT NULL,
+      context TEXT NOT NULL,
+      warnings TEXT NOT NULL,
+      UNIQUE (run_id, idempotency_key)
+    )`)
+    db.exec(`CREATE TABLE IF NOT EXISTS ingestion_credentials (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      label TEXT NOT NULL,
+      binding_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      attempt_id TEXT,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      revoked_at TEXT
+    )`)
+  },
+})

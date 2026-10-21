@@ -945,3 +945,144 @@ export interface ControlOutcome {
   /** True when this was a retry of a request the Tower had already handled. */
   replay: boolean
 }
+
+// --- Run Inspector: test evidence, artifacts and failures ----------------------
+
+export const TEST_STATUSES = ['passed', 'failed', 'skipped', 'errored', 'timedOut', 'interrupted'] as const
+export type TestStatus = (typeof TEST_STATUSES)[number]
+export type TestErrorKind = 'assertion' | 'error' | 'unknown'
+
+/** One thing a test attached. It is either linked to a stored artifact or recorded as missing, never dropped. */
+export interface TestAttachment {
+  name: string
+  contentType: string | null
+  role: string | null
+  artifactId: string | null
+  /** Why there is no artifact: the report named a file that was never supplied. */
+  missing: string | null
+}
+
+export interface TestResult {
+  id: string
+  executionId: string
+  runId: string
+  attemptId: string | null
+  suite: string
+  name: string
+  file: string | null
+  project: string | null
+  browser: string | null
+  parameters: Record<string, string> | null
+  /** Hash of project, suite, name and parameters: the same test across retries and attempts. */
+  identity: string
+  retry: number
+  status: TestStatus
+  durationMs: number | null
+  errorMessage: string | null
+  errorStack: string | null
+  errorKind: TestErrorKind
+  stdout: string | null
+  attachments: TestAttachment[]
+}
+
+export type EvidenceFormat = 'generic' | 'junit' | 'playwright'
+
+export interface TestExecution {
+  id: string
+  runId: string
+  attemptId: string | null
+  framework: string
+  format: EvidenceFormat
+  formatVersion: string
+  parserVersion: string
+  source: 'manual' | 'producer'
+  importedBy: string
+  importedAt: string
+  receiptId: string
+  counts: Record<TestStatus, number> & { total: number }
+}
+
+export type ArtifactAvailability = 'available' | 'expired' | 'missing'
+
+export interface ArtifactRecord {
+  id: string
+  bindingId: string
+  runId: string
+  attemptId: string | null
+  executionId: string | null
+  testResultId: string | null
+  /** A name safe to display; never used as a path. */
+  name: string
+  mime: string
+  size: number
+  /** Hash of the bytes the Tower actually kept (after any redaction). */
+  sha256: string
+  /** Hash of the bytes as the producer sent them, when that differs or was supplied. */
+  originalSha256: string | null
+  origin: 'upload' | 'inline' | 'local' | 'tower'
+  redaction: { applied: boolean; markers: number; policy: number }
+  availability: ArtifactAvailability
+  createdAt: string
+  createdBy: string
+  retainUntil: string | null
+  expiredAt: string | null
+}
+
+export type FailureCategory =
+  | 'test_assertion'
+  | 'test_environment'
+  | 'agent_execution'
+  | 'policy_denial'
+  | 'tower_system'
+  | 'evidence_ingestion'
+  | 'unknown'
+
+export interface FailureRecord {
+  id: string
+  runId: string
+  attemptId: string | null
+  category: FailureCategory
+  severity: 'high' | 'medium' | 'low'
+  /** Groups similar observations within one repository; it does not merge retries or prove flakiness. */
+  fingerprint: string
+  fingerprintVersion: number
+  title: string
+  /** What the evidence directly shows. */
+  observation: string
+  /** What is merely suggested by it, or null when nothing is inferred. */
+  inference: string | null
+  source: 'test' | 'command' | 'stage' | 'policy' | 'capture' | 'ingestion'
+  executionId: string | null
+  resultId: string | null
+  eventId: string | null
+  /** A later attempt passed the same test and the required reviews are in. */
+  resolution: 'open' | 'verified_pending_review' | 'resolved'
+  resolvedBy: { attemptId: string; resultId: string } | null
+  /** A command failure that structured test evidence has since explained. */
+  refinedBy: string | null
+  at: string
+}
+
+export interface IngestionReceipt {
+  id: string
+  runId: string
+  attemptId: string | null
+  format: EvidenceFormat
+  producer: string
+  idempotencyKey: string | null
+  payloadHash: string
+  parserVersion: string
+  outcome: 'accepted' | 'rejected'
+  reason: string | null
+  accepted: number
+  rejected: number
+  executionId: string | null
+  receivedAt: string
+  /** The run as it stood when the evidence arrived, so late evidence is never read as earlier. */
+  context: {
+    runStatus: RunStatus
+    runEnded: boolean
+    reviewsAtReceipt: { stage: Stage; autoReview: string | null; human: string | null }[]
+  }
+  warnings: string[]
+}

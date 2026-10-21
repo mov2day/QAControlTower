@@ -13,8 +13,10 @@ export interface StateStore<T> {
   /**
    * Applies a mutation and resolves only once it is durably stored. If the mutator or the write
    * fails, the in-memory state is restored and the call rejects, so callers can refuse to act.
+   * `alongside` writes to other tables in the same transaction (SQLite only); if it throws,
+   * nothing is stored.
    */
-  commit<R>(mutator: (state: T) => R): Promise<R>
+  commit<R>(mutator: (state: T) => R, alongside?: () => void): Promise<R>
   /** Storage health, surfaced to operators; a degraded store has failed a recent write. */
   health(): StorageHealth
 }
@@ -72,7 +74,12 @@ export class Store<T> implements StateStore<T> {
     return next
   }
 
-  commit<R>(mutator: (state: T) => R): Promise<R> {
+  commit<R>(mutator: (state: T) => R, alongside?: () => void): Promise<R> {
+    if (alongside) {
+      return Promise.reject(
+        new StorageError('This operation needs the SQLite store; run `pnpm migrate:sqlite`.'),
+      )
+    }
     const next = this.queue.then(async () => {
       const before = structuredClone(this.state)
       let result: R

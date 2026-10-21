@@ -205,8 +205,8 @@ export class NotifyingStore<T extends TowerState> implements StateStore<T> {
     return this.notifying((wrapped) => this.inner.update(wrapped), mutator)
   }
 
-  commit<R>(mutator: (state: T) => R): Promise<R> {
-    return this.notifying((wrapped) => this.inner.commit(wrapped), mutator)
+  commit<R>(mutator: (state: T) => R, alongside?: () => void): Promise<R> {
+    return this.notifying((wrapped) => this.inner.commit(wrapped, alongside), mutator)
   }
 
   private async notifying<R>(

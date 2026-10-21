@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="FlakyTest" tests="2">
+  <testcase classname="shop.FlakyTest" name="sometimes fails" time="0.3">
+    <flakyFailure message="first try failed" type="java.lang.AssertionError">AssertionError: first</flakyFailure>
+    <flakyFailure message="second try failed" type="java.lang.AssertionError">AssertionError: second</flakyFailure>
+    <system-out>passed on the third</system-out>
+  </testcase>
+  <testcase classname="shop.FlakyTest" name="always fails" time="0.3">
+    <rerunFailure message="again" type="java.lang.AssertionError">AssertionError: again</rerunFailure>
+    <failure message="still" type="java.lang.AssertionError">AssertionError: still</failure>
+  </testcase>
+</testsuite>
