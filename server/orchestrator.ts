@@ -999,6 +999,13 @@ export class Orchestrator {
           'not_awaiting_repair',
         )
       }
+      if (controlOf(run).pause === 'held') {
+        throw new ControlError(
+          'An operator hold is in force. Resume the run first, then authorize the repair.',
+          409,
+          'on_hold',
+        )
+      }
       const environment = this.environmentOf(state, run)
       if (environment.bindingRevoked || environment.emergencyDeny || environment.policyChanged) {
         throw new ControlError('The run can no longer continue under current restrictions.', 409, 'blocked')
