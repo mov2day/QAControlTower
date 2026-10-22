@@ -36,6 +36,7 @@ import type {
   WebhookInfo,
   McpServerInfo,
   Metrics,
+  RunLedger,
   NotifyEvent,
   ProviderModel,
   Repository,
@@ -216,6 +217,7 @@ export const api = {
       { method: 'DELETE' },
     ),
   run: (runId: string) => call<RunDetail>(`/api/runs/${encodeURIComponent(runId)}`),
+  runLedger: (runId: string) => call<RunLedger>(`/api/runs/${encodeURIComponent(runId)}/ledger`),
   runSnapshot: (runId: string) =>
     call<RunSnapshotResponse>(`/api/runs/${encodeURIComponent(runId)}/snapshot`),
   runAttempts: (runId: string) =>

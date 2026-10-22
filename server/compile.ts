@@ -11,13 +11,13 @@ import type {
   Stage,
 } from '../src/types.js'
 import { DEFAULT_OFFLINE, PERMISSION_KEYS } from '../src/types.js'
-import { REVIEW_RUBRIC } from './auto-review.js'
+import { asksWhenExhausted, REVIEW_RUBRIC, roundsFor } from './auto-review.js'
 import { canonicalJson } from './hash.js'
 import { HARD_DENY_READ, ORCHESTRATOR_ID, REVIEWER_ID } from './catalog.js'
 import { mcpReaderAgent, mcpReaderId, mcpToolKey } from './mcp.js'
 
 /** Bump whenever compiled output changes meaning, so older deployments are forced to republish. */
-export const COMPILER_VERSION = 10
+export const COMPILER_VERSION = 11
 
 const grantedAccess = (binding: Binding) =>
   (binding.mcpAccess ?? []).filter((entry) => entry.tools.length > 0)
@@ -306,14 +306,23 @@ function pipelineNote(binding: Binding): string {
       ].filter(Boolean)
       return `${index + 1}. ${gate.stage}: delegate to ${gate.agentId}${checks.length ? `, ${checks.join(', ')}` : ''}`
     })
-  return `\n\nThis repository's pipeline, in order (up to ${binding.budgets.maxReviewRounds ?? 2} rework rounds per stage):\n${lines.join('\n')}`
+  return `\n\nThis repository's pipeline, in order (up to ${binding.budgets.maxReviewRounds ?? 2} rework rounds per stage; run only the stages the request needs):\n${lines.join('\n')}`
 }
 
 export interface ManualPipeline {
   orchestratorId: string
   reviewerId: string
   maxReviewRounds: number
-  gates: Array<{ stage: Stage; agentId: string; autoReview: boolean; humanGate: boolean }>
+  gates: Array<{
+    stage: Stage
+    agentId: string
+    autoReview: boolean
+    humanGate: boolean
+    /** Rework rounds for this stage. */
+    maxRounds: number
+    /** Whether a stage out of rounds (or going nowhere) stops for a person. */
+    asksWhenExhausted: boolean
+  }>
   rubrics: Record<string, string>
 }
 
@@ -329,6 +338,8 @@ function compileManualPipeline(binding: Binding): ManualPipeline {
         agentId: gate.agentId,
         autoReview: gate.autoReview !== false,
         humanGate: gate.review === 'blocking',
+        maxRounds: roundsFor(binding.budgets, gate.stage),
+        asksWhenExhausted: asksWhenExhausted(binding.budgets, gate.review === 'blocking'),
       })),
     rubrics: REVIEW_RUBRIC,
   }

@@ -50,6 +50,10 @@ const budgets = z.object({
   maxRunMinutes: z.number().int().min(1).max(240),
   maxRepairAttempts: z.number().int().min(0).max(10),
   maxReviewRounds: z.number().int().min(0).max(10).optional(),
+  reviewRoundsByStage: z.partialRecord(z.enum(STAGES), z.number().int().min(0).max(10)).optional(),
+  onRoundsExhausted: z.enum(['accept', 'ask']).optional(),
+  maxRunTokens: z.number().int().min(1000).max(1_000_000_000).optional(),
+  maxContextChars: z.number().int().min(2000).max(400_000).optional(),
 })
 
 const model = z
@@ -90,6 +94,8 @@ export const createBindingBody = z.object({
 export const startRunBody = z.object({
   bindingId: z.string().min(1).max(100),
   task: z.string().trim().min(8, 'Describe the task in 8+ characters.').max(20_000),
+  /** Overrides the automatic choice of stages; omit to let the request decide. */
+  scope: z.enum(['analysis', 'plan', 'change']).optional(),
 })
 
 const requestId = z

@@ -7,17 +7,20 @@ import type {
   DenialRecord,
   EscalationReason,
   Run,
+  ScopeIntent,
   Stage,
   StageRun,
   TowerState,
 } from '../src/types.js'
 import { appendAudit, type AuditInput } from './audit.js'
 import { StageReviewer } from './stage-review.js'
+import { selectStages } from './stage-scope.js'
+import { summarizeRunUsage } from './usage.js'
 import {
   archiveAttempt,
   assessExecution,
   buildRunSnapshot,
-  composeStagePrompt,
+  composeStageContext,
   freshStage,
   planTextOf,
   STAGE_TITLES,
@@ -41,7 +44,7 @@ import {
 import type { SessionLinks } from './session-links.js'
 import type { TowerTraceInput, TraceRepository } from './trace-repo.js'
 import { StorageError, type StateStore } from './store.js'
-import { InstancePool, commandsRun, failedToolCalls, textOf } from './opencode-server.js'
+import { InstancePool, commandsRun, failedToolCalls, sessionUsage, textOf } from './opencode-server.js'
 import { isActiveRun } from '../src/types.js'
 import { DEFAULT_REVIEW_POLICY, classifyChanges, toRepoPath } from './review-policy.js'
 
@@ -168,9 +171,20 @@ export class Orchestrator {
     return result
   }
 
-  async startRun(binding: Binding, task: string, actor = 'system'): Promise<Run> {
-    const stages: StageRun[] = binding.pipeline
-      .filter((gate) => gate.enabled)
+  async startRun(
+    binding: Binding,
+    task: string,
+    actor = 'system',
+    scopeOverride?: ScopeIntent,
+  ): Promise<Run> {
+    const enabled = binding.pipeline.filter((gate) => gate.enabled)
+    const scope = selectStages(
+      task,
+      enabled.map((gate) => gate.stage),
+      scopeOverride,
+    )
+    const stages: StageRun[] = enabled
+      .filter((gate) => scope.stages.includes(gate.stage))
       .map((gate) => ({
         stage: gate.stage,
         agentId: gate.agentId,
@@ -198,6 +212,7 @@ export class Orchestrator {
       task,
       status: 'running',
       stages,
+      scope,
       snapshot: buildRunSnapshot(binding),
       control: { revision: 0, pause: 'none', requests: [] },
       attempts: [],
@@ -224,6 +239,34 @@ export class Orchestrator {
           ruleId: null,
         },
         { category: 'run', status: 'started', payload: { snapshotHash: run.snapshot?.hash ?? null, actor } },
+      )
+      this.audit(
+        state,
+        {
+          kind: 'scope',
+          actor,
+          title: `Stages selected: ${scope.stages.join(', ')}`,
+          detail:
+            `${scope.reason} Intent: ${scope.intent} (${scope.source}).` +
+            (scope.skipped.length > 0 ? ` Not needed: ${scope.skipped.join(', ')}.` : ''),
+          bindingId: binding.id,
+          runId: run.id,
+          stage: null,
+          policyVersion: binding.policyVersion,
+          ruleId: null,
+        },
+        {
+          category: 'run',
+          status: 'info',
+          payload: {
+            kind: 'scope',
+            intent: scope.intent,
+            source: scope.source,
+            stages: scope.stages,
+            skipped: scope.skipped,
+            matched: scope.matched,
+          },
+        },
       )
     })
 
@@ -336,6 +379,7 @@ export class Orchestrator {
       const gate = binding.pipeline.find((entry) => entry.stage === next.stage)
       const ok = await this.runStage(runId, next.stage, binding)
       if (!ok) return
+      if (await this.budgetStop(runId, binding, next.stage)) return
 
       if (next.stage === 'execute') {
         const outcome = await this.afterExecute(runId, binding)
@@ -360,8 +404,10 @@ export class Orchestrator {
 
       if (gate?.autoReview !== false) {
         const reviewed = await this.stageReviewer.review(runId, next.stage, binding)
+        if (reviewed !== 'pass' && reviewed !== 'rework') return
+        // A rework would spend more: stop here if the run has already used its token budget.
+        if (await this.budgetStop(runId, binding, next.stage)) return
         if (reviewed === 'rework') continue
-        if (reviewed !== 'pass') return
       }
 
       const flags = this.currentRun(runId)?.stages.find((entry) => entry.stage === next.stage)?.flags ?? []
@@ -401,6 +447,66 @@ export class Orchestrator {
         return
       }
     }
+  }
+
+  /**
+   * Holds the run for a person once it has used its token budget, and records a warning the first time it
+   * passes 80%. Only runtime-reported usage counts, so a runtime that reports none never trips it.
+   */
+  private async budgetStop(runId: string, binding: Binding, stage: Stage): Promise<boolean> {
+    const limit = binding.budgets.maxRunTokens
+    const run = this.currentRun(runId)
+    if (!limit || !run) return false
+    const summary = summarizeRunUsage(run)
+    const used = summary.totalTokens
+    if (used >= limit) {
+      const share = Math.round((summary.reworkShare ?? 0) * 100)
+      await this.tx(false, (state) => {
+        this.audit(
+          state,
+          {
+            kind: 'budget',
+            title: 'Token budget reached',
+            detail: `${used} of ${limit} tokens used (${share}% on rework and re-review). The run is held for a person.`,
+            bindingId: binding.id,
+            runId,
+            stage,
+            policyVersion: binding.policyVersion,
+            ruleId: null,
+          },
+          { category: 'usage', status: 'denied', payload: { used, limit, reworkShare: summary.reworkShare } },
+        )
+      })
+      await this.escalate(
+        runId,
+        binding,
+        stage,
+        'token_budget_exhausted',
+        `Used ${used} of ${limit} tokens; ${share}% went on rework and re-review.`,
+      )
+      return true
+    }
+    if (used >= limit * 0.8 && !run.budgetWarnedAt) {
+      await this.tx(false, (state) => {
+        const target = state.runs.find((entry) => entry.id === runId)
+        if (target) target.budgetWarnedAt = new Date().toISOString()
+        this.audit(
+          state,
+          {
+            kind: 'budget',
+            title: 'Token budget 80% used',
+            detail: `${used} of ${limit} tokens used so far.`,
+            bindingId: binding.id,
+            runId,
+            stage,
+            policyVersion: binding.policyVersion,
+            ruleId: null,
+          },
+          { category: 'usage', status: 'info', payload: { used, limit } },
+        )
+      })
+    }
+    return false
   }
 
   /** A review gate keeps an operator pause in force: the hold is recorded, not lost to the new status. */
@@ -602,11 +708,17 @@ export class Orchestrator {
       }, budgetMs)
 
       let output = ''
+      const context = composeStageContext(
+        run,
+        stage,
+        binding.budgets.maxRepairAttempts,
+        binding.budgets.maxContextChars,
+      )
       try {
         const message = await instance.prompt(
           session.id,
           stageRun.agentId,
-          composeStagePrompt(run, stage, binding.budgets.maxRepairAttempts),
+          context.prompt,
           agent?.model ?? binding.defaultModel,
         )
         output = textOf(message)
@@ -627,6 +739,7 @@ export class Orchestrator {
       const flags = classifyChanges(files, binding.reviewPolicy ?? DEFAULT_REVIEW_POLICY)
 
       const transcript = await instance.messages(session.id).catch(() => [])
+      const usage = await sessionUsage(instance, session.id, transcript)
       const transcriptDenials = failedToolCalls(transcript)
       const commands = commandsRun(transcript)
 
@@ -656,6 +769,8 @@ export class Orchestrator {
           })
         }
         current.status = 'passed'
+        current.context = context.stats
+        current.usage = usage
         current.output = output
         current.diff = diff
         current.commands = commands
@@ -689,6 +804,10 @@ export class Orchestrator {
               denials: current.denials.length,
               commands: current.commands.map((c) => ({ command: c.command, exit: c.exit })),
               changedFiles: current.changedFiles ?? [],
+              contextChars: context.stats.chars,
+              contextEstimatedTokens: context.stats.estimatedTokens,
+              contextClipped: context.stats.sections.filter((section) => section.clipped).map((s) => s.name),
+              ...(usage.reportedMessages > 0 ? { usage } : {}),
             },
           },
         )
@@ -1321,6 +1440,34 @@ export class Orchestrator {
           payload: { outcome: status, actor },
         },
       )
+      const usage = summarizeRunUsage(run)
+      if (usage.reported) {
+        this.audit(
+          state,
+          {
+            kind: 'usage',
+            title: `Run usage: ${usage.totalTokens} tokens`,
+            detail:
+              `Work ${usage.workTokens}, rework ${usage.reworkTokens}, review ${usage.reviewTokens}` +
+              (usage.total.cost > 0 ? `; cost ${usage.total.cost.toFixed(4)}` : '') +
+              `. Estimated context sent: ${usage.contextEstimatedTokens} tokens.`,
+            bindingId: run.bindingId,
+            runId,
+            stage: null,
+            policyVersion: run.policyVersion,
+            ruleId: null,
+          },
+          {
+            category: 'usage',
+            status: 'info',
+            payload: {
+              totalTokens: usage.totalTokens,
+              reworkShare: usage.reworkShare,
+              cost: usage.total.cost,
+            },
+          },
+        )
+      }
     })
   }
 }

@@ -263,6 +263,19 @@ describe('run inspector reads', () => {
     expect(current[0].output).toBe('second try')
   })
 
+  it('serves the ledger: attempts in order, and no usage claimed when none was reported', async () => {
+    const ledger = (await (await api('/api/runs/run_seed/ledger')).json()) as {
+      runId: string
+      usage: { reported: boolean; totalTokens: number }
+      entries: { kind: string; title: string; tokens: number | null }[]
+    }
+    expect(ledger.runId).toBe('run_seed')
+    expect(ledger.usage).toMatchObject({ reported: false, totalTokens: 0 })
+    expect(ledger.entries.filter((entry) => entry.kind === 'attempt')).toHaveLength(2)
+    expect(ledger.entries.every((entry) => entry.tokens === null)).toBe(true)
+    expect((await api('/api/runs/run_missing/ledger')).status).toBe(404)
+  })
+
   it('pages and filters events by cursor and returns one event with its detail', async () => {
     const first = (await (await api('/api/runs/run_seed/events?limit=4')).json()) as {
       events: { seq: number; eventId: string }[]

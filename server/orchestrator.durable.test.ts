@@ -193,16 +193,17 @@ describe('lifecycle trace', () => {
     const events = inspector.trace.forRun(run.id, {}, 0, 200).events
     expect(events.map((e) => `${e.category}:${e.status}`)).toEqual([
       'run:started',
+      'run:info',
       'stage:started',
       'session:started',
       'stage:completed',
       'run:completed',
     ])
     expect(inspector.trace.unresolvedFor(b.id)).toEqual([])
-    expect(events[1].attemptId).toMatch(/^att_/)
-    expect(events[3].attemptId).toBe(events[1].attemptId)
+    expect(events[2].attemptId).toMatch(/^att_/)
+    expect(events[4].attemptId).toBe(events[2].attemptId)
     expect(events.every((e) => e.source === 'tower' && e.bindingId === 'bnd_a')).toBe(true)
-    expect(events[2].sessionId).toBe('ses_1')
+    expect(events[3].sessionId).toBe('ses_1')
     store.close()
   })
 

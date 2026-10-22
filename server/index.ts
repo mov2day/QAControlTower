@@ -38,6 +38,7 @@ import {
   toNotification,
 } from './notify.js'
 import { findStale, rollout } from './rollout.js'
+import { buildRunLedger } from './ledger.js'
 import { computeMetrics } from './metrics.js'
 import { probePolicy } from './probe.js'
 import { TEMPLATES, applyTemplate } from './templates.js'
@@ -245,7 +246,14 @@ async function createBinding(repositoryPath: string, repositoryName: string): Pr
     defaultModel: null,
     agents: cloneBuiltInAgents(),
     pipeline: structuredClone(DEFAULT_PIPELINE),
-    budgets: { maxRunMinutes: 10, maxRepairAttempts: 2, maxReviewRounds: 2 },
+    // One patch round is usually enough; a second rarely fixed anything and each costs a full stage.
+    budgets: {
+      maxRunMinutes: 10,
+      maxRepairAttempts: 2,
+      maxReviewRounds: 1,
+      reviewRoundsByStage: { implement: 2 },
+      onRoundsExhausted: 'accept',
+    },
     reviewPolicy: structuredClone(DEFAULT_REVIEW_POLICY),
     revokedSkills: [],
     createdAt: new Date().toISOString(),
@@ -1297,7 +1305,7 @@ const server = createServer(async (req, res) => {
 
     // --- runs -------------------------------------------------------------
     if (route('POST', /^\/api\/runs$/, url, method)) {
-      const { bindingId, task } = parseBody(startRunBody, await readBody(req))
+      const { bindingId, task, scope } = parseBody(startRunBody, await readBody(req))
       const binding = findBinding(bindingId)
       const emergency = store.get().settings.emergencyDeny
       if (emergency) {
@@ -1329,7 +1337,7 @@ const server = createServer(async (req, res) => {
           error: `Skill content changed since it was published (${drift.map((entry) => `${entry.id}: ${entry.reason}`).join(', ')}). Review it and republish.`,
         })
       }
-      return send(res, 201, await orchestrator.startRun(binding, task, actor))
+      return send(res, 201, await orchestrator.startRun(binding, task, actor, scope))
     }
 
     // --- Run Inspector reads ---------------------------------------------------------
@@ -1360,6 +1368,14 @@ const server = createServer(async (req, res) => {
               reason: 'This run predates configuration snapshots; its history was not captured.',
             },
       )
+    }
+
+    // Stages chosen, attempts, review rounds, budget events and token usage in one ordered account.
+    const runLedger = route('GET', /^\/api\/runs\/([^/]+)\/ledger$/, url, method)
+    if (runLedger) {
+      const run = store.get().runs.find((entry) => entry.id === runLedger[1])
+      if (!run) return send(res, 404, { error: 'Run not found.' })
+      return send(res, 200, buildRunLedger(run))
     }
 
     const runAttempts = route('GET', /^\/api\/runs\/([^/]+)\/attempts$/, url, method)

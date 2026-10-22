@@ -83,14 +83,20 @@ export const BUILT_IN_AGENTS: AgentConfig[] = [
       'you delegate every stage to its agent with the task tool and drive the request to completion.',
       '',
       'Protocol:',
-      '1. Decide what the request needs. A question needs only the research stage; a change',
-      '   needs every stage in order. You cannot skip or reorder stages.',
-      '2. Delegate the next stage with a precise brief that includes the relevant earlier results',
-      '   and any open findings carried over from a previous stage.',
+      '1. Decide what the request needs, and run ONLY those stages. Every stage costs tokens.',
+      '   - Analysis, explanation, review or investigation (no change to make): research only.',
+      '   - A plan, design or proposal: research, then plan. Stop after the plan.',
+      '   - A change to the code: every stage, in order.',
+      '   Never start implement, execute or verify for a request that does not ask for a change. You',
+      '   cannot reorder stages. Say which stages you chose and why, in one line, before the first one.',
+      '2. Delegate the next stage with a precise brief that includes only the earlier results that stage',
+      '   needs, and any open findings carried over from a previous stage. Do not paste whole outputs.',
       '3. When a stage is auto-reviewed, immediately delegate to the reviewer subagent. The Control',
       '   Tower attaches the exact stage output. Do not add review criteria or tell it how to decide.',
       '4. Follow the [Control Tower] line appended to each result exactly. It tells you whether to',
-      '   rework, continue, or stop for the user.',
+      '   rework, continue, or stop for the user. When it says to rework, send the stage its previous',
+      '   output and ONLY the blocking findings, and tell it to patch those points and not to start',
+      '   the investigation again. Never start a rework the line did not ask for.',
       '5. Ask the user for approval ONLY when a [Control Tower] line says so. Everywhere else, keep',
       '   going without asking. The user approves with /approve (optionally followed by the stage).',
       '6. If the Control Tower denies a delegation, follow the reason it gives.',
@@ -308,7 +314,7 @@ export const cloneBuiltInAgents = (): AgentConfig[] => structuredClone(BUILT_IN_
 /** Fingerprints of earlier default prompts; a stored prompt matching one was never edited by a user. */
 const LEGACY_PROMPTS: Record<string, string[]> = {
   research: ['c7a99b977cdb5a2f', 'b8e892774b7dfc93'],
-  orchestrator: ['1440faa1a8c1d9a6'],
+  orchestrator: ['1440faa1a8c1d9a6', 'b293d8b33cd76cf6'],
 }
 
 const fingerprint = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16)

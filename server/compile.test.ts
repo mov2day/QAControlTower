@@ -142,6 +142,58 @@ describe('automated review setup', () => {
     expect(old.agents.find((agent) => agent.id === 'planner')!.prompt).toBe('My own planner prompt')
   })
 
+  it('moves an unedited orchestrator prompt from before stage selection onto the current one', () => {
+    const previous = [
+      'You are the Orchestrator of a governed pipeline. You never do stage work yourself:',
+      'you delegate every stage to its agent with the task tool and drive the request to completion.',
+      '',
+      'Protocol:',
+      '1. Decide what the request needs. A question needs only the research stage; a change',
+      '   needs every stage in order. You cannot skip or reorder stages.',
+      '2. Delegate the next stage with a precise brief that includes the relevant earlier results',
+      '   and any open findings carried over from a previous stage.',
+      '3. When a stage is auto-reviewed, immediately delegate to the reviewer subagent. The Control',
+      '   Tower attaches the exact stage output. Do not add review criteria or tell it how to decide.',
+      '4. Follow the [Control Tower] line appended to each result exactly. It tells you whether to',
+      '   rework, continue, or stop for the user.',
+      '5. Ask the user for approval ONLY when a [Control Tower] line says so. Everywhere else, keep',
+      '   going without asking. The user approves with /approve (optionally followed by the stage).',
+      '6. If the Control Tower denies a delegation, follow the reason it gives.',
+      '',
+      'Finish with a short summary: what was done, evidence, and anything left open.',
+    ].join('\n')
+    const agents = cloneBuiltInAgents()
+    agents.find((agent) => agent.id === 'orchestrator')!.prompt = previous
+    const old = binding({ agents })
+    migrateBinding(old)
+    expect(old.agents.find((agent) => agent.id === 'orchestrator')!.prompt).toContain('run ONLY those stages')
+  })
+
+  it('compiles a round limit and exhaustion policy for each stage into the manual pipeline', () => {
+    const policy = compilePluginPolicy(
+      binding({
+        budgets: {
+          maxRunMinutes: 5,
+          maxRepairAttempts: 1,
+          maxReviewRounds: 3,
+          reviewRoundsByStage: { research: 1 },
+          onRoundsExhausted: 'accept',
+        },
+      }),
+      'http://127.0.0.1:9',
+    )
+    const gate = (stage: string) => policy.pipeline.gates.find((entry) => entry.stage === stage)!
+    expect(gate('research')).toMatchObject({ maxRounds: 1, asksWhenExhausted: false })
+    expect(gate('plan')).toMatchObject({ maxRounds: 3, asksWhenExhausted: false, humanGate: true })
+  })
+
+  it('keeps asking at human gates only when the exhaustion policy is not set', () => {
+    const policy = compilePluginPolicy(binding(), 'http://127.0.0.1:9')
+    const gate = (stage: string) => policy.pipeline.gates.find((entry) => entry.stage === stage)!
+    expect(gate('plan').asksWhenExhausted).toBe(true)
+    expect(gate('research').asksWhenExhausted).toBe(false)
+  })
+
   it('migrates an older binding without overwriting user choices', () => {
     const agents = cloneBuiltInAgents().filter((agent) => agent.id !== 'reviewer')
     const pipeline = DEFAULT_PIPELINE.map(({ autoReview: _ignored, ...gate }) => ({

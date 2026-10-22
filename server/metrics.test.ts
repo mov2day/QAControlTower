@@ -137,4 +137,52 @@ describe('computeMetrics', () => {
       { name: 'other', runs: 1, passed: 0, denials: 0 },
     ])
   })
+
+  it('totals runtime-reported tokens, keeps unreported runs apart, and counts rework rounds', () => {
+    const usage = (input: number) => ({
+      input,
+      output: 0,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: 0.5,
+      reportedMessages: 1,
+    })
+    const metrics = computeMetrics(
+      state([
+        run({
+          id: 'a',
+          scope: { intent: 'plan', stages: ['plan'], skipped: [], source: 'auto', reason: '', matched: [] },
+          stages: [stage({ usage: usage(1_000) }) as never],
+          attempts: [
+            {
+              id: 'x',
+              ordinal: 1,
+              cause: 'initial',
+              previousAttemptId: null,
+              supersededBy: 'review_revision',
+              archivedAt: '',
+              stage: stage({ usage: usage(500) }) as never,
+            },
+          ],
+        }),
+        run({ id: 'b', stages: [stage() as never] }),
+      ]),
+      30,
+      now,
+    )
+    expect(metrics.usage).toMatchObject({
+      reportedRuns: 1,
+      unreportedRuns: 1,
+      totalTokens: 1_500,
+      meanTokensPerRun: 1_500,
+      cost: 1,
+      reworkRounds: [{ stage: 'plan', rounds: 1 }],
+    })
+    expect(metrics.usage.scopes).toEqual([
+      { intent: 'plan', runs: 1 },
+      { intent: 'unrecorded', runs: 1 },
+    ])
+    expect(metrics.usage.byStage).toEqual([{ stage: 'plan', tokens: 1_500 }])
+  })
 })

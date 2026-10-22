@@ -16,6 +16,7 @@ const KIND_LABEL: Record<string, string> = {
   approval: 'Approved',
   deploy: 'Published',
   error: 'Error',
+  budget: 'Budget',
 }
 
 export function AuditFeed({ tower, me }: { tower: Tower; me: Principal }) {

@@ -93,7 +93,14 @@ export function applyTemplate(binding: Binding, templateId: string, params: Temp
 
   return {
     agents,
-    budgets: { maxRunMinutes: 10, maxRepairAttempts: 2, maxReviewRounds: 2 },
+    budgets: {
+      maxRunMinutes: 10,
+      maxRepairAttempts: 2,
+      maxReviewRounds: 2,
+      reviewRoundsByStage: { research: 1 },
+      // Checkout and payment changes: a stage that cannot pass review goes to a person, not forward.
+      onRoundsExhausted: 'ask',
+    },
     reviewPolicy: {
       assertionChanges: true,
       sensitivePaths: ['**/checkout/**', '**/payment*/**', '**/pricing*'],

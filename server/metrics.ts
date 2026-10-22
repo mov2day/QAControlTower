@@ -1,4 +1,5 @@
-import type { Run, TowerState } from '../src/types.js'
+import type { Run, Stage, TowerState } from '../src/types.js'
+import { summarizeRunUsage } from './usage.js'
 
 export interface Metrics {
   windowDays: number
@@ -20,6 +21,21 @@ export interface Metrics {
     maxMinutes: number | null
   }
   autoReview: { pass: number; revise: number; fail: number }
+  /** Tokens as the runtime reported them; runs whose runtime reported none are counted apart, not as zero. */
+  usage: {
+    reportedRuns: number
+    unreportedRuns: number
+    totalTokens: number
+    meanTokensPerRun: number | null
+    /** Share of reported tokens spent on rework and the re-reviews it caused. */
+    reworkShare: number | null
+    cost: number
+    byStage: { stage: Stage; tokens: number }[]
+    /** Rework rounds per stage, across runs: the number to watch when tuning round limits. */
+    reworkRounds: { stage: Stage; rounds: number }[]
+    /** Stage sets chosen for runs, so a pipeline that always runs everything is visible. */
+    scopes: { intent: string; runs: number }[]
+  }
   repositories: { name: string; runs: number; passed: number; denials: number }[]
 }
 
@@ -64,6 +80,32 @@ export function computeMetrics(state: TowerState, windowDays = 30, now = new Dat
   const verdicts = { pass: 0, revise: 0, fail: 0 }
   for (const review of reviews) verdicts[review.verdict]++
 
+  const summaries = runs.map((run) => summarizeRunUsage(run))
+  const reported = summaries.filter((summary) => summary.reported)
+  const spent = reported.reduce((sum, summary) => sum + summary.totalTokens, 0)
+  const reworkSpent = reported.reduce(
+    (sum, summary) => sum + (summary.reworkShare ?? 0) * summary.totalTokens,
+    0,
+  )
+  const stageTokens = new Map<Stage, number>()
+  for (const summary of reported) {
+    for (const entry of summary.byStage) {
+      const tokens = [entry.work, entry.rework, entry.review].reduce(
+        (sum, usage) => sum + usage.input + usage.output + usage.reasoning,
+        0,
+      )
+      stageTokens.set(entry.stage, (stageTokens.get(entry.stage) ?? 0) + tokens)
+    }
+  }
+  const rounds = new Map<Stage, number>()
+  for (const run of runs) {
+    for (const attempt of run.attempts ?? []) {
+      if (attempt.supersededBy === 'review_revision') {
+        rounds.set(attempt.stage.stage, (rounds.get(attempt.stage.stage) ?? 0) + 1)
+      }
+    }
+  }
+
   const byRepository = new Map<string, { runs: number; passed: number; denials: number }>()
   for (const run of runs) {
     const entry = byRepository.get(run.repositoryName) ?? { runs: 0, passed: 0, denials: 0 }
@@ -91,6 +133,24 @@ export function computeMetrics(state: TowerState, windowDays = 30, now = new Dat
       maxMinutes: round(turnarounds.length ? Math.max(...turnarounds) : null),
     },
     autoReview: verdicts,
+    usage: {
+      reportedRuns: reported.length,
+      unreportedRuns: runs.length - reported.length,
+      totalTokens: spent,
+      meanTokensPerRun: reported.length ? Math.round(spent / reported.length) : null,
+      reworkShare: spent > 0 ? Math.round((reworkSpent / spent) * 1000) / 1000 : null,
+      cost: Math.round(reported.reduce((sum, summary) => sum + summary.total.cost, 0) * 10_000) / 10_000,
+      byStage: [...stageTokens.entries()]
+        .map(([stage, tokens]) => ({ stage, tokens }))
+        .sort((a, b) => b.tokens - a.tokens),
+      reworkRounds: [...rounds.entries()]
+        .map(([stage, count]) => ({ stage, rounds: count }))
+        .sort((a, b) => b.rounds - a.rounds),
+      scopes: tally(runs.map((run) => run.scope?.intent ?? 'unrecorded')).map(([intent, count]) => ({
+        intent,
+        runs: count,
+      })),
+    },
     repositories: [...byRepository.entries()]
       .map(([name, value]) => ({ name, ...value }))
       .sort((a, b) => b.runs - a.runs),

@@ -27,6 +27,67 @@ function Bars({ rows, empty }: { rows: { label: string; count: number }[]; empty
   )
 }
 
+const compact = (value: number) =>
+  value >= 1_000_000
+    ? `${(value / 1_000_000).toFixed(1)}M`
+    : value >= 1_000
+      ? `${(value / 1_000).toFixed(1)}k`
+      : String(value)
+
+/** Tokens as the runtime reported them, and where rework is going; unreported runs are counted, not guessed. */
+function UsageSummary({ usage }: { usage: Metrics['usage'] }) {
+  if (usage.reportedRuns === 0) {
+    return (
+      <p className="hint" data-testid="usage-none">
+        Token use: the runtime reported none for {usage.unreportedRuns} run(s), so spend is unknown.
+      </p>
+    )
+  }
+  return (
+    <div data-testid="usage-summary">
+      <h3>Tokens and effort</h3>
+      <dl className="tiles">
+        <div>
+          <dt>Tokens used</dt>
+          <dd>{compact(usage.totalTokens)}</dd>
+        </div>
+        <div>
+          <dt>Tokens per run</dt>
+          <dd>{usage.meanTokensPerRun === null ? '–' : compact(usage.meanTokensPerRun)}</dd>
+        </div>
+        <div>
+          <dt>Spent on rework</dt>
+          <dd>{usage.reworkShare === null ? '–' : `${Math.round(usage.reworkShare * 100)}%`}</dd>
+        </div>
+        {usage.cost > 0 && (
+          <div>
+            <dt>Reported cost</dt>
+            <dd>{usage.cost.toFixed(2)}</dd>
+          </div>
+        )}
+      </dl>
+      <div className="columns">
+        <div>
+          <h3>Tokens by stage</h3>
+          <Bars rows={usage.byStage.map((row) => ({ label: row.stage, count: row.tokens }))} empty="None." />
+        </div>
+        <div>
+          <h3>Rework rounds by stage</h3>
+          <Bars
+            rows={usage.reworkRounds.map((row) => ({ label: row.stage, count: row.rounds }))}
+            empty="No stage was sent back."
+          />
+        </div>
+      </div>
+      <p className="hint">
+        Stages chosen: {usage.scopes.map((row) => `${row.intent} ${row.runs}`).join(' · ') || 'none'}.
+        {usage.unreportedRuns > 0 &&
+          ` ${usage.unreportedRuns} run(s) reported no tokens and are not counted.`}
+      </p>
+    </div>
+  )
+}
+
 /** How the governed agents have actually behaved: what was blocked, what needed a human, how long it took. */
 export function Dashboard() {
   const [days, setDays] = useState(30)
@@ -118,6 +179,8 @@ export function Dashboard() {
         Independent review: {metrics.autoReview.pass} pass · {metrics.autoReview.revise} sent back ·{' '}
         {metrics.autoReview.fail} failed. Slowest human decision: {minutes(turnaround.maxMinutes)}.
       </p>
+
+      <UsageSummary usage={metrics.usage} />
 
       {metrics.repositories.length > 0 && (
         <table className="repo-table">

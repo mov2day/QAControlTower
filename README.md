@@ -57,8 +57,64 @@ and CI workflow files layered on top.
 Every stage is reviewed by the Reviewer on a **different model** (publishing refuses
 otherwise; a different vendor is best). Deterministic checks run first and a failed
 blocking check overrides a model "pass". A `revise` verdict sends the stage back with
-the feedback, up to _Review rounds_ (default 2), then a human decides; `fail` goes to a
-human at once. An unreadable verdict is never treated as a pass.
+the feedback, up to _Review rounds_, then the stage either closes with its findings recorded
+or a human decides (_When rounds run out_); `fail` goes to a human at once. An unreadable
+verdict is never treated as a pass.
+
+### Keeping the review loop cheap
+
+A rework used to start the stage again from the task. It is now a **patch**: the stage gets its
+previous draft and only the blocking findings, and is told to edit those points and not to
+investigate again. The loop is bounded four ways:
+
+- **Per-stage rounds.** _Rework rounds_ per stage override the binding default (new bindings:
+  1 round, 2 for Implement).
+- **Severity gating.** Only blocker and major findings send work back; minor notes ride along.
+- **Scoped re-review.** A re-review checks only the previous findings. A _new_ major finding that
+  is not about them is kept as a note, so a reviewer cannot invent fresh work every round.
+  Blockers and failed automated checks always stand.
+- **No-progress stop.** If the same blocking findings come back and there are no fewer of them,
+  the loop ends at once instead of spending the remaining rounds.
+
+_When rounds run out_: **Continue with findings recorded** (the caveats stay on the stage and are
+passed to the next one; a human gate still asks for approval), **Stop and ask a person**, or unset
+to keep the earlier rule (ask only at human gates). The same limits apply to a plain `opencode`
+session through the Orchestrator's gate.
+
+## Running only what a request needs
+
+When a run starts, the request is classified and only the stages it needs are created:
+
+| Request                                       | Stages                        |
+| --------------------------------------------- | ----------------------------- |
+| Analysis, explanation, review, investigation  | Research                      |
+| A plan, design, roadmap, proposal             | Research, Plan                |
+| A change (fix, add, implement, refactor, ...) | every enabled stage           |
+| Nothing decides it                            | every enabled stage (default) |
+
+"Do not implement", "no code changes", "analysis only" and "plan only" set a ceiling. The choice, the
+words that decided it and the stages skipped are recorded on the run, in the audit log and in the
+evidence. `POST /api/runs` accepts `scope: "analysis" | "plan" | "change"` to override it. A stage a
+repository disabled is never added. In a plain `opencode` session the classifier does not run (the
+plugin never sees the original request); the Orchestrator's instructions carry the same rules, and the
+per-stage round limits are enforced by the plugin.
+
+## Context, tokens and the audit trail
+
+- **Context.** Each stage is sent only the earlier work it acts on in full (Plan: Research; Implement:
+  the plan; Verify: the plan and the Execute evidence) and the rest as a short digest or not at all.
+  Everything is held to a character budget (`maxContextChars`, default 48,000); the task, repair
+  failures and rework findings are never clipped. The size of what each stage was sent is stored
+  (an estimate: characters ÷ 4).
+- **Tokens.** Tokens and cost are read from the runtime's own assistant-message reports for each stage
+  and each review, including delegated sessions. Where the runtime reports nothing the Tower says
+  "unknown", never zero. A _Token budget per run_ warns at 80% (audited once) and holds the run for a
+  person at 100%. Plain `opencode` sessions send a `usage` trace event per finished message.
+- **Ledger.** _Usage and ledger_ in the Run Inspector (`GET /api/runs/:id/ledger`, and inside the
+  evidence export) is one ordered account of the stages chosen, each attempt, each review round (with
+  downgraded findings and no-progress stops), budget events, operator controls, the escalation and the
+  tokens each cost. The dashboard shows tokens by stage, the share spent on rework and rework rounds
+  per stage. Audit kinds `scope`, `usage` and `budget` make these searchable.
 
 ## Untrusted content
 

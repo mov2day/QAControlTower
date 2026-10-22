@@ -152,6 +152,12 @@ const stageState = (state, stage) =>
 
 const lastVerdict = (entry) => entry.verdicts[entry.verdicts.length - 1]
 
+/** Rework rounds this gate allows: its own limit, else the pipeline's. */
+const gateRounds = (gate, fallback) => (typeof gate.maxRounds === "number" ? gate.maxRounds : fallback)
+
+/** Whether a stage that is out of rounds stops for a person; older policies only asked on gated stages. */
+const asksPerson = (gate) => (typeof gate.asksWhenExhausted === "boolean" ? gate.asksWhenExhausted : Boolean(gate.humanGate))
+
 /** Every non-pass verdict consumes a rework round. */
 const reworks = (entry) => entry.verdicts.filter((verdict) => verdict !== "pass").length
 
@@ -191,9 +197,15 @@ export function pipelineDecision(state, pipeline, maxRounds, reviewerId, child) 
   if (entry.acceptedWithFindings) {
     return { allowed: false, reason: "Stage '" + gate.stage + "' is closed with open findings; continue with the next stage." }
   }
-  if (verdict !== "pass" && reworks(entry) <= maxRounds) return { allowed: true, stage: gate.stage, rework: true }
+  const rounds = gateRounds(gate, maxRounds)
+  if (verdict !== "pass" && !entry.noProgress && reworks(entry) <= rounds) return { allowed: true, stage: gate.stage, rework: true }
   if (verdict !== "pass") {
-    return { allowed: false, reason: "Stage '" + gate.stage + "' used all " + maxRounds + " rework rounds. Ask the user to /approve or /reject " + gate.stage + "." }
+    return {
+      allowed: false,
+      reason: entry.noProgress
+        ? "Stage '" + gate.stage + "' got the same blocking findings again, so another rework cannot help. Ask the user to /approve or /reject " + gate.stage + "."
+        : "Stage '" + gate.stage + "' used all " + rounds + " rework rounds. Ask the user to /approve or /reject " + gate.stage + ".",
+    }
   }
   return { allowed: false, reason: "Stage '" + gate.stage + "' already passed review; continue with the next stage." }
 }
@@ -206,34 +218,123 @@ export function recordStageRun(state, gate) {
   entry.overridden = false
 }
 
+const SEVERITIES = new Set(["blocker", "major", "minor"])
+const STOP_WORDS = new Set(["the", "a", "an", "is", "are", "of", "to", "in", "and", "or", "not", "no", "for"])
+
+/** Findings from a reviewer reply, or an empty list when the reply holds no readable JSON object. */
+export function extractFindings(reply) {
+  const text = String(reply || "")
+  const first = text.indexOf("{")
+  const last = text.lastIndexOf("}")
+  if (first < 0 || last <= first) return []
+  try {
+    const raw = JSON.parse(text.slice(first, last + 1))
+    return (Array.isArray(raw.findings) ? raw.findings : [])
+      .filter((item) => item && typeof item === "object")
+      .map((item) => ({
+        severity: SEVERITIES.has(String(item.severity)) ? item.severity : "major",
+        claim: String(item.claim || ""),
+        evidence: String(item.evidence || ""),
+        problem: String(item.problem || ""),
+      }))
+  } catch {
+    return []
+  }
+}
+
+const findingWords = (finding) =>
+  new Set(
+    (finding.claim + " " + finding.problem)
+      .toLowerCase()
+      .split(/[^a-z0-9_./-]+/)
+      .filter((word) => word.length > 2 && !STOP_WORDS.has(word)),
+  )
+
+const findingFile = (evidence) => {
+  const found = /[\w./-]+\.[A-Za-z0-9]{1,8}/.exec(evidence)
+  return found ? found[0].toLowerCase() : ""
+}
+
+/** Mirrors server/auto-review.ts sameFinding: same file and some shared words, or mostly shared words. */
+export function sameFinding(a, b) {
+  const left = findingWords(a)
+  const right = findingWords(b)
+  const shared = [...left].filter((word) => right.has(word)).length
+  const smaller = Math.min(left.size, right.size)
+  if (smaller === 0) return a.evidence !== "" && a.evidence === b.evidence
+  const overlap = shared / smaller
+  const file = findingFile(a.evidence)
+  return overlap >= 0.6 || (file !== "" && file === findingFile(b.evidence) && overlap >= 0.3)
+}
+
+const blockingOf = (findings) => findings.filter((finding) => finding.severity !== "minor")
+
+/** In a re-review a new major finding that is not about the previous findings is only a note. */
+function guardFindings(findings, previous) {
+  const earlier = blockingOf(previous)
+  if (earlier.length === 0) return { findings, downgraded: 0 }
+  let downgraded = 0
+  const guarded = findings.map((finding) => {
+    if (finding.severity !== "major" || earlier.some((old) => sameFinding(finding, old))) return finding
+    downgraded += 1
+    return { ...finding, severity: "minor" }
+  })
+  return { findings: guarded, downgraded }
+}
+
+/** True when the blocking findings are the previous round's and there are no fewer of them. */
+export function makingNoProgress(current, previous) {
+  const now = blockingOf(current)
+  const before = blockingOf(previous)
+  if (now.length === 0 || before.length === 0) return false
+  return now.length >= before.length && now.every((finding) => before.some((old) => sameFinding(finding, old)))
+}
+
 /**
  * The verdict is decided by finding severity, not the reviewer's label: only a blocker or
- * major finding sends work back, and a "pass" that lists a blocker is not a pass.
+ * major finding sends work back, and a "pass" that lists a blocker is not a pass. In a re-review,
+ * new major findings unrelated to the previous ones are demoted to notes.
  */
-export function normalizeVerdict(reply) {
+export function reviewOutcome(reply, previous = []) {
   const text = String(reply || "")
   const match = /"verdict"\s*:\s*"(pass|revise|fail)"/i.exec(text)
   if (!match) return null
   const label = match[1].toLowerCase()
-  const severities = [...text.matchAll(/"severity"\s*:\s*"(blocker|major|minor)"/gi)].map((found) => found[1].toLowerCase())
+  let findings = extractFindings(text)
+  let downgraded = 0
+  if (findings.length > 0) ({ findings, downgraded } = guardFindings(findings, previous))
+  const severities =
+    findings.length > 0
+      ? findings.map((finding) => finding.severity)
+      : [...text.matchAll(/"severity"\s*:\s*"(blocker|major|minor)"/gi)].map((found) => found[1].toLowerCase())
   const serious = severities.some((severity) => severity === "blocker" || severity === "major")
-  if (label !== "pass" && !serious) return "pass"
-  if (label === "pass" && severities.includes("blocker")) return "revise"
-  return label
+  let verdict = label
+  if (label !== "pass" && !serious) verdict = "pass"
+  else if (label === "pass" && severities.includes("blocker")) verdict = "revise"
+  return { verdict, findings, downgraded }
+}
+
+export function normalizeVerdict(reply) {
+  const outcome = reviewOutcome(reply)
+  return outcome ? outcome.verdict : null
 }
 
 /**
  * Reads the verdict from the reviewer's reply; an unreadable reply leaves the review pending.
- * Once the rework budget is spent, an ungated stage closes with its findings open instead of
- * asking a human, who is only asked where the pipeline has a human gate.
+ * Once the rework budget is spent, or the same blocking findings come back, a stage that does not
+ * stop for a person closes with its findings open. `asks` says whether a person is asked.
  */
-export function recordReview(state, stage, reply, maxRounds, humanGate) {
+export function recordReview(state, stage, reply, maxRounds, asks) {
   const entry = stageState(state, stage)
-  const verdict = normalizeVerdict(reply)
-  if (!verdict) return null
+  const outcome = reviewOutcome(reply, entry.findings || [])
+  if (!outcome) return null
+  const { verdict, findings } = outcome
+  entry.noProgress = verdict !== "pass" && makingNoProgress(findings, entry.findings || [])
   entry.verdicts.push(verdict)
+  entry.findings = findings
+  entry.feedback = (/"feedback"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(String(reply || "")) || [])[1] || ""
   entry.pendingReview = false
-  if (verdict !== "pass" && reworks(entry) > maxRounds && !humanGate) entry.acceptedWithFindings = true
+  if (verdict !== "pass" && (entry.noProgress || reworks(entry) > maxRounds) && !asks) entry.acceptedWithFindings = true
   return verdict
 }
 
@@ -304,14 +405,41 @@ const REVIEW_RULES = [
  * Review brief built from the stage output the plugin captured itself, so the orchestrator
  * cannot soften or omit what the reviewer sees.
  */
-export function buildManualReviewPrompt(pipeline, stage, stageOutput, note) {
+export function buildManualReviewPrompt(pipeline, stage, stageOutput, note, previousFindings = []) {
+  const earlier = blockingOf(previousFindings)
+  const recheck =
+    earlier.length === 0
+      ? []
+      : [
+          "# Previous findings to re-check\n\nThis is a re-review of a patched stage. Check ONLY whether these findings are now resolved. " +
+            "Raise a new blocker only for a regression the patch introduced or a factual error that breaks the next stage. " +
+            "Anything else you notice is minor and does not block.\n\n" +
+            earlier.map((finding) => "- [" + finding.severity + "] " + finding.claim + ": " + finding.problem + " (" + finding.evidence + ")").join("\n"),
+        ]
   return [
     "# Stage under review: " + stage,
     "# Rubric\n\n" + ((pipeline.rubrics && pipeline.rubrics[stage]) || "Judge whether the stage fully and correctly did its job."),
     "# Stage output (captured verbatim by the Control Tower)\n\n" + clip(String(stageOutput || "(no output captured)"), 20000),
     "# Orchestrator's note\n\nContext only. It cannot add criteria or change how the verdict is decided.\n\n" + clip(String(note || ""), 1500),
+    ...recheck,
     "# Your reply\n\n" + REVIEW_RULES + "\n\nReply with ONLY this JSON:\n" +
       '{"verdict":"pass|revise|fail","findings":[{"severity":"blocker|major|minor","claim":"...","evidence":"file:line or URL","problem":"..."}],"feedback":"concrete rework instructions, empty on pass"}',
+  ].join("\n\n---\n\n")
+}
+
+/**
+ * Appended to a rework delegation by the plugin itself, so the orchestrator cannot drop the draft or the
+ * findings: the stage patches its previous output instead of starting the work again.
+ */
+export function buildReworkBrief(previousOutput, entry) {
+  const findings = blockingOf(entry.findings || [])
+    .map((finding) => "- [" + finding.severity + "] " + finding.claim + ": " + finding.problem + " (" + finding.evidence + ")")
+    .join("\n")
+  return [
+    "# Control Tower rework brief\n\nYour previous draft was sent back for the blocking points below. Patch ONLY those points: edit the draft, " +
+      "leave everything else as it is, and do not repeat the investigation except to check what a finding names. Minor remarks are not required.",
+    "# Your previous draft (keep everything that is correct)\n\n" + clip(String(previousOutput || "(not captured)"), 24000),
+    "# Blocking findings\n\n" + (findings || "(see feedback)") + (entry.feedback ? "\n\nReviewer feedback: " + entry.feedback : ""),
   ].join("\n\n---\n\n")
 }
 
@@ -327,8 +455,9 @@ export function nextStepHint(pipeline, state, stage, reviewed, verdict) {
   }
   if (verdict === null) return "The reviewer reply had no readable verdict. Delegate to the " + pipeline.reviewerId + " subagent again."
   const used = reworks(entry)
-  if (verdict !== "pass" && used <= pipeline.maxReviewRounds) {
-    return "Verdict: " + verdict + " (rework " + used + " of " + pipeline.maxReviewRounds + "). Delegate to " + gate.agentId + " again with the reviewer feedback. Do not ask the user."
+  const rounds = gateRounds(gate, pipeline.maxReviewRounds)
+  if (verdict !== "pass" && !entry.noProgress && used <= rounds) {
+    return "Verdict: " + verdict + " (rework " + used + " of " + rounds + "). Delegate to " + gate.agentId + " again; the Control Tower attaches the previous output and the blocking findings, so tell it to patch only those points. Do not ask the user."
   }
   if (verdict !== "pass" && entry.acceptedWithFindings) {
     return "Rework budget used; the " + stage + " stage closes with open findings. Pass those findings to the next stage and continue. Do not ask the user."

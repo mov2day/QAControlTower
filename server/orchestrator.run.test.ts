@@ -8,6 +8,7 @@ import { verifyAuditChain } from './audit.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
 import type { InstancePool } from './opencode-server.js'
 import { Orchestrator } from './orchestrator.js'
+import { summarizeRunUsage } from './usage.js'
 import { Store } from './store.js'
 
 /** Scripted stand-in for `opencode serve`: no process, no model. */
@@ -17,6 +18,8 @@ interface Script {
   /** Shell commands the session ran, per agent, as OpenCode would record them. */
   commands?(agent: string, call: number): { command: string; exit: number }[]
   diff?(agent: string): { file: string; patch: string }[]
+  /** Input tokens the runtime reports for a session of this agent. */
+  tokens?(agent: string, call: number): number
 }
 
 function fakePool(script: Script) {
@@ -41,9 +44,14 @@ function fakePool(script: Script) {
     messages: async (sessionId: string) => {
       const owner = sessions.get(sessionId)
       const commands = owner ? (script.commands?.(owner.agent, owner.call) ?? []) : []
+      const tokens = owner ? (script.tokens?.(owner.agent, owner.call) ?? 0) : 0
       return [
         {
-          info: { id: 'm', role: 'assistant' },
+          info: {
+            id: 'm',
+            role: 'assistant',
+            ...(tokens > 0 ? { tokens: { input: tokens, output: 0, reasoning: 0 }, cost: tokens / 1e6 } : {}),
+          },
           parts: commands.map((c) => ({
             type: 'tool',
             tool: 'bash',
@@ -138,6 +146,41 @@ describe('Orchestrator pipeline', () => {
     expect(prompts[1].text).toContain('research finished')
     expect(store.get().audit.find((e) => e.title === 'Run accepted')?.actor).toBe('alice (owner)')
     expect(verifyAuditChain(store.get().audit).ok).toBe(true)
+  })
+
+  it('gives an analysis request only the Research stage and records why', async () => {
+    const { pool, prompts } = fakePool({ reply: (agent) => `${agent} finished` })
+    const binding = await seed(newBinding(['research', 'plan', 'implement', 'execute', 'verify']))
+    const run = await new Orchestrator(store, pool).startRun(binding, 'Explain how the cart total is built')
+    const done = await settle(run.id)
+
+    expect(done.status).toBe('passed')
+    expect(done.stages.map((stage) => stage.stage)).toEqual(['research'])
+    expect(prompts.map((p) => p.agent)).toEqual(['research'])
+    expect(done.scope).toMatchObject({
+      intent: 'analysis',
+      source: 'auto',
+      stages: ['research'],
+      skipped: ['plan', 'implement', 'execute', 'verify'],
+    })
+    const entry = store.get().audit.find((e) => e.kind === 'scope')
+    expect(entry?.runId).toBe(run.id)
+    expect(entry?.title).toContain('research')
+    expect(verifyAuditChain(store.get().audit).ok).toBe(true)
+  })
+
+  it('lets the caller widen the scope past what the request suggests', async () => {
+    const { pool } = fakePool({ reply: (agent) => `${agent} finished` })
+    const binding = await seed(newBinding(['research', 'plan']))
+    const run = await new Orchestrator(store, pool).startRun(
+      binding,
+      'Explain how the cart total is built',
+      'alice (owner)',
+      'plan',
+    )
+    const done = await settle(run.id)
+    expect(done.stages.map((stage) => stage.stage)).toEqual(['research', 'plan'])
+    expect(done.scope).toMatchObject({ intent: 'plan', source: 'override' })
   })
 
   it('pauses at a blocking gate and resumes after approval', async () => {
@@ -304,6 +347,187 @@ describe('Orchestrator pipeline', () => {
     expect(done.attempts).toHaveLength(1)
     expect(done.attempts?.[0]).toMatchObject({ cause: 'initial', ordinal: 1 })
     expect(done.attempts?.[0].stage.output).toBe('research v1')
+  })
+
+  describe('review loop control', () => {
+    const finding = (problem: string, severity = 'major', evidence = 'src/a.ts:1') => ({
+      severity,
+      claim: problem,
+      evidence,
+      problem,
+    })
+    const reviewing = async (replies: string[], tweak: (binding: Binding) => void = () => undefined) => {
+      const { pool, prompts } = fakePool({
+        reply: (agent, _text, call) => (agent === 'reviewer' ? replies[call - 1] : `draft ${call}`),
+      })
+      const binding = newBinding(['research'])
+      binding.pipeline[0].autoReview = true
+      binding.agents.find((a) => a.id === 'reviewer')!.model = 'other/model'
+      tweak(binding)
+      await seed(binding)
+      const run = await new Orchestrator(store, pool).startRun(binding, 'explain the cart total')
+      return { done: await settle(run.id), prompts }
+    }
+    const revise = (...findings: ReturnType<typeof finding>[]) =>
+      JSON.stringify({ verdict: 'revise', findings, feedback: 'fix it' })
+    const pass = JSON.stringify({ verdict: 'pass', findings: [], feedback: '' })
+
+    it('sends the previous draft and only the blocking findings back for a patch', async () => {
+      const { done, prompts } = await reviewing([
+        revise(finding('the cart total claim has no citation'), finding('style nit', 'minor')),
+        pass,
+      ])
+      expect(done.status).toBe('passed')
+      const rework = prompts.filter((p) => p.agent === 'research')[1].text
+      expect(rework).toContain('Your previous draft')
+      expect(rework).toContain('draft 1')
+      expect(rework).toContain('Patch ONLY those points')
+      expect(rework).toContain('no citation')
+      expect(rework).not.toContain('style nit')
+    })
+
+    it('asks the re-review to check only the earlier findings', async () => {
+      const { prompts } = await reviewing([revise(finding('the cart total claim has no citation')), pass])
+      const second = prompts.filter((p) => p.agent === 'reviewer')[1].text
+      expect(second).toContain('Previous findings to re-check')
+      expect(second).toContain('no citation')
+    })
+
+    it('treats a new major finding in a re-review as a note, so it cannot start another round', async () => {
+      const { done } = await reviewing([
+        revise(finding('the cart total claim has no citation')),
+        revise(finding('pagination behaviour is not described anywhere', 'major', 'src/list.ts:9')),
+      ])
+      expect(done.status).toBe('passed')
+      const reviews = done.stages[0].autoReviews!
+      expect(reviews.map((r) => r.verdict)).toEqual(['revise', 'pass'])
+      expect(reviews[1].downgraded).toBe(1)
+    })
+
+    it('stops when the same blocking finding comes back, without spending the remaining rounds', async () => {
+      const same = revise(finding('the cart total claim has no citation'))
+      const { done, prompts } = await reviewing([same, same, same], (binding) => {
+        binding.budgets.maxReviewRounds = 5
+        binding.budgets.onRoundsExhausted = 'ask'
+      })
+      expect(done.escalation?.reason).toBe('review_rounds_exhausted')
+      expect(done.escalation?.detail).toContain('not improving')
+      expect(done.stages[0].autoReviews?.at(-1)?.noProgress).toBe(true)
+      expect(prompts.filter((p) => p.agent === 'research')).toHaveLength(2)
+    })
+
+    it('honours a per-stage round limit over the binding default', async () => {
+      const { done, prompts } = await reviewing(
+        [
+          revise(finding('first problem with the claim')),
+          revise(finding('different problem with the claim')),
+        ],
+        (binding) => {
+          binding.budgets.maxReviewRounds = 5
+          binding.budgets.reviewRoundsByStage = { research: 0 }
+          binding.budgets.onRoundsExhausted = 'ask'
+        },
+      )
+      expect(done.escalation?.reason).toBe('review_rounds_exhausted')
+      expect(prompts.filter((p) => p.agent === 'research')).toHaveLength(1)
+    })
+
+    it('can close an exhausted stage with its findings open instead of asking a person', async () => {
+      const { done } = await reviewing([revise(finding('first problem with the claim'))], (binding) => {
+        binding.budgets.reviewRoundsByStage = { research: 0 }
+        binding.budgets.onRoundsExhausted = 'accept'
+      })
+      expect(done.status).toBe('passed')
+      expect(done.escalation).toBeNull()
+    })
+  })
+
+  describe('token accounting and budget', () => {
+    const reviewedRun = async (budget: number | undefined, replies: string[]) => {
+      const { pool } = fakePool({
+        reply: (agent, _text, call) => (agent === 'reviewer' ? replies[call - 1] : `draft ${call}`),
+        tokens: (agent) => (agent === 'reviewer' ? 100 : 1_000),
+        // The Plan stage must write a plan file or its blocking check sends it back.
+        diff: (agent) => (agent === 'planner' ? [{ file: 'docs/plans/p.md', patch: '+plan' }] : []),
+      })
+      const binding = newBinding(['research', 'plan'])
+      binding.pipeline.forEach((gate) => {
+        gate.autoReview = true
+        gate.review = 'off'
+      })
+      binding.agents.find((a) => a.id === 'reviewer')!.model = 'other/model'
+      binding.budgets.maxRunTokens = budget
+      binding.budgets.maxReviewRounds = 2
+      await seed(binding)
+      const run = await new Orchestrator(store, pool).startRun(binding, 'plan the next feature for the cart')
+      return settle(run.id, (r) => r.status !== 'running')
+    }
+    const pass = JSON.stringify({ verdict: 'pass', findings: [], feedback: '' })
+    const revise = JSON.stringify({
+      verdict: 'revise',
+      findings: [{ severity: 'blocker', claim: 'c', evidence: 'src/a.ts:1', problem: 'missing detail here' }],
+      feedback: 'fix',
+    })
+
+    it('records the tokens each stage and each review used, and the context sent', async () => {
+      const done = await reviewedRun(undefined, [pass, pass])
+      expect(done.escalation).toBeNull()
+      expect(done.status).toBe('passed')
+      expect(done.stages[0].usage?.input).toBe(1_000)
+      expect(done.stages[0].usage?.reportedMessages).toBe(1)
+      expect(done.stages[0].autoReviews?.[0].usage?.input).toBe(100)
+      expect(done.stages[1].context?.estimatedTokens).toBeGreaterThan(0)
+      const summary = summarizeRunUsage(done)
+      expect(summary).toMatchObject({
+        reported: true,
+        totalTokens: 2_200,
+        workTokens: 2_000,
+        reviewTokens: 200,
+      })
+      expect(summary.reworkTokens).toBe(0)
+      expect(store.get().audit.find((e) => e.kind === 'usage')?.title).toBe('Run usage: 2200 tokens')
+    })
+
+    it('counts a rework and its re-review as rework spend', async () => {
+      const done = await reviewedRun(undefined, [revise, pass, pass])
+      const summary = summarizeRunUsage(done)
+      expect(summary.workTokens).toBe(2_000)
+      expect(summary.reworkTokens).toBe(1_000)
+      expect(summary.reviewTokens).toBe(300)
+      expect(summary.reworkShare).toBeCloseTo((1_000 + 100) / 3_300, 2)
+    })
+
+    it('warns once at 80% of the budget, then holds the run for a person when it is reached', async () => {
+      const done = await reviewedRun(1_800, [pass, pass])
+      expect(done.escalation?.reason).toBe('token_budget_exhausted')
+      const budget = store.get().audit.filter((e) => e.kind === 'budget')
+      expect(budget.map((e) => e.title)).toEqual(['Token budget reached'])
+      expect(done.stages.map((s) => s.status)).toContain('awaiting_review')
+      expect(done.stages[1].status).not.toBe('passed')
+    })
+
+    it('records a warning without stopping when usage stays under the budget', async () => {
+      const done = await reviewedRun(2_700, [pass, pass])
+      expect(done.status).toBe('passed')
+      expect(done.budgetWarnedAt).toBeTruthy()
+      expect(
+        store
+          .get()
+          .audit.filter((e) => e.kind === 'budget')
+          .map((e) => e.title),
+      ).toEqual(['Token budget 80% used'])
+    })
+
+    it('never trips a budget when the runtime reports no usage', async () => {
+      const { pool } = fakePool({ reply: (agent) => `${agent} ok` })
+      const binding = newBinding(['research'])
+      binding.budgets.maxRunTokens = 1_000
+      await seed(binding)
+      const run = await new Orchestrator(store, pool).startRun(binding, 'explain the cart total')
+      const done = await settle(run.id)
+      expect(done.status).toBe('passed')
+      expect(summarizeRunUsage(done).reported).toBe(false)
+    })
   })
 
   it('escalates when automated review is enabled but the reviewer has no model', async () => {

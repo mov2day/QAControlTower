@@ -14,6 +14,7 @@ import { join, resolve } from "node:path"
 import {
   Outbox,
   buildManualReviewPrompt,
+  buildReworkBrief,
   canonicalJson,
   detectInjection,
   evaluateToolCall,
@@ -44,6 +45,7 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
   const sessionAgents = new Map()
   const parents = new Map()
   const pipelines = new Map()
+  const usageSeen = new Set()
   const pendingCalls = new Map()
   const stateDir = join(root, ".opencode", "control-tower", "state")
   const outboxFile = join(root, ".opencode", "control-tower", "outbox.json")
@@ -360,8 +362,17 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
         const step = pipelineDecision(state, pipeline.gates, pipeline.maxReviewRounds, pipeline.reviewerId, child)
         if (!step.allowed) deny(sessionID, tool, child, "PIPELINE-GATE", step.reason, input.callID)
         pendingCalls.set(input.callID, { root: sessionID, stage: step.stage, review: Boolean(step.review) })
+        const stageEntry = state.stages[step.stage]
         if (step.review) {
-          output.args.prompt = buildManualReviewPrompt(pipeline, step.stage, state.outputs[step.stage], args.prompt)
+          output.args.prompt = buildManualReviewPrompt(
+            pipeline,
+            step.stage,
+            state.outputs[step.stage],
+            args.prompt,
+            stageEntry ? stageEntry.findings || [] : [],
+          )
+        } else if (step.rework && stageEntry) {
+          output.args.prompt = String(args.prompt || "") + "\n\n---\n\n" + buildReworkBrief(state.outputs[step.stage], stageEntry)
         }
       }
     },
@@ -401,7 +412,13 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
           let verdict = null
           if (pending.review) {
             const gate = pipeline.gates.find((entry) => entry.stage === pending.stage)
-            verdict = recordReview(state, pending.stage, output.output, pipeline.maxReviewRounds, Boolean(gate && gate.humanGate))
+            verdict = recordReview(
+              state,
+              pending.stage,
+              output.output,
+              gate && typeof gate.maxRounds === "number" ? gate.maxRounds : pipeline.maxReviewRounds,
+              gate && typeof gate.asksWhenExhausted === "boolean" ? gate.asksWhenExhausted : Boolean(gate && gate.humanGate),
+            )
           } else {
             recordStageRun(state, pipeline.gates.find((gate) => gate.stage === pending.stage))
             state.outputs[pending.stage] = extractTaskResult(output.output)
@@ -497,6 +514,39 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
             parentSessionId: info.parentID || undefined,
             summary: info.parentID ? "child session created" : "session created",
           })
+        }
+      }
+      if (event.type === "message.updated") {
+        // One usage event per finished assistant message, so manual sessions are measured like Tower runs.
+        const info = (event.properties && event.properties.info) || {}
+        const tokens = info.tokens
+        if (info.role === "assistant" && info.id && info.time && info.time.completed && tokens && !usageSeen.has(info.id)) {
+          const input = Number(tokens.input) || 0
+          const output = Number(tokens.output) || 0
+          const reasoning = Number(tokens.reasoning) || 0
+          const cache = tokens.cache || {}
+          if (input + output + reasoning + (Number(cache.read) || 0) + (Number(cache.write) || 0) > 0) {
+            usageSeen.add(info.id)
+            const agent = typeof info.agent === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$/.test(info.agent) ? info.agent : undefined
+            trace({
+              category: "usage",
+              status: "info",
+              sessionId: info.sessionID,
+              agentId: agent,
+              summary: "tokens " + (input + output + reasoning) + (info.modelID ? " (" + String(info.modelID).slice(0, 80) + ")" : ""),
+              payload: {
+                messageId: info.id,
+                modelId: info.modelID ? String(info.modelID).slice(0, 120) : undefined,
+                providerId: info.providerID ? String(info.providerID).slice(0, 120) : undefined,
+                input,
+                output,
+                reasoning,
+                cacheRead: Number(cache.read) || 0,
+                cacheWrite: Number(cache.write) || 0,
+                cost: Number(info.cost) || 0,
+              },
+            })
+          }
         }
       }
       if (event.type === "session.error") {

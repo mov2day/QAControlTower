@@ -227,6 +227,59 @@ function install() {
           ],
           current: world.run.stages,
         })
+      if (p === '/api/runs/run_1/ledger')
+        return json({
+          runId: 'run_1',
+          task: 'Fix the cart total',
+          status: 'passed',
+          scope: {
+            intent: 'analysis',
+            stages: ['research'],
+            skipped: ['plan', 'implement'],
+            source: 'auto',
+            reason: 'The request asks for analysis.',
+            matched: ['explain'],
+          },
+          usage: {
+            reported: true,
+            total: {
+              input: 1200,
+              output: 300,
+              reasoning: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              cost: 0.0123,
+              reportedMessages: 2,
+            },
+            totalTokens: 1500,
+            byStage: [],
+            workTokens: 1000,
+            reworkTokens: 300,
+            reviewTokens: 200,
+            reworkShare: 0.2,
+            contextEstimatedTokens: 800,
+          },
+          entries: [
+            {
+              at: '2026-01-01T00:00:00Z',
+              kind: 'attempt',
+              stage: 'research',
+              title: 'research attempt 1 (initial): passed',
+              detail: '30s',
+              tokens: 1000,
+              contextTokens: 400,
+            },
+            {
+              at: '2026-01-01T00:01:00Z',
+              kind: 'review',
+              stage: 'research',
+              title: 'research review round 1: pass',
+              detail: '0 blocking, 1 minor',
+              tokens: null,
+              contextTokens: null,
+            },
+          ],
+        })
       if (p === '/api/runs/run_1/snapshot')
         return json(
           world.run.snapshot
@@ -671,5 +724,18 @@ describe('Run Inspector controls', () => {
     open()
     await screen.findByRole('heading', { name: 'Fix the cart total' })
     expect(screen.queryByRole('region', { name: 'Run controls' })).not.toBeInTheDocument()
+  })
+
+  it('shows where the effort of a run went: stages chosen, tokens, each attempt and review round', async () => {
+    const user = userEvent.setup()
+    open()
+    await user.click(await screen.findByRole('tab', { name: 'Usage and ledger' }))
+    const ledger = await screen.findByTestId('ledger')
+    expect(within(ledger).getByText(/Stages run:/)).toBeInTheDocument()
+    expect(within(ledger).getByText(/not needed: plan, implement/)).toBeInTheDocument()
+    expect(within(ledger).getByText('Tokens', { selector: 'dt' }).nextSibling).toHaveTextContent('1,500')
+    expect(within(ledger).getByText('Rework share').nextSibling).toHaveTextContent('20%')
+    expect(within(ledger).getByText('research attempt 1 (initial): passed')).toBeInTheDocument()
+    expect(within(ledger).getByText('0 blocking, 1 minor')).toBeInTheDocument()
   })
 })

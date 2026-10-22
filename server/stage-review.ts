@@ -1,15 +1,18 @@
-import type { AutoReview, Binding, EscalationReason, Run, Stage, TowerState } from '../src/types.js'
+import type { AutoReview, Binding, EscalationReason, Run, Stage, TowerState, Usage } from '../src/types.js'
 import type { AuditInput } from './audit.js'
 import {
+  asksWhenExhausted,
   buildReviewPrompt,
   citedPaths,
   decideVerdict,
+  makingNoProgress,
   nextReviewAction,
   parseVerdict,
+  roundsFor,
   stageChecks,
 } from './auto-review.js'
 import { REVIEWER_ID } from './catalog.js'
-import { textOf, type InstancePool } from './opencode-server.js'
+import { sessionUsage, textOf, type InstancePool } from './opencode-server.js'
 import {
   archiveAttempt,
   freshStage,
@@ -84,6 +87,7 @@ export class StageReviewer {
       fetchedUrls: stageRun.fetchedUrls ?? [],
     })
     const round = (stageRun.autoReviews ?? []).length + 1
+    const previousFindings = stageRun.autoReviews?.at(-1)?.findings ?? []
     const prompt = buildReviewPrompt({
       task: run.task,
       stage,
@@ -95,10 +99,12 @@ export class StageReviewer {
       flags: stageRun.flags,
       checks,
       round,
+      previousFindings,
     })
 
     let parsed: ReturnType<typeof parseVerdict> = null
     let sessionId: string | null = null
+    let usage: Usage | undefined
     try {
       const instance = await this.host.pool.get(binding.repositoryPath)
       const session = await instance.createSession(`Review ${STAGE_TITLES[stage]} #${round} — ${run.id}`)
@@ -129,6 +135,7 @@ export class StageReviewer {
             ),
           )
         }
+        usage = await sessionUsage(instance, session.id)
       } finally {
         clearTimeout(timer)
       }
@@ -149,7 +156,8 @@ export class StageReviewer {
       return 'escalated'
     }
 
-    const decided = decideVerdict(parsed, checks)
+    const decided = decideVerdict(parsed, checks, previousFindings)
+    const noProgress = decided.verdict !== 'pass' && makingNoProgress(decided.findings, previousFindings)
     const record: AutoReview = {
       round,
       at: new Date().toISOString(),
@@ -159,13 +167,17 @@ export class StageReviewer {
       feedback: decided.feedback,
       checks,
       sessionId,
+      ...(usage ? { usage } : {}),
+      ...(decided.downgraded ? { downgraded: decided.downgraded } : {}),
+      ...(noProgress ? { noProgress: true } : {}),
     }
-    const maxRounds = binding.budgets.maxReviewRounds ?? 2
+    const maxRounds = roundsFor(binding.budgets, stage)
     const reworks = [...(stageRun.autoReviews ?? []), record].filter(
       (entry) => entry.verdict !== 'pass',
     ).length
     const humanGate = binding.pipeline.find((gate) => gate.stage === stage)?.review === 'blocking'
-    const action = nextReviewAction(decided.verdict, reworks, maxRounds, humanGate)
+    const asksPerson = asksWhenExhausted(binding.budgets, humanGate)
+    const action = nextReviewAction(decided.verdict, reworks, maxRounds, asksPerson, noProgress)
 
     await this.host.transact(false, (state) => {
       const target = state.runs.find((entry) => entry.id === runId)
@@ -187,7 +199,7 @@ export class StageReviewer {
             action === 'rework'
               ? `Rework ${reworks} of ${maxRounds}. ${decided.feedback}`.trim()
               : action === 'continue'
-                ? `Rework budget used; continuing with open findings passed to the next stage. ${decided.feedback}`.trim()
+                ? `${noProgress ? 'The same blocking findings came back, so another round cannot help' : 'Rework budget used'}; continuing with open findings passed to the next stage. ${decided.feedback}`.trim()
                 : decided.feedback || `${decided.findings.length} finding(s).`,
           bindingId: binding.id,
           runId,
@@ -201,7 +213,16 @@ export class StageReviewer {
           attemptId: stageRun.attemptId ?? null,
           sessionId,
           agentId: REVIEWER_ID,
-          payload: { round, verdict: decided.verdict, action, findings: decided.findings.length },
+          payload: {
+            round,
+            verdict: decided.verdict,
+            action,
+            findings: decided.findings.length,
+            maxRounds,
+            downgraded: decided.downgraded ?? 0,
+            noProgress,
+            ...(usage && usage.reportedMessages > 0 ? { usage } : {}),
+          },
         },
       )
     })
@@ -213,7 +234,9 @@ export class StageReviewer {
       binding,
       stage,
       'review_rounds_exhausted',
-      `Still not passing after ${maxRounds} rework round(s): ${decided.feedback}`,
+      noProgress
+        ? `The same blocking findings came back after rework, so the stage is not improving: ${decided.feedback}`
+        : `Still not passing after ${maxRounds} rework round(s): ${decided.feedback}`,
     )
     return 'escalated'
   }

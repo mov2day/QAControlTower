@@ -1,6 +1,7 @@
-import type { AuditEvent, Run, StageAttempt, TowerState } from '../src/types.js'
+import type { AuditEvent, Run, RunLedger, StageAttempt, TowerState } from '../src/types.js'
 import { verifyAuditChain } from './audit.js'
 import { canonicalJson, sha256 } from './hash.js'
+import { buildRunLedger } from './ledger.js'
 
 export interface EvidenceBundle {
   schema: 1
@@ -26,6 +27,8 @@ export interface EvidenceBundle {
   stages: Run['stages']
   /** Superseded stage attempts (repairs, review revisions), oldest first. */
   attempts: StageAttempt[]
+  /** Stages chosen, every attempt and review round, and token usage as the runtime reported it. */
+  ledger: RunLedger
   /** Audit events for this run, oldest first. */
   audit: AuditEvent[]
   auditChainIntact: boolean
@@ -67,6 +70,7 @@ export function buildEvidence(state: TowerState, runId: string, now = new Date()
     },
     stages: run.stages,
     attempts: run.attempts ?? [],
+    ledger: buildRunLedger(run),
     audit: state.audit.filter((event) => event.runId === runId).reverse(),
     auditChainIntact: verifyAuditChain(state.audit).ok,
   }
@@ -80,6 +84,30 @@ export function verifyEvidence(bundle: EvidenceBundle): boolean {
 }
 
 const fence = (text: string) => (text ? `\n\`\`\`\n${text.replace(/```/g, '`​``')}\n\`\`\`\n` : ' _none_\n')
+
+function ledgerMarkdown(ledger: RunLedger): string[] {
+  const { usage } = ledger
+  const lines = ['## Effort and usage', '']
+  if (ledger.scope) {
+    lines.push(
+      `- Stages run: ${ledger.scope.stages.join(', ')}${ledger.scope.skipped.length > 0 ? `; not needed: ${ledger.scope.skipped.join(', ')}` : ''} (${ledger.scope.source}: ${ledger.scope.reason})`,
+    )
+  }
+  lines.push(
+    usage.reported
+      ? `- Tokens reported by the runtime: ${usage.totalTokens} (work ${usage.workTokens}, rework ${usage.reworkTokens}, review ${usage.reviewTokens}); rework share ${usage.reworkShare === null ? 'unknown' : `${Math.round(usage.reworkShare * 100)}%`}`
+      : '- Tokens: the runtime reported none, so spend is unknown.',
+    `- Context sent, estimated: ${usage.contextEstimatedTokens} tokens (characters ÷ 4)`,
+    '',
+  )
+  for (const entry of ledger.entries) {
+    lines.push(
+      `- ${entry.at} ${entry.title}${entry.detail ? ` — ${entry.detail}` : ''}${entry.tokens === null ? '' : ` [${entry.tokens} tokens]`}`,
+    )
+  }
+  lines.push('')
+  return lines
+}
 
 export function evidenceMarkdown(bundle: EvidenceBundle): string {
   const { run, policy } = bundle
@@ -99,6 +127,7 @@ export function evidenceMarkdown(bundle: EvidenceBundle): string {
     `- Audit chain intact: ${bundle.auditChainIntact ? 'yes' : '**NO**'}`,
     `- Bundle integrity: sha256 ${bundle.integrity.digest}`,
     '',
+    ...ledgerMarkdown(bundle.ledger),
   ]
   const sections = [
     ...bundle.attempts.map((attempt) => ({

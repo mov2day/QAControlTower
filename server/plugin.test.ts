@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Budgets } from '../src/types.js'
 import {
   decide,
   detectInjection,
@@ -253,6 +254,61 @@ describe('ControlTowerPlugin in a manually launched session', () => {
     expect(persisted.nextSeq).toBe(events.length)
   })
 
+  it('turns each finished assistant message into one usage event, and ignores unfinished or empty ones', async () => {
+    const batches: { events: Record<string, unknown>[]; producerId: string }[] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (String(url).endsWith('/api/plugin/events')) {
+        const batch = JSON.parse(String(init.body))
+        batches.push(batch)
+        return new Response(
+          JSON.stringify({
+            receipts: batch.events.map((e: { eventId: string }) => ({
+              eventId: e.eventId,
+              status: 'accepted',
+            })),
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response('{}', { status: 202 })
+    })
+    const { hooks } = await setup()
+    const message = (info: Record<string, unknown>) =>
+      hooks.event({ event: { type: 'message.updated', properties: { info } } })
+    const done = {
+      id: 'msg_1',
+      role: 'assistant',
+      sessionID: 'ses_u',
+      agent: 'research',
+      modelID: 'some-model',
+      time: { completed: 1 },
+      tokens: { input: 1200, output: 300, reasoning: 50, cache: { read: 900, write: 10 } },
+      cost: 0.02,
+    }
+    await message({ ...done, time: {} })
+    await message({ ...done, id: 'msg_2', tokens: { input: 0, output: 0 } })
+    await message(done)
+    await message(done)
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const usage = batches
+      .flatMap((batch) => batch.events)
+      .filter((event) => event.category === 'usage' && event.sessionId === 'ses_u')
+    expect(usage).toHaveLength(1)
+    expect(usage[0]).toMatchObject({
+      status: 'info',
+      agentId: 'research',
+      payload: {
+        messageId: 'msg_1',
+        input: 1200,
+        output: 300,
+        reasoning: 50,
+        cacheRead: 900,
+        cacheWrite: 10,
+        cost: 0.02,
+      },
+    })
+  })
+
   it('keeps events queued when the Tower is unreachable and still enforces policy', async () => {
     vi.stubGlobal('fetch', async () => {
       throw new Error('ECONNREFUSED')
@@ -439,7 +495,12 @@ describe('detectInjection', () => {
 describe('manual pipeline enforced on the orchestrator', () => {
   const REVISE =
     '{"verdict":"revise","findings":[{"severity":"major","problem":"uncited claim"}],"feedback":"cite lines"}'
-  const setupOrchestrator = async () => {
+  /** A different blocker each time, so the loop is not "going nowhere" and only the round limit ends it. */
+  const blocker = (n: number) =>
+    `{"verdict":"revise","findings":[{"severity":"blocker","claim":"issue${n}","evidence":"src/f${n}.ts:1","problem":"distinct${n} defect${n}"}],"feedback":"fix ${n}"}`
+  const setupOrchestrator = async (
+    budgets: Budgets = { maxRunMinutes: 10, maxRepairAttempts: 2, maxReviewRounds: 2 },
+  ) => {
     const root = mkdtempSync(join(tmpdir(), 'ct-orch-'))
     mkdirSync(join(root, '.opencode'), { recursive: true })
     const policy = compilePluginPolicy(
@@ -452,7 +513,7 @@ describe('manual pipeline enforced on the orchestrator', () => {
         defaultModel: null,
         agents: cloneBuiltInAgents(),
         pipeline: structuredClone(DEFAULT_PIPELINE),
-        budgets: { maxRunMinutes: 10, maxRepairAttempts: 2, maxReviewRounds: 2 },
+        budgets,
         reviewPolicy: { assertionChanges: true, sensitivePaths: [] },
         revokedSkills: [],
         createdAt: '',
@@ -549,7 +610,7 @@ describe('manual pipeline enforced on the orchestrator', () => {
     const { delegate, tryDelegate } = await setupOrchestrator()
     for (let round = 0; round < 3; round++) {
       await delegate('research', `attempt ${round}`)
-      await delegate('reviewer', REVISE)
+      await delegate('reviewer', blocker(round))
     }
     await expect(tryDelegate('research')).rejects.toThrow(/closed with open findings/)
     await expect(tryDelegate('planner')).resolves.toBeUndefined()
@@ -561,12 +622,87 @@ describe('manual pipeline enforced on the orchestrator', () => {
     await delegate('reviewer', '{"verdict":"pass"}')
     for (let round = 0; round < 3; round++) {
       await delegate('planner', `plan ${round}`)
-      const review = await delegate('reviewer', REVISE)
+      const review = await delegate('reviewer', blocker(round))
       if (round === 2) expect(review.output).toContain('Stop and ask the user')
     }
     await expect(tryDelegate('planner')).rejects.toThrow(/used all 2 rework rounds/)
     expect(await command('reject', 'plan')).toContain('rejected')
     await expect(tryDelegate('implementer')).rejects.toThrow(/rejected by a human/)
+  })
+
+  it('attaches the previous draft and only the blocking findings to a rework, whatever the orchestrator wrote', async () => {
+    const { delegate } = await setupOrchestrator()
+    await delegate('research', 'Draft one cites src/cart.js')
+    await delegate(
+      'reviewer',
+      '{"verdict":"revise","findings":[{"severity":"major","claim":"c","evidence":"src/cart.js:1","problem":"line numbers missing"},{"severity":"minor","problem":"style nit"}],"feedback":"add lines"}',
+    )
+    const rework = await delegate('research', 'Draft two', 'please try again')
+    expect(rework.args.prompt).toContain('please try again')
+    expect(rework.args.prompt).toContain('Your previous draft')
+    expect(rework.args.prompt).toContain('Draft one cites src/cart.js')
+    expect(rework.args.prompt).toContain('line numbers missing')
+    expect(rework.args.prompt).toContain('Patch ONLY those points')
+    expect(rework.args.prompt).not.toContain('style nit')
+  })
+
+  it('asks the re-review to check only the earlier findings, and demotes unrelated new majors', async () => {
+    const { delegate, tryDelegate } = await setupOrchestrator()
+    await delegate('research', 'Draft one')
+    await delegate(
+      'reviewer',
+      '{"verdict":"revise","findings":[{"severity":"major","claim":"c","evidence":"src/cart.js:1","problem":"line numbers missing"}]}',
+    )
+    await delegate('research', 'Draft two')
+    const second = await delegate(
+      'reviewer',
+      '{"verdict":"revise","findings":[{"severity":"major","claim":"pagination","evidence":"src/list.ts:9","problem":"pagination never described"}]}',
+    )
+    expect(second.args.prompt).toContain('Previous findings to re-check')
+    expect(second.args.prompt).toContain('line numbers missing')
+    expect(second.output).toContain('Verdict: pass')
+    await expect(tryDelegate('planner')).resolves.toBeUndefined()
+  })
+
+  it('closes the stage early when the same blocking finding comes back', async () => {
+    const { delegate, tryDelegate } = await setupOrchestrator()
+    await delegate('research', 'Draft one')
+    await delegate('reviewer', REVISE)
+    await delegate('research', 'Draft two')
+    const second = await delegate('reviewer', REVISE)
+    expect(second.output).toContain('closes with open findings')
+    await expect(tryDelegate('research')).rejects.toThrow(/closed with open findings/)
+    await expect(tryDelegate('planner')).resolves.toBeUndefined()
+  })
+
+  it('uses a stage-specific round limit, and can close an exhausted stage instead of asking', async () => {
+    const { delegate, tryDelegate } = await setupOrchestrator({
+      maxRunMinutes: 10,
+      maxRepairAttempts: 2,
+      maxReviewRounds: 3,
+      reviewRoundsByStage: { research: 0 },
+      onRoundsExhausted: 'accept',
+    })
+    await delegate('research', 'Draft one')
+    const review = await delegate('reviewer', blocker(1))
+    expect(review.output).toContain('closes with open findings')
+    await expect(tryDelegate('research')).rejects.toThrow(/closed with open findings/)
+    await expect(tryDelegate('planner')).resolves.toBeUndefined()
+  })
+
+  it('stops for a person at the round limit when the binding says to ask, even on an ungated stage', async () => {
+    const { delegate, tryDelegate } = await setupOrchestrator({
+      maxRunMinutes: 10,
+      maxRepairAttempts: 2,
+      maxReviewRounds: 3,
+      reviewRoundsByStage: { research: 0 },
+      onRoundsExhausted: 'ask',
+    })
+    await delegate('research', 'Draft one')
+    const review = await delegate('reviewer', blocker(1))
+    expect(review.output).toContain('Stop and ask the user')
+    await expect(tryDelegate('research')).rejects.toThrow(/used all 0 rework rounds/)
+    await expect(tryDelegate('planner')).rejects.toThrow(/has not passed independent review/)
   })
 
   it('recognises the orchestrator when OpenCode chose it as the default agent', async () => {

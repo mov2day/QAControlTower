@@ -194,6 +194,12 @@ export function RunTimeline({ run, onReview, onCancel }: Props) {
           )}
         </div>
       </header>
+      {run.scope && run.scope.skipped.length > 0 && (
+        <p className="meta" data-testid="run-scope">
+          Stages chosen for this request: {run.scope.stages.join(', ')}. Not needed:{' '}
+          {run.scope.skipped.join(', ')}. {run.scope.reason}
+        </p>
+      )}
       {run.escalation && (
         <div className="banner warn" role="status">
           <strong>Escalated: {run.escalation.reason.replace(/_/g, ' ')}.</strong> {run.escalation.detail}

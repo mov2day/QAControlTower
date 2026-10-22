@@ -23,6 +23,7 @@ export function PipelinePanel({ binding, models, patch }: Props) {
             <th>Enabled</th>
             <th>Auto review</th>
             <th>Human review</th>
+            <th>Rework rounds</th>
           </tr>
         </thead>
         <tbody>
@@ -64,6 +65,27 @@ export function PipelinePanel({ binding, models, patch }: Props) {
                     <option value="blocking">blocking</option>
                     <option value="off">off</option>
                   </select>
+                </td>
+                <td>
+                  <input
+                    type="number"
+                    min={0}
+                    max={5}
+                    aria-label={`Rework rounds for ${stage}`}
+                    placeholder={String(binding.budgets.maxReviewRounds ?? 2)}
+                    value={binding.budgets.reviewRoundsByStage?.[stage] ?? ''}
+                    onChange={(event) => {
+                      const rest = { ...binding.budgets.reviewRoundsByStage }
+                      if (event.target.value === '') delete rest[stage]
+                      else rest[stage] = Math.max(0, Number(event.target.value))
+                      patch({
+                        budgets: {
+                          ...binding.budgets,
+                          reviewRoundsByStage: Object.keys(rest).length > 0 ? rest : undefined,
+                        },
+                      })
+                    }}
+                  />
                 </td>
               </tr>
             )
@@ -117,6 +139,42 @@ export function PipelinePanel({ binding, models, patch }: Props) {
                 budgets: {
                   ...binding.budgets,
                   maxReviewRounds: Math.max(0, Number(event.target.value)),
+                },
+              })
+            }
+          />
+        </label>
+        <label>
+          When rounds run out
+          <select
+            value={binding.budgets.onRoundsExhausted ?? ''}
+            onChange={(event) =>
+              patch({
+                budgets: {
+                  ...binding.budgets,
+                  onRoundsExhausted: (event.target.value || undefined) as 'accept' | 'ask' | undefined,
+                },
+              })
+            }
+          >
+            <option value="">Ask only at human gates</option>
+            <option value="accept">Continue with findings recorded</option>
+            <option value="ask">Stop and ask a person</option>
+          </select>
+        </label>
+        <label>
+          Token budget per run
+          <input
+            type="number"
+            min={1000}
+            step={1000}
+            placeholder="none"
+            value={binding.budgets.maxRunTokens ?? ''}
+            onChange={(event) =>
+              patch({
+                budgets: {
+                  ...binding.budgets,
+                  maxRunTokens: event.target.value === '' ? undefined : Number(event.target.value),
                 },
               })
             }

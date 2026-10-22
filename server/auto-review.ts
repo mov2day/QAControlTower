@@ -1,5 +1,6 @@
 import type {
   AutoReview,
+  Budgets,
   CheckResult,
   CommandRecord,
   DenialRecord,
@@ -177,6 +178,8 @@ export interface ReviewInput {
   flags: ReviewFlag[]
   checks: CheckResult[]
   round: number
+  /** Findings from the previous review of this stage, so a re-review checks those and nothing new. */
+  previousFindings?: ReviewFinding[]
 }
 
 const clip = (text: string, max: number) =>
@@ -207,6 +210,22 @@ export function buildReviewPrompt(input: ReviewInput): string {
       `# Review flags\n\n${input.flags.map((f) => `- ${f.kind}: ${f.file} ${f.detail}`).join('\n')}`,
     )
   }
+  const previous = (input.previousFindings ?? []).filter((finding) => finding.severity !== 'minor')
+  if (input.round > 1 && previous.length > 0) {
+    sections.push(
+      [
+        '# Previous findings to re-check',
+        'This is a re-review of a patched stage. Check ONLY whether these findings are now resolved.',
+        'Raise a new blocker only for a regression the patch introduced or a factual error that breaks the next stage.',
+        'Anything else you notice is minor and does not block.',
+        previous
+          .map(
+            (finding) => `- [${finding.severity}] ${finding.claim}: ${finding.problem} (${finding.evidence})`,
+          )
+          .join('\n'),
+      ].join('\n\n'),
+    )
+  }
   sections.push(
     `# Automated checks\n\n${input.checks.map((c) => `- [${c.passed ? 'pass' : 'FAIL'}${c.blocking ? ', blocking' : ''}] ${c.id}: ${c.detail}`).join('\n') || '(none for this stage)'}`,
   )
@@ -229,6 +248,8 @@ export interface ParsedVerdict {
   verdict: Verdict
   findings: ReviewFinding[]
   feedback: string
+  /** Set by `decideVerdict` when it demoted findings that were not about the previous round. */
+  downgraded?: number
 }
 
 const SEVERITIES = new Set(['blocker', 'major', 'minor'])
@@ -266,7 +287,12 @@ export function parseVerdict(text: string): ParsedVerdict | null {
  * A failed blocking check overrides a model "pass": the model never outranks hard evidence.
  * Otherwise severity decides: minor-only findings pass, and a "pass" listing a blocker does not.
  */
-export function decideVerdict(parsed: ParsedVerdict, checks: CheckResult[]): ParsedVerdict {
+export function decideVerdict(
+  parsed: ParsedVerdict,
+  checks: CheckResult[],
+  previous: ReviewFinding[] = [],
+): ParsedVerdict {
+  parsed = guardScopeCreep(parsed, previous)
   const failed = checks.filter((check) => check.blocking && !check.passed)
   if (failed.length === 0) {
     const serious = parsed.findings.some((finding) => finding.severity !== 'minor')
@@ -292,19 +318,85 @@ export function decideVerdict(parsed: ParsedVerdict, checks: CheckResult[]): Par
   }
 }
 
+const STOP_WORDS = new Set(['the', 'a', 'an', 'is', 'are', 'of', 'to', 'in', 'and', 'or', 'not', 'no', 'for'])
+
+const tokensOf = (finding: ReviewFinding): Set<string> =>
+  new Set(
+    `${finding.claim} ${finding.problem}`
+      .toLowerCase()
+      .split(/[^a-z0-9_./-]+/)
+      .filter((word) => word.length > 2 && !STOP_WORDS.has(word)),
+  )
+
+const fileOf = (evidence: string) => /[\w./-]+\.[A-Za-z0-9]{1,8}/.exec(evidence)?.[0]?.toLowerCase() ?? ''
+
+/** Whether two findings are about the same thing: same cited file and some shared words, or mostly shared words. */
+export function sameFinding(a: ReviewFinding, b: ReviewFinding): boolean {
+  const left = tokensOf(a)
+  const right = tokensOf(b)
+  const shared = [...left].filter((word) => right.has(word)).length
+  const smaller = Math.min(left.size, right.size)
+  if (smaller === 0) return a.evidence !== '' && a.evidence === b.evidence
+  const overlap = shared / smaller
+  const file = fileOf(a.evidence)
+  return overlap >= 0.6 || (file !== '' && file === fileOf(b.evidence) && overlap >= 0.3)
+}
+
+const blocking = (findings: ReviewFinding[]) => findings.filter((finding) => finding.severity !== 'minor')
+
+/**
+ * In a re-review, a new major finding that is not about the previous findings is the reviewer finding
+ * fresh work, not checking the patch: it is kept as a minor note. Blockers always stand.
+ */
+export function guardScopeCreep(parsed: ParsedVerdict, previous: ReviewFinding[]): ParsedVerdict {
+  const earlier = blocking(previous)
+  if (earlier.length === 0) return parsed
+  let downgraded = 0
+  const findings = parsed.findings.map((finding) => {
+    if (finding.severity !== 'major' || earlier.some((old) => sameFinding(finding, old))) return finding
+    downgraded++
+    return { ...finding, severity: 'minor' as const }
+  })
+  return downgraded === 0 ? parsed : { ...parsed, findings, downgraded }
+}
+
+/** The blocking findings are the previous round's, and there are no fewer of them: another round cannot help. */
+export function makingNoProgress(current: ReviewFinding[], previous: ReviewFinding[]): boolean {
+  const now = blocking(current)
+  const before = blocking(previous)
+  if (now.length === 0 || before.length === 0) return false
+  return (
+    now.length >= before.length && now.every((finding) => before.some((old) => sameFinding(finding, old)))
+  )
+}
+
+/** Rework rounds allowed for a stage: its own limit, else the binding's, else two. */
+export function roundsFor(budgets: Budgets, stage: Stage): number {
+  return budgets.reviewRoundsByStage?.[stage] ?? budgets.maxReviewRounds ?? 2
+}
+
+/** Whether a stage that is out of rounds stops for a person. Unset keeps the earlier rule. */
+export function asksWhenExhausted(budgets: Budgets, humanGate: boolean): boolean {
+  if (budgets.onRoundsExhausted === 'ask') return true
+  if (budgets.onRoundsExhausted === 'accept') return false
+  return humanGate
+}
+
 export type ReviewAction = 'pass' | 'rework' | 'escalate' | 'continue'
 
 /**
- * `reworksSoFar` counts every non-pass verdict, including the one just recorded. A human is
- * asked only where the stage has a human gate; otherwise it closes with its findings open.
+ * `reworksSoFar` counts every non-pass verdict, including the one just recorded. `asksPerson` says
+ * whether a stage out of rounds (or going nowhere) stops for a human; otherwise it closes with its
+ * findings open. `noProgress` ends the loop early.
  */
 export function nextReviewAction(
   verdict: Verdict,
   reworksSoFar: number,
   maxRounds: number,
   humanGate = true,
+  noProgress = false,
 ): ReviewAction {
   if (verdict === 'pass') return 'pass'
-  if (reworksSoFar <= maxRounds) return 'rework'
+  if (reworksSoFar <= maxRounds && !noProgress) return 'rework'
   return humanGate ? 'escalate' : 'continue'
 }

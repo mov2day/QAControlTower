@@ -14,6 +14,23 @@ const metrics = (overrides: Partial<Metrics> = {}): Metrics => ({
   escalations: [{ reason: 'assertion_changed', count: 3 }],
   reviewTurnaround: { decided: 6, waiting: 2, meanMinutes: 95, maxMinutes: 300 },
   autoReview: { pass: 10, revise: 4, fail: 1 },
+  usage: {
+    reportedRuns: 10,
+    unreportedRuns: 2,
+    totalTokens: 1_250_000,
+    meanTokensPerRun: 125_000,
+    reworkShare: 0.31,
+    cost: 4.2,
+    byStage: [
+      { stage: 'research', tokens: 600_000 },
+      { stage: 'plan', tokens: 400_000 },
+    ],
+    reworkRounds: [{ stage: 'research', rounds: 5 }],
+    scopes: [
+      { intent: 'analysis', runs: 4 },
+      { intent: 'change', runs: 6 },
+    ],
+  },
   repositories: [{ name: 'storefront-web', runs: 12, passed: 9, denials: 7 }],
   ...overrides,
 })
@@ -58,5 +75,38 @@ describe('Dashboard', () => {
     expect(await screen.findByText('Nothing has been blocked in this window.')).toBeInTheDocument()
     expect(screen.getByText('No run was escalated.')).toBeInTheDocument()
     expect(screen.getByText('Mean run time').nextSibling).toHaveTextContent('–')
+  })
+
+  it('shows tokens, the rework share and the rework rounds per stage', async () => {
+    serve(metrics())
+    render(<Dashboard />)
+    const usage = await screen.findByTestId('usage-summary')
+    expect(within(usage).getByText('Tokens used').nextSibling).toHaveTextContent('1.3M')
+    expect(within(usage).getByText('Tokens per run').nextSibling).toHaveTextContent('125.0k')
+    expect(within(usage).getByText('Spent on rework').nextSibling).toHaveTextContent('31%')
+    expect(within(usage).getByText('Rework rounds by stage')).toBeInTheDocument()
+    expect(within(usage).getByText(/analysis 4 · change 6/)).toBeInTheDocument()
+    expect(within(usage).getByText(/2 run\(s\) reported no tokens/)).toBeInTheDocument()
+  })
+
+  it('says spend is unknown, rather than zero, when the runtime reported nothing', async () => {
+    serve(
+      metrics({
+        usage: {
+          reportedRuns: 0,
+          unreportedRuns: 3,
+          totalTokens: 0,
+          meanTokensPerRun: null,
+          reworkShare: null,
+          cost: 0,
+          byStage: [],
+          reworkRounds: [],
+          scopes: [],
+        },
+      }),
+    )
+    render(<Dashboard />)
+    expect(await screen.findByTestId('usage-none')).toHaveTextContent('spend is unknown')
+    expect(screen.queryByText('Tokens used')).not.toBeInTheDocument()
   })
 })

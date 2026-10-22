@@ -159,6 +159,18 @@ export interface Budgets {
   maxRepairAttempts: number
   /** Rework rounds an automated reviewer may request before a human decides. */
   maxReviewRounds?: number
+  /** Overrides `maxReviewRounds` for one stage, e.g. 1 for Research and 2 for Implement. */
+  reviewRoundsByStage?: Partial<Record<Stage, number>>
+  /**
+   * What happens when a stage is still failing review at its round limit. `accept` closes it with the
+   * open findings recorded as caveats; `ask` stops for a person. Unset keeps the earlier behaviour:
+   * ask where the stage has a human gate, accept elsewhere.
+   */
+  onRoundsExhausted?: 'accept' | 'ask'
+  /** Stops the run for a person once the runtime-reported tokens for the whole run pass this. */
+  maxRunTokens?: number
+  /** Upper bound on the characters of context sent to one stage; the default suits most repositories. */
+  maxContextChars?: number
 }
 
 export type BindingStatus = 'draft' | 'published' | 'revoked'
@@ -409,6 +421,26 @@ export interface RepairRecord {
   implementReview: ReviewRecord | null
 }
 
+/** Token and cost accounting as the runtime reported it. */
+export interface Usage {
+  input: number
+  output: number
+  reasoning: number
+  cacheRead: number
+  cacheWrite: number
+  /** Cost in the runtime's own currency units; 0 when it reported none. */
+  cost: number
+  /** Assistant messages that carried a usage report. False totals mean the runtime reported nothing. */
+  reportedMessages: number
+}
+
+/** How much context a stage was sent. Characters are exact; tokens are an estimate (characters ÷ 4). */
+export interface ContextStats {
+  chars: number
+  estimatedTokens: number
+  sections: { name: string; chars: number; clipped: boolean }[]
+}
+
 export type EscalationReason =
   | 'repair_budget_exhausted'
   | 'no_test_evidence'
@@ -418,6 +450,8 @@ export type EscalationReason =
   | 'review_rounds_exhausted'
   | 'injection_suspected'
   | 'mcp_write_used'
+  /** The run used more tokens than the binding allows. */
+  | 'token_budget_exhausted'
   /** The binding requires a person to authorize each repair attempt. */
   | 'repair_authorization'
 
@@ -445,6 +479,12 @@ export interface AutoReview {
   feedback: string
   checks: CheckResult[]
   sessionId: string | null
+  /** New major findings in a re-review that were not about the previous findings, treated as minor. */
+  downgraded?: number
+  /** The blocking findings repeated the previous round's, so further rework was judged pointless. */
+  noProgress?: boolean
+  /** Tokens this review itself used, when the runtime reported them. */
+  usage?: Usage
 }
 
 export interface ReviewFlag {
@@ -478,6 +518,10 @@ export interface StageRun {
   /** URLs returned by quarantined web readers during this stage. */
   fetchedUrls?: string[]
   autoReviews?: AutoReview[]
+  /** Tokens the stage's own session used, when the runtime reported them. */
+  usage?: Usage
+  /** What was sent to the stage. */
+  context?: ContextStats
   review: ReviewRecord | null
   error: string | null
 }
@@ -558,6 +602,23 @@ export interface RunControl {
   recovery?: { at: string; previousStatus: RunStatus; interruptedStages: Stage[] }
 }
 
+/** How much of the pipeline a request needs. */
+export type ScopeIntent = 'analysis' | 'plan' | 'change'
+
+/** Which stages a run was given, and why; recorded so a narrow run is never unexplained. */
+export interface RunScope {
+  intent: ScopeIntent
+  /** Stages created for the run, in pipeline order. */
+  stages: Stage[]
+  /** Enabled stages the request did not need. */
+  skipped: Stage[]
+  /** `default`: nothing in the request decided it, so the whole enabled pipeline runs. */
+  source: 'auto' | 'override' | 'default'
+  reason: string
+  /** Words in the request that decided it. */
+  matched: string[]
+}
+
 export interface Run {
   id: string
   bindingId: string
@@ -567,6 +628,10 @@ export interface Run {
   task: string
   status: RunStatus
   stages: StageRun[]
+  /** Absent on runs recorded before stage selection existed; those ran every enabled stage. */
+  scope?: RunScope
+  /** When the run first passed 80% of its token budget, so the warning is recorded once. */
+  budgetWarnedAt?: string | null
   /** Revisioned operator-control state; absent on runs recorded before controls existed. */
   control?: RunControl
   /** Absent on runs recorded before snapshots existed; those show provenance as unavailable. */
@@ -580,7 +645,21 @@ export interface Run {
 }
 
 export type AuditKind =
-  'allow' | 'deny' | 'review' | 'approval' | 'revocation' | 'deploy' | 'system' | 'error' | 'alert'
+  | 'allow'
+  | 'deny'
+  | 'review'
+  | 'approval'
+  | 'revocation'
+  | 'deploy'
+  | 'system'
+  | 'error'
+  | 'alert'
+  /** Which stages a run was given, and why. */
+  | 'scope'
+  /** Token and cost accounting for a run. */
+  | 'usage'
+  /** A run budget warning or stop. */
+  | 'budget'
 
 export interface AuditEvent {
   id: string
@@ -704,6 +783,17 @@ export interface Metrics {
     maxMinutes: number | null
   }
   autoReview: { pass: number; revise: number; fail: number }
+  usage: {
+    reportedRuns: number
+    unreportedRuns: number
+    totalTokens: number
+    meanTokensPerRun: number | null
+    reworkShare: number | null
+    cost: number
+    byStage: { stage: Stage; tokens: number }[]
+    reworkRounds: { stage: Stage; rounds: number }[]
+    scopes: { intent: string; runs: number }[]
+  }
   repositories: { name: string; runs: number; passed: number; denials: number }[]
 }
 
@@ -761,6 +851,8 @@ export const TRACE_CATEGORIES = [
   'control',
   'evidence',
   'capture',
+  /** Tokens and cost the runtime reported for a stage or review session. */
+  'usage',
 ] as const
 export type TraceCategory = (typeof TRACE_CATEGORIES)[number]
 
@@ -1139,4 +1231,56 @@ export interface TraceRetentionBoundary {
   /** Events received before this moment were removed. */
   before: string
   at: string
+}
+
+// --- Usage and run ledger ---------------------------------------------------
+
+export interface StageUsage {
+  stage: Stage
+  /** The first attempt. */
+  work: Usage
+  /** Every later attempt: review revisions and repairs. */
+  rework: Usage
+  /** The independent reviews of this stage, every round. */
+  review: Usage
+  attempts: number
+  reviewRounds: number
+  contextEstimatedTokens: number
+}
+
+export interface RunUsageSummary {
+  /** False when the runtime reported no usage at all, so the totals mean "unknown", not "free". */
+  reported: boolean
+  total: Usage
+  totalTokens: number
+  byStage: StageUsage[]
+  workTokens: number
+  reworkTokens: number
+  reviewTokens: number
+  /** Share of all tokens spent on later attempts and reviews of rework rounds; null when nothing was reported. */
+  reworkShare: number | null
+  contextEstimatedTokens: number
+}
+
+export type LedgerKind = 'scope' | 'attempt' | 'review' | 'budget' | 'control' | 'escalation'
+
+export interface LedgerEntry {
+  at: string
+  kind: LedgerKind
+  stage: Stage | null
+  title: string
+  detail: string
+  /** Tokens the runtime reported for this entry; null when it reported none. */
+  tokens: number | null
+  /** Estimated tokens of context sent (attempts only). */
+  contextTokens: number | null
+}
+
+export interface RunLedger {
+  runId: string
+  task: string
+  status: RunStatus
+  scope: RunScope | null
+  usage: RunUsageSummary
+  entries: LedgerEntry[]
 }

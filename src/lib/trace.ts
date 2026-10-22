@@ -20,6 +20,7 @@ export const CATEGORY_LABEL: Record<string, string> = {
   control: 'Control',
   evidence: 'Evidence',
   capture: 'Capture',
+  usage: 'Usage',
 }
 
 export const STATUS_LABEL: Record<string, string> = {

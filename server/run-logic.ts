@@ -3,6 +3,7 @@ import { isAbsolute, relative, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type {
   AttemptCause,
+  ContextStats,
   Binding,
   CommandRecord,
   EscalationReason,
@@ -13,6 +14,13 @@ import type {
   StageRun,
 } from '../src/types.js'
 import { canonicalJson, sha256 } from './hash.js'
+import {
+  clipText,
+  CONTEXT_INPUTS,
+  DEFAULT_CONTEXT_CHARS,
+  fitSections,
+  type Section,
+} from './context-budget.js'
 
 /** Pure pieces of the run pipeline: verdicts, prompts and stage resets, with no I/O beyond file existence. */
 
@@ -185,6 +193,8 @@ export const freshStage = (stage: StageRun): StageRun => ({
   flags: [],
   changedFiles: [],
   fetchedUrls: [],
+  usage: undefined,
+  context: undefined,
   review: null,
   error: null,
 })
@@ -216,16 +226,34 @@ export async function missingInRepo(repositoryPath: string, paths: string[]): Pr
   return missing
 }
 
-/** Builds the stage prompt from the task plus every prior stage's output. */
-export function composeStagePrompt(run: Run, stage: Stage, maxRepairs: number): string {
-  const sections = [`# Task\n\n${run.task}`]
-  for (const previous of run.stages) {
-    if (previous.stage === stage) break
-    if (!previous.output) continue
+/**
+ * Builds the stage prompt and reports how big it is. Each stage gets only the earlier work it acts on in
+ * full, background as a short digest, and everything is held to a character budget.
+ */
+export function composeStageContext(
+  run: Run,
+  stage: Stage,
+  maxRepairs: number,
+  maxChars = DEFAULT_CONTEXT_CHARS,
+): { prompt: string; stats: ContextStats } {
+  const sections: Section[] = [{ name: 'task', text: `# Task\n\n${clipText(run.task, 8_000)}`, core: true }]
+  for (const input of CONTEXT_INPUTS[stage]) {
+    const previous = run.stages.find((entry) => entry.stage === input.stage)
+    if (!previous?.output) continue
     const approved = previous.review?.decision === 'approved' ? ' (approved by reviewer)' : ''
-    sections.push(`# ${STAGE_TITLES[previous.stage]} output${approved}\n\n${previous.output}`)
+    const label = STAGE_TITLES[previous.stage]
+    const background = input.mode === 'digest' ? ' (digest)' : ''
+    sections.push({
+      name: `${previous.stage} output`,
+      text: `# ${label} output${approved}${background}\n\n${previous.output}`,
+      cap: input.cap,
+    })
     if (previous.review?.note) {
-      sections.push(`# Reviewer note on ${STAGE_TITLES[previous.stage]}\n\n${previous.review.note}`)
+      sections.push({
+        name: `${previous.stage} reviewer note`,
+        text: `# Reviewer note on ${label}\n\n${previous.review.note}`,
+        cap: 2_000,
+      })
     }
     const unresolved = previous.autoReviews?.at(-1)
     if (unresolved && unresolved.verdict !== 'pass') {
@@ -233,9 +261,11 @@ export function composeStagePrompt(run: Run, stage: Stage, maxRepairs: number): 
         .filter((finding) => finding.severity !== 'minor')
         .map((finding) => `- [${finding.severity}] ${finding.problem} (${finding.evidence})`)
         .join('\n')
-      sections.push(
-        `# Open findings from ${STAGE_TITLES[previous.stage]} (account for these)\n\n${open || unresolved.feedback}`,
-      )
+      sections.push({
+        name: `${previous.stage} open findings`,
+        text: `# Open findings from ${label} (account for these)\n\n${open || unresolved.feedback}`,
+        core: true,
+      })
     }
   }
   const repair = run.repairs.at(-1)
@@ -243,19 +273,48 @@ export function composeStagePrompt(run: Run, stage: Stage, maxRepairs: number): 
     const failures = repair.failedCommands
       .map((command) => `$ ${command.command}\n(exit ${command.exit ?? 'unknown'})\n${command.output}`)
       .join('\n\n')
-    sections.push(
-      `# Repair attempt ${repair.attempt} of ${maxRepairs}\n\nThe previous implementation failed verification. Fix the cause of these failures without weakening the tests.\n\n${failures}`,
-    )
+    sections.push({
+      name: 'repair',
+      text: `# Repair attempt ${repair.attempt} of ${maxRepairs}\n\nThe previous implementation failed verification. Fix the cause of these failures without weakening the tests.\n\n${failures}`,
+      core: true,
+    })
   }
   const lastReview = run.stages.find((entry) => entry.stage === stage)?.autoReviews?.at(-1)
   if (lastReview?.verdict === 'revise') {
+    // A rework is a patch: the draft comes back with only the points that block, not the whole task again.
+    const draft = (run.attempts ?? [])
+      .filter((entry) => entry.stage.stage === stage && entry.supersededBy === 'review_revision')
+      .at(-1)?.stage.output
     const findings = lastReview.findings
+      .filter((finding) => finding.severity !== 'minor')
       .map((finding) => `- [${finding.severity}] ${finding.claim}: ${finding.problem} (${finding.evidence})`)
       .join('\n')
-    sections.push(
-      `# Independent review feedback (round ${lastReview.round})\n\nYour previous attempt at this stage was sent back. Address every point.\n\n${lastReview.feedback}\n\n${findings}`,
-    )
+    if (draft) {
+      sections.push({
+        name: 'previous draft',
+        text: `# Your previous draft (keep everything that is correct)\n\n${draft}`,
+        cap: 24_000,
+      })
+    }
+    sections.push({
+      name: 'review feedback',
+      text:
+        `# Independent review feedback (round ${lastReview.round})\n\nYour previous draft was sent back for the blocking points below. ` +
+        'Patch ONLY those points: edit the draft above, leave everything else as it is, and do not repeat the ' +
+        'investigation except to check what a finding names. Minor remarks are not required.\n\n' +
+        `${lastReview.feedback}\n\n${findings}`,
+      core: true,
+    })
   }
-  sections.push(`# Your stage\n\nYou are the ${STAGE_TITLES[stage]} stage. Complete only this stage.`)
-  return sections.join('\n\n---\n\n')
+  sections.push({
+    name: 'stage',
+    text: `# Your stage\n\nYou are the ${STAGE_TITLES[stage]} stage. Complete only this stage.`,
+    core: true,
+  })
+  const { text, stats } = fitSections(sections, maxChars)
+  return { prompt: text, stats }
+}
+
+export function composeStagePrompt(run: Run, stage: Stage, maxRepairs: number): string {
+  return composeStageContext(run, stage, maxRepairs).prompt
 }
