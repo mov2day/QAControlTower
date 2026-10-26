@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Binding, Run, TowerState } from '../src/types.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
-import type { InstancePool } from './opencode-server.js'
+import { OpenCodeDriver } from './runtime/opencode.js'
+import { staticRuntimes } from './runtime/registry.js'
 import { Orchestrator } from './orchestrator.js'
 import { createInspector } from './inspector.js'
 import { SessionLinks } from './session-links.js'
@@ -29,7 +30,13 @@ function pool() {
     messages: async () => [],
   }
   return {
-    pool: { get: async () => instance, release: async () => undefined } as unknown as InstancePool,
+    pool: staticRuntimes(
+      new OpenCodeDriver({
+        get: async () => instance as never,
+        release: async () => undefined,
+        stopAll: async () => undefined,
+      }),
+    ),
     created,
   }
 }

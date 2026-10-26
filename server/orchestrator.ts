@@ -44,7 +44,7 @@ import {
 import type { SessionLinks } from './session-links.js'
 import type { TowerTraceInput, TraceRepository } from './trace-repo.js'
 import { StorageError, type StateStore } from './store.js'
-import { InstancePool, commandsRun, failedToolCalls, sessionUsage, textOf } from './opencode-server.js'
+import type { Runtimes } from './runtime/registry.js'
 import { isActiveRun } from '../src/types.js'
 import { DEFAULT_REVIEW_POLICY, classifyChanges, toRepoPath } from './review-policy.js'
 
@@ -87,7 +87,7 @@ export class Orchestrator {
 
   constructor(
     private readonly store: StateStore<TowerState>,
-    private readonly pool: InstancePool,
+    private readonly runtimes: Runtimes,
     inspector: { links: SessionLinks; trace: TraceRepository } | null = null,
   ) {
     this.inspector = inspector
@@ -102,7 +102,7 @@ export class Orchestrator {
     this.stageReviewer = new StageReviewer({
       store,
       transact: (durable, mutator) => this.tx(durable, mutator),
-      pool,
+      runtimes,
       sessions: this.sessions,
       cancelled: this.cancelled,
       currentRun: (runId) => this.currentRun(runId),
@@ -671,8 +671,8 @@ export class Orchestrator {
     })
 
     try {
-      const instance = await this.pool.get(binding.repositoryPath)
-      const session = await instance.createSession(`${STAGE_TITLES[stage]} — ${run.id}`)
+      const driver = this.runtimes.forBinding(binding).driver
+      const session = await driver.createSession(binding.repositoryPath, `${STAGE_TITLES[stage]} — ${run.id}`)
       this.sessions.set(session.id, {
         runId,
         agentId: stageRun.agentId,
@@ -704,7 +704,7 @@ export class Orchestrator {
       let timedOut = false
       const timer = setTimeout(() => {
         timedOut = true
-        void instance.abort(session.id)
+        void driver.abort(binding.repositoryPath, session.id)
       }, budgetMs)
 
       let output = ''
@@ -715,13 +715,12 @@ export class Orchestrator {
         binding.budgets.maxContextChars,
       )
       try {
-        const message = await instance.prompt(
-          session.id,
-          stageRun.agentId,
-          context.prompt,
-          agent?.model ?? binding.defaultModel,
-        )
-        output = textOf(message)
+        const reply = await driver.prompt(binding.repositoryPath, session.id, {
+          agent: stageRun.agentId,
+          text: context.prompt,
+          model: agent?.model ?? binding.defaultModel,
+        })
+        output = reply.text
       } finally {
         clearTimeout(timer)
       }
@@ -729,19 +728,16 @@ export class Orchestrator {
       if (timedOut) throw new Error(`Stage exceeded the ${binding.budgets.maxRunMinutes} minute budget.`)
       if (this.cancelled.has(runId)) return false
 
-      const changed = await instance.diff(session.id).catch(() => [])
-      const files = changed.map((file) => ({
-        file: toRepoPath(binding.repositoryPath, file.file ?? file.path ?? ''),
+      const evidence = await driver.collect(binding.repositoryPath, session.id)
+      const files = evidence.changedFiles.map((file) => ({
+        file: toRepoPath(binding.repositoryPath, file.file),
         status: file.status,
-        patch: file.patch ?? file.diff ?? '',
+        patch: file.patch,
       }))
       const diff = files.map((file) => `${file.file}\n${file.patch}`).join('\n')
       const flags = classifyChanges(files, binding.reviewPolicy ?? DEFAULT_REVIEW_POLICY)
 
-      const transcript = await instance.messages(session.id).catch(() => [])
-      const usage = await sessionUsage(instance, session.id, transcript)
-      const transcriptDenials = failedToolCalls(transcript)
-      const commands = commandsRun(transcript)
+      const { usage, commands, deniedCalls: transcriptDenials } = evidence
 
       await this.tx(false, (state) => {
         const target = state.runs.find((entry) => entry.id === runId)
@@ -1190,8 +1186,8 @@ export class Orchestrator {
       if (!stage.sessionId || stage.status !== 'running') continue
       asked += 1
       try {
-        const instance = await this.pool.get(run.repositoryPath)
-        const accepted = await instance.abort(stage.sessionId)
+        const driver = this.runtimes.forBinding(this.bindingOf(run) ?? {}).driver
+        const accepted = await driver.abort(run.repositoryPath, stage.sessionId)
         if (!accepted) unconfirmed.push(stage.sessionId)
       } catch {
         unconfirmed.push(stage.sessionId)

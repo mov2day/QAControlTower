@@ -52,6 +52,8 @@ import { traceBatch, MAX_BATCH_EVENTS } from './trace-events.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
 import { discoverMcpServers } from './mcp.js'
 import { InstancePool } from './opencode-server.js'
+import { OpenCodeDriver } from './runtime/opencode.js'
+import { staticRuntimes } from './runtime/registry.js'
 import { Orchestrator, type ControlOptions } from './orchestrator.js'
 import { ControlError } from './run-control.js'
 import { ProcessRegistry } from './process-registry.js'
@@ -191,7 +193,8 @@ const kit =
         roots: csvPaths(process.env.CT_EVIDENCE_ROOTS),
       }
     : null
-const orchestrator = new Orchestrator(store, pool, inspector)
+// Interim: only the driver is routed through the registry; deploy and discovery follow in the next task.
+const orchestrator = new Orchestrator(store, staticRuntimes(new OpenCodeDriver(pool)), inspector)
 
 const readRaw = (req: IncomingMessage, limit = 5_000_000) =>
   new Promise<string>((resolve, reject) => {

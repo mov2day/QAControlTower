@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { Binding, Run, TowerState } from '../src/types.js'
 import { verifyAuditChain } from './audit.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
-import type { InstancePool } from './opencode-server.js'
+import { OpenCodeDriver } from './runtime/opencode.js'
+import { staticRuntimes, type Runtimes } from './runtime/registry.js'
 import { Orchestrator } from './orchestrator.js'
 import { ControlError } from './run-control.js'
 import { Store, type StorageHealth } from './store.js'
@@ -24,7 +25,7 @@ class TestStore extends Store<TowerState> {
 }
 
 interface Pool {
-  pool: InstancePool
+  pool: Runtimes
   prompts: string[]
   aborts: string[]
   /** Makes the next prompt for this agent wait until the returned function is called. */
@@ -38,7 +39,7 @@ function makePool(): Pool {
   const sessions = new Map<string, { agent: string; call: number }>()
   const calls = new Map<string, number>()
   const state: Pool = {
-    pool: undefined as unknown as InstancePool,
+    pool: undefined as unknown as Runtimes,
     prompts: [],
     aborts: [],
     abortResult: true,
@@ -91,7 +92,13 @@ function makePool(): Pool {
       ]
     },
   }
-  state.pool = { get: async () => instance, release: async () => undefined } as unknown as InstancePool
+  state.pool = staticRuntimes(
+    new OpenCodeDriver({
+      get: async () => instance as never,
+      release: async () => undefined,
+      stopAll: async () => undefined,
+    }),
+  )
   return state
 }
 

@@ -11,7 +11,8 @@ import { buildEvidenceV2, verifyBundleV2 } from './export-v2.js'
 import { buildFailures } from './failures.js'
 import { ingestReport } from './ingestion/pipeline.js'
 import { createInspector } from './inspector.js'
-import type { InstancePool } from './opencode-server.js'
+import { OpenCodeDriver } from './runtime/opencode.js'
+import { staticRuntimes } from './runtime/registry.js'
 import { Orchestrator } from './orchestrator.js'
 import { SqliteTowerStore } from './sqlite-store.js'
 
@@ -64,7 +65,13 @@ describe('failure to verified export', () => {
         },
       ],
     }
-    const pool = { get: async () => instance, release: async () => undefined } as unknown as InstancePool
+    const pool = staticRuntimes(
+      new OpenCodeDriver({
+        get: async () => instance as never,
+        release: async () => undefined,
+        stopAll: async () => undefined,
+      }),
+    )
     const binding = {
       id: 'bnd_j',
       repositoryName: 'shop',

@@ -12,7 +12,7 @@ import {
   stageChecks,
 } from './auto-review.js'
 import { REVIEWER_ID } from './catalog.js'
-import { sessionUsage, textOf, type InstancePool } from './opencode-server.js'
+import type { Runtimes } from './runtime/registry.js'
 import {
   archiveAttempt,
   freshStage,
@@ -28,7 +28,7 @@ export interface ReviewHost {
   store: StateStore<TowerState>
   /** Runs a mutation, recording the trace events it produces once it is stored. */
   transact<R>(durable: boolean, mutator: (state: TowerState) => R): Promise<R>
-  pool: InstancePool
+  runtimes: Runtimes
   sessions: SessionRegistry
   cancelled: Set<string>
   currentRun(runId: string): Run | null
@@ -164,8 +164,12 @@ export class StageReviewer {
     let sessionId: string | null = null
     let usage: Usage | undefined
     try {
-      const instance = await this.host.pool.get(binding.repositoryPath)
-      const session = await instance.createSession(`Review ${STAGE_TITLES[stage]} #${round} — ${run.id}`)
+      const driver = this.host.runtimes.forBinding(binding).driver
+      const repositoryPath = binding.repositoryPath
+      const session = await driver.createSession(
+        repositoryPath,
+        `Review ${STAGE_TITLES[stage]} #${round} — ${run.id}`,
+      )
       sessionId = session.id
       this.host.sessions.set(session.id, {
         runId,
@@ -175,25 +179,32 @@ export class StageReviewer {
         attemptId: stageRun.attemptId ?? null,
       })
       const timer = setTimeout(
-        () => void instance.abort(session.id),
+        () => void driver.abort(repositoryPath, session.id),
         Math.max(1, binding.budgets.maxRunMinutes) * 60_000,
       )
       try {
-        parsed = parseVerdict(textOf(await instance.prompt(session.id, REVIEWER_ID, prompt, reviewer.model)))
+        parsed = parseVerdict(
+          (
+            await driver.prompt(repositoryPath, session.id, {
+              agent: REVIEWER_ID,
+              text: prompt,
+              model: reviewer.model,
+            })
+          ).text,
+        )
         // One reminder only: a reviewer that cannot follow the format is a human's problem.
         if (!parsed) {
           parsed = parseVerdict(
-            textOf(
-              await instance.prompt(
-                session.id,
-                REVIEWER_ID,
-                'Your reply was not a valid verdict. Reply with ONLY the JSON object described above.',
-                reviewer.model,
-              ),
-            ),
+            (
+              await driver.prompt(repositoryPath, session.id, {
+                agent: REVIEWER_ID,
+                text: 'Your reply was not a valid verdict. Reply with ONLY the JSON object described above.',
+                model: reviewer.model,
+              })
+            ).text,
           )
         }
-        usage = await sessionUsage(instance, session.id)
+        usage = await driver.usage(repositoryPath, session.id)
       } finally {
         clearTimeout(timer)
       }

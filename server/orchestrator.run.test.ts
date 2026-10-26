@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { Binding, Run, TowerState } from '../src/types.js'
 import { verifyAuditChain } from './audit.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
-import type { InstancePool } from './opencode-server.js'
+import { OpenCodeDriver } from './runtime/opencode.js'
+import { staticRuntimes } from './runtime/registry.js'
 import { Orchestrator } from './orchestrator.js'
 import { summarizeRunUsage } from './usage.js'
 import { Store } from './store.js'
@@ -65,7 +66,13 @@ function fakePool(script: Script) {
       ]
     },
   }
-  const pool = { get: async () => instance, release: async () => undefined } as unknown as InstancePool
+  const pool = staticRuntimes(
+    new OpenCodeDriver({
+      get: async () => instance as never,
+      release: async () => undefined,
+      stopAll: async () => undefined,
+    }),
+  )
   return { pool, prompts }
 }
 
