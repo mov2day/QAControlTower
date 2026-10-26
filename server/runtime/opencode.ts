@@ -1,6 +1,20 @@
-import type { Usage } from '../../src/types.js'
+import type { Binding, DeploymentResult, McpServerInfo, Usage } from '../../src/types.js'
+import type { PluginPolicy } from '../compile.js'
+import { deployBinding, readPolicyFile, renewPolicy, revokeInRepo, type RenewResult } from '../deploy.js'
+import { discoverMcpServers } from '../mcp.js'
 import { commandsRun, failedToolCalls, sessionUsage, textOf, type InstancePool } from '../opencode-server.js'
-import type { PromptRequest, RuntimeDriver, RuntimeSession, SessionEvidence, TurnResult } from './types.js'
+import type {
+  DeployRequest,
+  PromptRequest,
+  RuntimeAdapter,
+  RuntimeDriver,
+  RuntimeIntrospection,
+  RuntimeMaterializer,
+  RuntimeModel,
+  RuntimeSession,
+  SessionEvidence,
+  TurnResult,
+} from './types.js'
 
 /** Runs stage sessions on `opencode serve`, one process per repository, via the existing pool. */
 export class OpenCodeDriver implements RuntimeDriver {
@@ -55,5 +69,65 @@ export class OpenCodeDriver implements RuntimeDriver {
 
   stopAll(): Promise<void> {
     return this.pool.stopAll()
+  }
+}
+
+/** Writes `.opencode/**` (config, signed policy, plugin, commands, skills) and reads it back with `opencode debug agent`. */
+export class OpenCodeMaterializer implements RuntimeMaterializer {
+  deploy(request: DeployRequest): Promise<DeploymentResult> {
+    return deployBinding(
+      request.binding,
+      request.skills,
+      request.towerUrl,
+      request.pluginSecret,
+      request.orgDeny,
+    )
+  }
+
+  readPolicy(repositoryPath: string): Promise<PluginPolicy | null> {
+    return readPolicyFile(repositoryPath)
+  }
+
+  renewPolicy(
+    binding: Binding,
+    secret: string,
+    orgDeny: { reason: string; at: string } | null,
+    now?: Date,
+    force?: boolean,
+  ): Promise<RenewResult> {
+    return renewPolicy(binding, secret, orgDeny, now, force)
+  }
+
+  revoke(binding: Binding, towerUrl: string, secret: string): Promise<void> {
+    return revokeInRepo(binding, towerUrl, secret)
+  }
+}
+
+export class OpenCodeIntrospection implements RuntimeIntrospection {
+  constructor(private readonly pool: Pick<InstancePool, 'get'>) {}
+
+  async models(repositoryPath: string): Promise<RuntimeModel[]> {
+    const instance = await this.pool.get(repositoryPath)
+    const { providers } = await instance.providers()
+    return providers.flatMap((provider) =>
+      Object.entries(provider.models ?? {}).map(([id, model]) => ({
+        id: `${provider.id}/${id}`,
+        provider: provider.id,
+        name: model.name ?? id,
+      })),
+    )
+  }
+
+  mcpServers(repositoryPath: string): Promise<McpServerInfo[]> {
+    return discoverMcpServers(repositoryPath)
+  }
+}
+
+export function createOpenCodeAdapter(pool: InstancePool): RuntimeAdapter {
+  return {
+    id: 'opencode',
+    driver: new OpenCodeDriver(pool),
+    materializer: new OpenCodeMaterializer(),
+    introspection: new OpenCodeIntrospection(pool),
   }
 }

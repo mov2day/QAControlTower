@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import {
+  DEFAULT_RUNTIME,
   STAGES,
   isActiveRun,
   type AuditEvent,
@@ -47,13 +48,11 @@ import { HARD_DENY_BASH, HARD_DENY_EDIT, HARD_DENY_READ } from './catalog.js'
 import { listDirectory, safeDirectory, trackedFiles } from './repo-files.js'
 import { checkRules } from './rules.js'
 import { buildEvidence, evidenceMarkdown } from './evidence.js'
-import { deployBinding, readPolicyFile, renewPolicy, revokeInRepo } from './deploy.js'
 import { traceBatch, MAX_BATCH_EVENTS } from './trace-events.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
-import { discoverMcpServers } from './mcp.js'
 import { InstancePool } from './opencode-server.js'
-import { OpenCodeDriver } from './runtime/opencode.js'
-import { staticRuntimes } from './runtime/registry.js'
+import { createOpenCodeAdapter } from './runtime/opencode.js'
+import { createRuntimes } from './runtime/registry.js'
 import { Orchestrator, type ControlOptions } from './orchestrator.js'
 import { ControlError } from './run-control.js'
 import { ProcessRegistry } from './process-registry.js'
@@ -193,8 +192,8 @@ const kit =
         roots: csvPaths(process.env.CT_EVIDENCE_ROOTS),
       }
     : null
-// Interim: only the driver is routed through the registry; deploy and discovery follow in the next task.
-const orchestrator = new Orchestrator(store, staticRuntimes(new OpenCodeDriver(pool)), inspector)
+const runtimes = createRuntimes([createOpenCodeAdapter(pool)])
+const orchestrator = new Orchestrator(store, runtimes, inspector)
 
 const readRaw = (req: IncomingMessage, limit = 5_000_000) =>
   new Promise<string>((resolve, reject) => {
@@ -324,13 +323,13 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
   const next: Binding = { ...binding, policyVersion: binding.policyVersion + 1 }
   const skills = await discoverSkills(binding.repositoryPath)
   const org = store.get().settings.orgPolicy ?? null
-  const deployment = await deployBinding(
-    narrowForDeploy(next, org),
+  const deployment = await runtimes.forBinding(binding).materializer.deploy({
+    binding: narrowForDeploy(next, org),
     skills,
-    TOWER_URL,
-    auth.pluginSecret(binding.id),
-    store.get().settings.emergencyDeny ?? null,
-  )
+    towerUrl: TOWER_URL,
+    pluginSecret: auth.pluginSecret(binding.id),
+    orgDeny: store.get().settings.emergencyDeny ?? null,
+  })
   deployment.orgPolicyHash = orgPolicyHash(org)
   deployment.configHash = configHash(binding)
   const saved = await store.update((state) => {
@@ -358,7 +357,7 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
     return target
   })
   // Pick up the new config on the next run.
-  await pool.release(binding.repositoryPath)
+  await runtimes.forBinding(binding).driver.release(binding.repositoryPath)
   return saved
 }
 
@@ -409,13 +408,15 @@ async function renewPolicies(force = false) {
   for (const binding of state.bindings) {
     if (binding.status !== 'published' || !binding.lastDeployment) continue
     try {
-      const result = await renewPolicy(
-        binding,
-        auth.pluginSecret(binding.id),
-        state.settings.emergencyDeny ?? null,
-        new Date(),
-        force,
-      )
+      const result = await runtimes
+        .forBinding(binding)
+        .materializer.renewPolicy(
+          binding,
+          auth.pluginSecret(binding.id),
+          state.settings.emergencyDeny ?? null,
+          new Date(),
+          force,
+        )
       if (result === 'tampered' && !tamperReported.has(binding.id)) {
         tamperReported.add(binding.id)
         await store.update((draft) => {
@@ -613,21 +614,13 @@ const server = createServer(async (req, res) => {
     if (route('GET', /^\/api\/mcp$/, url, method)) {
       const repositoryPath = url.searchParams.get('repositoryPath')
       if (!repositoryPath) return send(res, 400, { error: 'repositoryPath is required.' })
-      return send(res, 200, await discoverMcpServers(repositoryPath))
+      return send(res, 200, await runtimes.forId(DEFAULT_RUNTIME).introspection.mcpServers(repositoryPath))
     }
 
     if (route('GET', /^\/api\/models$/, url, method)) {
       const repositoryPath = url.searchParams.get('repositoryPath')
       if (!repositoryPath) return send(res, 400, { error: 'repositoryPath is required.' })
-      const instance = await pool.get(repositoryPath)
-      const { providers } = await instance.providers()
-      const models = providers.flatMap((provider) =>
-        Object.entries(provider.models ?? {}).map(([id, model]) => ({
-          id: `${provider.id}/${id}`,
-          provider: provider.id,
-          name: model.name ?? id,
-        })),
-      )
+      const models = await runtimes.forId(DEFAULT_RUNTIME).introspection.models(repositoryPath)
       return send(res, 200, models)
     }
 
@@ -906,7 +899,10 @@ const server = createServer(async (req, res) => {
       return send(
         res,
         200,
-        policyFileStatus(await readPolicyFile(target.repositoryPath), auth.pluginSecret(target.id)),
+        policyFileStatus(
+          await runtimes.forBinding(target).materializer.readPolicy(target.repositoryPath),
+          auth.pluginSecret(target.id),
+        ),
       )
     }
 
@@ -1004,7 +1000,9 @@ const server = createServer(async (req, res) => {
     if (revoke) {
       const { reason } = parseBody(revokeBody, await readBody(req))
       const binding = findBinding(revoke[1])
-      await revokeInRepo(binding, TOWER_URL, auth.pluginSecret(binding.id))
+      await runtimes
+        .forBinding(binding)
+        .materializer.revoke(binding, TOWER_URL, auth.pluginSecret(binding.id))
       const saved = await store.update((state) => {
         const target = state.bindings.find((entry) => entry.id === binding.id)
         if (!target) throw new Error('Binding not found.')
@@ -1029,7 +1027,7 @@ const server = createServer(async (req, res) => {
           await orchestrator.cancel(run.id, `Binding revoked: ${reason}`, actor)
         }
       }
-      await pool.release(binding.repositoryPath)
+      await runtimes.forBinding(binding).driver.release(binding.repositoryPath)
       return send(res, 200, saved)
     }
 
@@ -1974,6 +1972,6 @@ process.on('uncaughtException', (error) => {
 // SIGHUP is what Windows delivers when the console window is closed.
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
   process.on(signal, () => {
-    void pool.stopAll().finally(() => process.exit(0))
+    void runtimes.stopAll().finally(() => process.exit(0))
   })
 }
