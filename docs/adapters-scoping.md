@@ -1,6 +1,8 @@
 # Runtime adapters: scoping (Claude Code first, Codex second)
 
-Status: analysis only; no code changed. Prepared 26 October 2026.
+Status: analysis; phase 1 (the interfaces, with OpenCode as adapter number one) is implemented, see
+`docs/superpowers/plans/2026-10-26-runtime-adapter-interfaces.md` and the note at the end of this file.
+Prepared 26 October 2026.
 Method: read of this codebase, plus the vendors' own documentation (Claude Code and Agent SDK pages on
 code.claude.com; Codex pages on learn.chatgpt.com/developers.openai.com), fetched 26 October 2026 by research
 helpers. Each helper listed what it did not read; those gaps are repeated in section 8 and are the reason
@@ -247,3 +249,16 @@ The login worked and the script ran every scenario. Results (raw evidence kept o
 
 Revised phase 1 to 5 effort is unchanged; the Execute tool adds about 2 days to phase 3, and the
 `disableAllHooks` guard adds about a day to phase 4.
+
+## 12. Phase 1 done (26 October 2026)
+
+`server/runtime/` now holds `RuntimeDriver`, `RuntimeMaterializer`, `RuntimeIntrospection`, a registry
+(`createRuntimes`, `staticRuntimes`, `runtimeOf`) and the OpenCode adapter, which wraps the existing code. A
+binding may name its runtime (`runtime?`, default `opencode`). The orchestrator, the stage reviewer, the
+usage, ledger and export code, and `index.ts` reach a runtime only through the registry; a seam test fails
+if they import OpenCode's modules again. A shared driver contract suite (`server/runtime/contract.ts`) runs
+against the OpenCode driver and a scripted fake, and a full pipeline test runs on the fake alone. Behaviour is
+unchanged: the compiled output, `.opencode/**` files and the call order against OpenCode are as before.
+
+Next: phase 2 (a Claude Code materializer: `--agents`, `--settings`, skills, commands, static verification),
+which starts by splitting the OpenCode-specific compile out of `compile.ts`.
