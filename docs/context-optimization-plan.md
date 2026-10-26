@@ -98,6 +98,23 @@ Each phase ends with tests green and a commit-ready tree.
 - README, `docs/status.md` (usage is now measured where the runtime reports it), operator notes.
 - `pnpm typecheck`, `pnpm test`, `pnpm format:check`.
 
+## 4b. Follow-up round
+
+Added after the first round, on the same branch:
+
+- Verifiable export v2 carries the run ledger (inside the digest), with a limit note on token figures.
+- Plain `opencode` sessions: the plugin classifies the user's own message, enforces the scope on
+  delegation, tells the Orchestrator to finish, and offers `/scope` as a human override. Usage events from
+  those sessions are summed on the dashboard (`manualUsageSince`), apart from runs.
+- Opt-in `skipReviewWhenClean` for Research and Plan (first round only, every automated check passed).
+- `budget` webhook event.
+- Compiler version 12 (plugin and generated command files changed).
+
+Considered and **not** done: reusing the OpenCode session for a rework. The session link keeps the first
+attempt's id, so the second attempt's trace events would be attributed to the first, and the transcript
+would mix both attempts' commands, denials and tokens. Per-attempt evidence is a core guarantee here, so
+the patch prompt (previous draft plus blocking findings) stays a fresh session.
+
 ## 5. Risks
 
 - OpenCode may not report tokens on every path: usage is then recorded as `reported: false`, never as zero spend.

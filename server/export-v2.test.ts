@@ -233,6 +233,17 @@ describe('export v2', () => {
     expect(bundle.trace.total).toBe(bundle.trace.included)
   })
 
+  it('carries the effort ledger and breaks the digest if its token figures are edited', async () => {
+    const bundle = await build()
+    expect(bundle.ledger.runId).toBe('run_1')
+    expect(bundle.ledger.usage.reported).toBe(false)
+    expect(bundle.ledger.entries.some((entry) => entry.kind === 'attempt')).toBe(true)
+    expect(bundle.limits.join(' ')).toMatch(/"unknown" means it reported none/)
+    const edited = structuredClone(bundle)
+    edited.ledger.usage.totalTokens = 1
+    expect((await verifyBundleV2(edited)).digest.ok).toBe(false)
+  })
+
   it('returns null for an unknown run and shows a legacy run as having no snapshot', async () => {
     expect(
       await buildEvidenceV2(

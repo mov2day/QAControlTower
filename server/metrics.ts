@@ -20,7 +20,7 @@ export interface Metrics {
     meanMinutes: number | null
     maxMinutes: number | null
   }
-  autoReview: { pass: number; revise: number; fail: number }
+  autoReview: { pass: number; revise: number; fail: number; skipped: number }
   /** Tokens as the runtime reported them; runs whose runtime reported none are counted apart, not as zero. */
   usage: {
     reportedRuns: number
@@ -77,8 +77,11 @@ export function computeMetrics(state: TowerState, windowDays = 30, now = new Dat
   const waiting = stages.filter((stage) => stage.status === 'awaiting_review').length
 
   const reviews = stages.flatMap((stage) => stage.autoReviews ?? [])
-  const verdicts = { pass: 0, revise: 0, fail: 0 }
-  for (const review of reviews) verdicts[review.verdict]++
+  const verdicts = { pass: 0, revise: 0, fail: 0, skipped: 0 }
+  for (const review of reviews) {
+    if (review.skipped) verdicts.skipped++
+    else verdicts[review.verdict]++
+  }
 
   const summaries = runs.map((run) => summarizeRunUsage(run))
   const reported = summaries.filter((summary) => summary.reported)

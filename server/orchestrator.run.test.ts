@@ -442,6 +442,63 @@ describe('Orchestrator pipeline', () => {
     })
   })
 
+  describe('skipping review when clean', () => {
+    let bindings = 0
+    const run = async (
+      stages: Array<'research' | 'plan'>,
+      reply: (agent: string) => string,
+      skip: Array<'research' | 'plan'> | undefined,
+    ) => {
+      const { pool, prompts } = fakePool({
+        reply: (agent) =>
+          agent === 'reviewer' ? '{"verdict":"pass","findings":[],"feedback":""}' : reply(agent),
+        diff: (agent) => (agent === 'planner' ? [{ file: 'docs/plans/p.md', patch: '+plan' }] : []),
+      })
+      const binding = newBinding(stages)
+      binding.pipeline.forEach((gate) => {
+        gate.autoReview = true
+        gate.review = 'off'
+      })
+      binding.agents.find((a) => a.id === 'reviewer')!.model = 'other/model'
+      binding.budgets.skipReviewWhenClean = skip
+      // Several runs in one test: the orchestrator finds a binding by id, so each needs its own.
+      binding.id = `bnd_skip_${++bindings}`
+      await seed(binding)
+      const started = await new Orchestrator(store, pool).startRun(
+        binding,
+        'plan the next feature for the cart',
+      )
+      return { done: await settle(started.id), prompts }
+    }
+
+    it('skips the model review of a clean stage that opted in, and records the skip', async () => {
+      // The cited file is not in the temporary repository, so a blocking check fails and review still runs.
+      const { done, prompts } = await run(['research'], () => 'Facts in src/ghost.ts', ['research'])
+      expect(done.stages[0].autoReviews?.[0].skipped).toBeUndefined()
+      expect(prompts.some((p) => p.agent === 'reviewer')).toBe(true)
+      const clean = await run(['research'], () => 'No files cited, nothing to check.', ['research'])
+      expect(clean.prompts.some((p) => p.agent === 'reviewer')).toBe(false)
+      expect(clean.done.status).toBe('passed')
+      expect(clean.done.stages[0].autoReviews?.[0]).toMatchObject({
+        skipped: true,
+        model: null,
+        verdict: 'pass',
+      })
+      const entry = store.get().audit.find((e) => e.ruleId === 'REVIEW-SKIPPED')
+      expect(entry?.title).toBe('Research auto-review #1: skipped')
+      expect(verifyAuditChain(store.get().audit).ok).toBe(true)
+    })
+
+    it('still reviews when the option is off, and never skips a stage that was not named', async () => {
+      const off = await run(['research'], () => 'No files cited.', undefined)
+      expect(off.prompts.some((p) => p.agent === 'reviewer')).toBe(true)
+      // The Plan stage names the verification command the Executer may run, so every check passes.
+      const other = await run(['research', 'plan'], () => 'No files cited. Verify with npm test.', ['plan'])
+      expect(other.prompts.filter((p) => p.agent === 'reviewer')).toHaveLength(1)
+      expect(other.done.stages[1].autoReviews?.[0].skipped).toBe(true)
+    })
+  })
+
   describe('token accounting and budget', () => {
     const reviewedRun = async (budget: number | undefined, replies: string[]) => {
       const { pool } = fakePool({

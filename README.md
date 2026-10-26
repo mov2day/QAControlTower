@@ -76,6 +76,11 @@ investigate again. The loop is bounded four ways:
 - **No-progress stop.** If the same blocking findings come back and there are no fewer of them,
   the loop ends at once instead of spending the remaining rounds.
 
+Optionally, a binding can **skip the model review** of Research or Plan when every automated check
+passed and nothing was denied or flagged (`skipReviewWhenClean`). It is off by default, never applies to
+a second round, and the skip is recorded on the stage, in the audit log (`REVIEW-SKIPPED`) and in the
+ledger. Plain `opencode` sessions have no such checks, so they always review.
+
 _When rounds run out_: **Continue with findings recorded** (the caveats stay on the stage and are
 passed to the next one; a human gate still asks for approval), **Stop and ask a person**, or unset
 to keep the earlier rule (ask only at human gates). The same limits apply to a plain `opencode`
@@ -95,9 +100,12 @@ When a run starts, the request is classified and only the stages it needs are cr
 "Do not implement", "no code changes", "analysis only" and "plan only" set a ceiling. The choice, the
 words that decided it and the stages skipped are recorded on the run, in the audit log and in the
 evidence. `POST /api/runs` accepts `scope: "analysis" | "plan" | "change"` to override it. A stage a
-repository disabled is never added. In a plain `opencode` session the classifier does not run (the
-plugin never sees the original request); the Orchestrator's instructions carry the same rules, and the
-per-stage round limits are enforced by the plugin.
+repository disabled is never added.
+
+In a plain `opencode` session the plugin reads the user's own message (never the Orchestrator's brief)
+with the same classifier and refuses a delegation to a stage outside it, telling the Orchestrator to
+finish. A message that decides nothing ("go ahead") leaves the scope alone; a later message that asks for
+a change widens it. `/scope analysis | plan | change` is a human override that sticks for the session.
 
 ## Context, tokens and the audit trail
 
@@ -114,7 +122,9 @@ per-stage round limits are enforced by the plugin.
   evidence export) is one ordered account of the stages chosen, each attempt, each review round (with
   downgraded findings and no-progress stops), budget events, operator controls, the escalation and the
   tokens each cost. The dashboard shows tokens by stage, the share spent on rework and rework rounds
-  per stage. Audit kinds `scope`, `usage` and `budget` make these searchable.
+  per stage. Audit kinds `scope`, `usage` and `budget` make these searchable, and a `budget` webhook event
+  announces the 80% warning and the stop. Usage reported by plain `opencode` sessions is shown separately
+  on the dashboard (it belongs to no run). The verifiable export (v2) carries the ledger too.
 
 ## Untrusted content
 

@@ -13,7 +13,7 @@ const metrics = (overrides: Partial<Metrics> = {}): Metrics => ({
   ],
   escalations: [{ reason: 'assertion_changed', count: 3 }],
   reviewTurnaround: { decided: 6, waiting: 2, meanMinutes: 95, maxMinutes: 300 },
-  autoReview: { pass: 10, revise: 4, fail: 1 },
+  autoReview: { pass: 10, revise: 4, fail: 1, skipped: 2 },
   usage: {
     reportedRuns: 10,
     unreportedRuns: 2,
@@ -108,5 +108,14 @@ describe('Dashboard', () => {
     render(<Dashboard />)
     expect(await screen.findByTestId('usage-none')).toHaveTextContent('spend is unknown')
     expect(screen.queryByText('Tokens used')).not.toBeInTheDocument()
+  })
+
+  it('shows plain opencode session usage separately from runs', async () => {
+    const base = metrics()
+    serve(
+      metrics({ usage: { ...base.usage, manual: { sessions: 3, messages: 40, tokens: 82_000, cost: 0.4 } } }),
+    )
+    render(<Dashboard />)
+    expect(await screen.findByTestId('usage-manual')).toHaveTextContent('82.0k tokens across 3 session(s)')
   })
 })

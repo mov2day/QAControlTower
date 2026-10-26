@@ -131,7 +131,7 @@ describe('computeMetrics', () => {
       30,
       now,
     )
-    expect(metrics.autoReview).toEqual({ pass: 1, revise: 1, fail: 0 })
+    expect(metrics.autoReview).toEqual({ pass: 1, revise: 1, fail: 0, skipped: 0 })
     expect(metrics.repositories).toEqual([
       { name: 'shop', runs: 1, passed: 1, denials: 0 },
       { name: 'other', runs: 1, passed: 0, denials: 0 },

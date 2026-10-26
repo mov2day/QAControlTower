@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Budgets } from '../src/types.js'
+import { classifyTask } from './stage-scope.js'
 import {
+  classifyTask as coreClassify,
   decide,
   detectInjection,
   htmlToText,
@@ -551,7 +553,12 @@ describe('manual pipeline enforced on the orchestrator', () => {
       )
       return parts[0].text
     }
-    return { delegate, tryDelegate, command }
+    const say = (text: string) =>
+      hooks['chat.message'](
+        { sessionID: 'ses_o', agent: 'orchestrator' },
+        { parts: [{ type: 'text', text }] },
+      )
+    return { delegate, tryDelegate, command, say }
   }
 
   it('forces order, independent review with rework, and human approval', async () => {
@@ -673,6 +680,61 @@ describe('manual pipeline enforced on the orchestrator', () => {
     expect(second.output).toContain('closes with open findings')
     await expect(tryDelegate('research')).rejects.toThrow(/closed with open findings/)
     await expect(tryDelegate('planner')).resolves.toBeUndefined()
+  })
+
+  it('narrows a plain session to what the request needs, and tells the Orchestrator to finish', async () => {
+    const { delegate, tryDelegate, say } = await setupOrchestrator()
+    await say('Explain how the cart total is calculated')
+    await delegate('research', 'facts')
+    const review = await delegate('reviewer', '{"verdict":"pass"}')
+    expect(review.output).toContain('classified as analysis')
+    expect(review.output).toContain('finish now with your summary')
+    await expect(tryDelegate('planner')).rejects.toThrow(/classified as 'analysis'.*only: research/)
+  })
+
+  it('lets a person widen the scope with /scope, and ignores an ambiguous follow-up', async () => {
+    const { delegate, tryDelegate, say, command } = await setupOrchestrator()
+    await say('Explain how the cart total is calculated')
+    await delegate('research', 'facts')
+    await delegate('reviewer', '{"verdict":"pass"}')
+    await say('go ahead')
+    await expect(tryDelegate('planner')).rejects.toThrow(/outside it/)
+    expect(await command('scope', 'plan')).toContain("set the request scope to 'plan'")
+    await expect(tryDelegate('planner')).resolves.toBeUndefined()
+    expect(await command('scope', 'nonsense')).toContain('Unknown scope')
+    await say('now implement it')
+    await expect(tryDelegate('planner')).resolves.toBeUndefined()
+    await delegate('planner', 'plan')
+    await delegate('reviewer', '{"verdict":"pass"}')
+    await command('approve', 'plan')
+    await expect(tryDelegate('implementer')).rejects.toThrow(/classified as 'plan'/)
+  })
+
+  it('widens an automatic scope when a later message asks for a change', async () => {
+    const { delegate, tryDelegate, say } = await setupOrchestrator()
+    await say('Review the retry logic')
+    await delegate('research', 'facts')
+    await delegate('reviewer', '{"verdict":"pass"}')
+    await expect(tryDelegate('planner')).rejects.toThrow(/outside it/)
+    await say('OK, fix the retry logic now')
+    await expect(tryDelegate('planner')).resolves.toBeUndefined()
+  })
+
+  it('classifies requests exactly as a Tower-started run does', () => {
+    const requests = [
+      'review the implementation and plan for next feature',
+      'Explain how the cart total is calculated',
+      'Plan the migration but do not implement it',
+      "Fix the discount total, don't change the public API",
+      'Look at the checkout flow, no code changes',
+      'analysis only: summarise the test suite',
+      'plan only',
+      'the cart total thing',
+      'make the cart test pass',
+    ]
+    for (const request of requests) {
+      expect(coreClassify(request).intent, request).toBe(classifyTask(request).intent)
+    }
   })
 
   it('uses a stage-specific round limit, and can close an exhausted stage instead of asking', async () => {

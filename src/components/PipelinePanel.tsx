@@ -162,6 +162,29 @@ export function PipelinePanel({ binding, models, patch }: Props) {
             <option value="ask">Stop and ask a person</option>
           </select>
         </label>
+        <fieldset>
+          <legend>Skip model review when every check passes</legend>
+          {(['research', 'plan'] as const).map((stage) => (
+            <label key={stage} className="inline">
+              <input
+                type="checkbox"
+                aria-label={`Skip review of ${stage} when clean`}
+                checked={binding.budgets.skipReviewWhenClean?.includes(stage) ?? false}
+                onChange={(event) => {
+                  const rest = (binding.budgets.skipReviewWhenClean ?? []).filter((entry) => entry !== stage)
+                  const next = event.target.checked ? [...rest, stage] : rest
+                  patch({
+                    budgets: {
+                      ...binding.budgets,
+                      skipReviewWhenClean: next.length > 0 ? next : undefined,
+                    },
+                  })
+                }}
+              />
+              {stage}
+            </label>
+          ))}
+        </fieldset>
         <label>
           Token budget per run
           <input

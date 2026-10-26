@@ -54,6 +54,10 @@ const budgets = z.object({
   onRoundsExhausted: z.enum(['accept', 'ask']).optional(),
   maxRunTokens: z.number().int().min(1000).max(1_000_000_000).optional(),
   maxContextChars: z.number().int().min(2000).max(400_000).optional(),
+  skipReviewWhenClean: z
+    .array(z.enum(['research', 'plan']))
+    .max(2)
+    .optional(),
 })
 
 const model = z

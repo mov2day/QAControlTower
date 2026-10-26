@@ -171,6 +171,11 @@ export interface Budgets {
   maxRunTokens?: number
   /** Upper bound on the characters of context sent to one stage; the default suits most repositories. */
   maxContextChars?: number
+  /**
+   * Stages whose first review is skipped when every automated check passed and nothing was denied or
+   * flagged. Opt-in and limited to read-mostly stages; the skip is recorded on the stage and in the audit log.
+   */
+  skipReviewWhenClean?: Array<'research' | 'plan'>
 }
 
 export type BindingStatus = 'draft' | 'published' | 'revoked'
@@ -336,6 +341,7 @@ export const NOTIFY_EVENTS = [
   'emergency',
   'revocation',
   'security.alert',
+  'budget',
 ] as const
 export type NotifyEvent = (typeof NOTIFY_EVENTS)[number]
 
@@ -485,6 +491,8 @@ export interface AutoReview {
   noProgress?: boolean
   /** Tokens this review itself used, when the runtime reported them. */
   usage?: Usage
+  /** No model reviewed this round: the binding opted this stage out and every automated check passed. */
+  skipped?: true
 }
 
 export interface ReviewFlag {
@@ -782,7 +790,7 @@ export interface Metrics {
     meanMinutes: number | null
     maxMinutes: number | null
   }
-  autoReview: { pass: number; revise: number; fail: number }
+  autoReview: { pass: number; revise: number; fail: number; skipped: number }
   usage: {
     reportedRuns: number
     unreportedRuns: number
@@ -793,6 +801,8 @@ export interface Metrics {
     byStage: { stage: Stage; tokens: number }[]
     reworkRounds: { stage: Stage; rounds: number }[]
     scopes: { intent: string; runs: number }[]
+    /** Plain `opencode` sessions the Tower did not start; null when the inspector is not running. */
+    manual?: { sessions: number; messages: number; tokens: number; cost: number } | null
   }
   repositories: { name: string; runs: number; passed: number; denials: number }[]
 }

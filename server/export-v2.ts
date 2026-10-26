@@ -7,6 +7,7 @@ import type {
   IngestionReceipt,
   RetentionPolicy,
   Run,
+  RunLedger,
   RunSnapshot,
   StageAttempt,
   TestExecution,
@@ -21,6 +22,7 @@ import type { AuditRepository } from './audit-repo.js'
 import type { EvidenceRepository } from './evidence-repo.js'
 import { buildFailures } from './failures.js'
 import { canonicalJson, sha256 } from './hash.js'
+import { buildRunLedger } from './ledger.js'
 import type { TraceRepository } from './trace-repo.js'
 
 /** Trace events included in the file; the digest below covers every event, included or not. */
@@ -49,6 +51,8 @@ export interface EvidenceBundleV2 {
   snapshot: { available: boolean; hash: string | null; value: RunSnapshot | null }
   stages: Run['stages']
   attempts: StageAttempt[]
+  /** Stages chosen, every attempt and review round, and runtime-reported token usage. */
+  ledger: RunLedger
   audit: AuditRecord[]
   auditChain: AuditVerificationReport
   trace: { total: number; included: number; truncated: boolean; digest: string; events: TraceEvent[] }
@@ -76,6 +80,7 @@ const LIMITS = [
   'A checksum shows that an artifact is unchanged since it was stored; it does not show that its content is true or complete.',
   'Passing test results are supporting evidence. They did not decide this run’s outcome or satisfy any review.',
   'Hidden model reasoning is never captured.',
+  'Token figures are what the runtime reported; "unknown" means it reported none, not that nothing was spent. Context sizes are estimates (characters ÷ 4).',
 ]
 
 export async function buildEvidenceV2(
@@ -161,6 +166,7 @@ export async function buildEvidenceV2(
     },
     stages: run.stages,
     attempts: run.attempts ?? [],
+    ledger: buildRunLedger(run),
     audit,
     auditChain: chain,
     trace: {

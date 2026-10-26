@@ -15,6 +15,7 @@ import {
   Outbox,
   buildManualReviewPrompt,
   buildReworkBrief,
+  noteRequest,
   canonicalJson,
   detectInjection,
   evaluateToolCall,
@@ -28,6 +29,7 @@ import {
   recordStageRun,
   resolveStage,
   sanitizeUntrusted,
+  setScopeOverride,
 } from "../control-tower/core.js"
 
 const POLICY_FILE = "control-tower.policy.json"
@@ -286,6 +288,28 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
       // input.agent is empty when OpenCode picks the default agent; the message still carries it.
       const agent = input.agent || (output && output.message && output.message.agent)
       if (input.sessionID && agent) sessionAgents.set(input.sessionID, agent)
+      // The Orchestrator is a model, so what the user's request needs is decided here, from their own words.
+      const policy = safePolicy()
+      if (policy && policy.pipeline && input.sessionID && agent && policy.agents[agent] && policy.agents[agent].role === "orchestrator") {
+        const text = ((output && output.parts) || [])
+          .filter((part) => part && part.type === "text" && !part.synthetic && typeof part.text === "string")
+          .map((part) => part.text)
+          .join("\n")
+        if (text && !text.startsWith("[Control Tower]")) {
+          const state = pipelineState(input.sessionID)
+          if (noteRequest(state, text)) {
+            savePipeline(input.sessionID)
+            trace({
+              category: "run",
+              status: "info",
+              sessionId: input.sessionID,
+              ruleId: "SCOPE-" + state.scope.intent.toUpperCase(),
+              summary: "request scope: " + state.scope.intent + (state.scope.matched.length ? " (" + state.scope.matched.join(", ") + ")" : ""),
+              payload: { kind: "scope", intent: state.scope.intent, source: state.scope.source, matched: state.scope.matched },
+            })
+          }
+        }
+      }
     },
 
     "tool.execute.before": async (input, output) => {
@@ -468,6 +492,30 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
 
     /** /approve and /reject are typed by a human; a model has no way to run a command. */
     "command.execute.before": async (input, output) => {
+      if (input.command === "scope") {
+        const policy = safePolicy()
+        if (!policy || !policy.pipeline) return
+        const wanted = String(input.arguments || "").trim().split(/\s+/)[0].toLowerCase()
+        const state = pipelineState(input.sessionID)
+        const accepted = setScopeOverride(state, wanted)
+        savePipeline(input.sessionID)
+        const message = accepted
+          ? "[Control Tower] A human set the request scope to '" + wanted + "'. Run only the stages it needs."
+          : "[Control Tower] Unknown scope '" + wanted + "'. Use /scope analysis, /scope plan or /scope change."
+        const text = (output.parts || []).find((part) => part && part.type === "text")
+        if (text) text.text = message
+        trace({
+          category: "run",
+          status: accepted ? "allowed" : "info",
+          sessionId: input.sessionID,
+          tool: "command",
+          target: wanted,
+          ruleId: accepted ? "HUMAN-SCOPE" : "HUMAN-IGNORED",
+          summary: message,
+          payload: accepted ? { kind: "scope", intent: wanted, source: "override" } : undefined,
+        })
+        return
+      }
       if (input.command !== "approve" && input.command !== "reject") return
       const policy = safePolicy()
       if (!policy || !policy.pipeline) return

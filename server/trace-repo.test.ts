@@ -251,3 +251,39 @@ describe('coverage and queries', () => {
     ])
   })
 })
+
+describe('manual session usage', () => {
+  const usageEvent = (n: number, sessionId: string, payload: Record<string, unknown>) => ({
+    schema: 1 as const,
+    eventId: `usage-${n}`,
+    producerSeq: n,
+    sourceTime: '2026-01-01T00:00:00.000Z',
+    sessionId,
+    category: 'usage' as const,
+    status: 'info' as const,
+    summary: 'tokens',
+    payload,
+  })
+
+  it('sums reported tokens of sessions that belong to no Tower run, and leaves Tower runs out', () => {
+    const { repo, links } = setup()
+    linkRun(links, 'ses_run')
+    const producer = new FakeProducer({ sessionId: 'ses_manual' })
+    repo.ingest(
+      'bnd_a',
+      producer.batch([
+        usageEvent(0, 'ses_manual', { input: 1000, output: 200, reasoning: 30, cost: 0.01 }),
+        usageEvent(1, 'ses_manual', { input: 500, output: 100, cost: 0.005 }),
+        usageEvent(2, 'ses_other', { input: 10, output: 5 }),
+        usageEvent(3, 'ses_run', { input: 9_999, output: 9_999 }),
+      ]),
+    )
+    expect(repo.manualUsageSince('2000-01-01T00:00:00Z')).toEqual({
+      sessions: 2,
+      messages: 3,
+      tokens: 1845,
+      cost: 0.015,
+    })
+    expect(repo.manualUsageSince('2999-01-01T00:00:00Z')).toMatchObject({ sessions: 0, tokens: 0 })
+  })
+})

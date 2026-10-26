@@ -56,6 +56,54 @@ export interface ReviewHost {
 export class StageReviewer {
   constructor(private readonly host: ReviewHost) {}
 
+  /** Records that a stage went forward without a model review, and why, so the skip is never silent. */
+  private async skip(
+    runId: string,
+    stage: Stage,
+    binding: Binding,
+    attemptId: string | null,
+    checks: AutoReview['checks'],
+  ) {
+    const record: AutoReview = {
+      round: 1,
+      at: new Date().toISOString(),
+      model: null,
+      verdict: 'pass',
+      findings: [],
+      feedback: 'No model review: this stage is set to skip review when every automated check passes.',
+      checks,
+      sessionId: null,
+      skipped: true,
+    }
+    await this.host.transact(false, (state) => {
+      const target = state.runs.find((entry) => entry.id === runId)
+      if (!target) return
+      target.stages = target.stages.map((entry) =>
+        entry.stage === stage ? { ...entry, autoReviews: [...(entry.autoReviews ?? []), record] } : entry,
+      )
+      this.host.audit(
+        state,
+        {
+          kind: 'approval',
+          title: `${STAGE_TITLES[stage]} auto-review #1: skipped`,
+          detail: `Not reviewed by a model: ${checks.length} automated check(s) passed, nothing was denied or flagged, and this stage is set to skip review when clean.`,
+          bindingId: binding.id,
+          runId,
+          stage,
+          policyVersion: binding.policyVersion,
+          ruleId: 'REVIEW-SKIPPED',
+        },
+        {
+          category: 'review',
+          status: 'allowed',
+          attemptId,
+          agentId: REVIEWER_ID,
+          payload: { round: 1, verdict: 'pass', skipped: true, checks: checks.length },
+        },
+      )
+    })
+  }
+
   /**
    * Independent review of one stage on the Reviewer's own model. Automated checks run first
    * and a failed blocking check forces rework regardless of the model's verdict.
@@ -87,6 +135,16 @@ export class StageReviewer {
       fetchedUrls: stageRun.fetchedUrls ?? [],
     })
     const round = (stageRun.autoReviews ?? []).length + 1
+    const clean =
+      round === 1 &&
+      checks.length > 0 &&
+      checks.every((check) => check.passed) &&
+      stageRun.denials.length === 0 &&
+      stageRun.flags.length === 0
+    if (clean && (binding.budgets.skipReviewWhenClean ?? []).includes(stage as 'research' | 'plan')) {
+      await this.skip(runId, stage, binding, stageRun.attemptId ?? null, checks)
+      return 'pass'
+    }
     const previousFindings = stageRun.autoReviews?.at(-1)?.findings ?? []
     const prompt = buildReviewPrompt({
       task: run.task,

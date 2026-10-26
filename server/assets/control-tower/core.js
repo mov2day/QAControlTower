@@ -146,6 +146,65 @@ export function freshPipelineState() {
   return { stages: {} }
 }
 
+/**
+ * Request scope: how much of the pipeline the user's request needs. Mirrors server/stage-scope.ts so a
+ * plain `opencode` session narrows exactly as a Tower-started run does (a test keeps them in step).
+ */
+const SCOPE_STAGES = {
+  analysis: ["research"],
+  plan: ["research", "plan"],
+  change: ["research", "plan", "implement", "execute", "verify"],
+}
+const CHANGE_VERBS = [
+  "implement", "add", "fix", "create", "write", "refactor", "update", "generate", "build", "make", "migrate", "remove",
+  "delete", "rename", "change", "modify", "edit", "install", "upgrade", "patch", "repair", "rewrite", "port",
+]
+const PLAN_WORDS = ["plan", "design", "propose", "roadmap", "strategy", "outline", "breakdown"]
+const ANALYSIS_WORDS = [
+  "review", "analyze", "analyse", "analysis", "explain", "investigate", "audit", "summarize", "summarise", "assess", "compare",
+  "check", "find", "list", "describe", "understand", "research", "inspect", "why", "what", "how", "where", "which",
+]
+const NEGATED_CHANGE = /\b(?:do not|don't|dont|never|without|no|not)\s+(?:\w+\s+){0,2}?(?:implement\w*|chang\w+|modify\w*|edit\w*|writ\w+|code|mak\w+|touch\w*)\b/i
+const PLAN_ONLY = /\b(?:plan|planning|design)\s+only\b/i
+const READ_ONLY = /\b(?:analysis|research|review|read[- ]only|investigation)\s+only\b|\bread[- ]only\b/i
+const wordsOf = (text) => String(text).toLowerCase().match(/[a-z']+/g) || []
+
+/** Intent of a request, or null when nothing in it decides how far the pipeline should go. */
+export function classifyTask(task) {
+  const text = String(task || "")
+  const tokens = new Set(wordsOf(text))
+  if (READ_ONLY.test(text)) return { intent: "analysis", matched: ["read-only"] }
+  if (PLAN_ONLY.test(text)) return { intent: "plan", matched: ["plan only"] }
+  const negated = NEGATED_CHANGE.exec(text)
+  const remaining = new Set(wordsOf(text.replace(NEGATED_CHANGE, " ")))
+  const change = CHANGE_VERBS.filter((word) => remaining.has(word))
+  const plan = PLAN_WORDS.filter((word) => tokens.has(word))
+  const analysis = ANALYSIS_WORDS.filter((word) => tokens.has(word))
+  if ((negated && change.length === 0) || (change.length === 0 && (plan.length > 0 || analysis.length > 0))) {
+    if (plan.length > 0) return { intent: "plan", matched: negated ? [negated[0], ...plan] : plan }
+    if (analysis.length > 0 || negated) return { intent: "analysis", matched: negated ? [negated[0], ...analysis] : analysis }
+  }
+  if (change.length > 0) return { intent: "change", matched: change }
+  return { intent: null, matched: [] }
+}
+
+/** Records what the user's latest request needs. A /scope override sticks; an ambiguous message changes nothing. */
+export function noteRequest(state, text) {
+  if (state.scope && state.scope.source === "override") return false
+  const found = classifyTask(text)
+  if (!found.intent) return false
+  state.scope = { intent: found.intent, source: "auto", matched: found.matched }
+  return true
+}
+
+export function setScopeOverride(state, intent) {
+  if (!SCOPE_STAGES[intent]) return false
+  state.scope = { intent, source: "override", matched: [] }
+  return true
+}
+
+const scopeAllows = (state, stage) => !state.scope || SCOPE_STAGES[state.scope.intent].includes(stage)
+
 const stageState = (state, stage) =>
   state.stages[stage] ||
   (state.stages[stage] = { runs: 0, pendingReview: false, verdicts: [], approved: false, overridden: false, rejected: false, acceptedWithFindings: false })
@@ -186,6 +245,15 @@ export function pipelineDecision(state, pipeline, maxRounds, reviewerId, child) 
     if (problem) return { allowed: false, reason: "Stage '" + gate.stage + "' " + problem + "." }
   }
   const gate = pipeline[index]
+  if (!scopeAllows(state, gate.stage)) {
+    return {
+      allowed: false,
+      reason:
+        "This request was classified as '" + state.scope.intent + "', which needs only: " +
+        SCOPE_STAGES[state.scope.intent].join(", ") + ". Stage '" + gate.stage + "' is outside it, so it is not started. " +
+        "Finish with your summary; if the user wants more they can type /scope change (or plan).",
+    }
+  }
   const entry = state.stages[gate.stage]
   if (!entry || entry.runs === 0) return { allowed: true, stage: gate.stage }
   if (entry.rejected) return { allowed: false, reason: "Stage '" + gate.stage + "' was rejected by a human. Stop." }
@@ -443,6 +511,15 @@ export function buildReworkBrief(previousOutput, entry) {
   ].join("\n\n---\n\n")
 }
 
+/** The "continue" instruction, or an instruction to finish when the request needs no further stage. */
+function continueHint(pipeline, state, stage) {
+  const index = pipeline.gates.findIndex((entry) => entry.stage === stage)
+  const further = pipeline.gates.slice(index + 1).some((gate) => scopeAllows(state, gate.stage))
+  return further
+    ? "continue with the next stage now. Do not ask the user."
+    : "no further stage is needed for this request (classified as " + (state.scope ? state.scope.intent : "change") + "): finish now with your summary. Do not ask the user."
+}
+
 /** What the orchestrator should do next, appended to the result it receives. */
 export function nextStepHint(pipeline, state, stage, reviewed, verdict) {
   const gate = pipeline.gates.find((entry) => entry.stage === stage)
@@ -451,7 +528,7 @@ export function nextStepHint(pipeline, state, stage, reviewed, verdict) {
   if (!reviewed) {
     if (gate.autoReview) return "Next: delegate to the " + pipeline.reviewerId + " subagent to review the " + stage + " stage."
     if (gate.humanGate) return "Next: stop and ask the user to type /approve or /reject for the " + stage + " stage."
-    return "Next: continue with the next stage now. Do not ask the user."
+    return "Next: " + continueHint(pipeline, state, stage)
   }
   if (verdict === null) return "The reviewer reply had no readable verdict. Delegate to the " + pipeline.reviewerId + " subagent again."
   const used = reworks(entry)
@@ -464,7 +541,7 @@ export function nextStepHint(pipeline, state, stage, reviewed, verdict) {
   }
   if (verdict !== "pass") return "Rework budget used with findings still open. Stop and ask the user to type /approve (accept with the findings) or /reject."
   if (gate.humanGate) return "Verdict: pass. Stop and ask the user to type /approve or /reject for the " + stage + " stage."
-  return "Verdict: pass. Continue with the next stage now. Do not ask the user."
+  return "Verdict: pass. " + continueHint(pipeline, state, stage).replace(/^./, (c) => c.toUpperCase())
 }
 
 /** JSON with sorted keys and no undefined members; must match server/hash.ts exactly. */

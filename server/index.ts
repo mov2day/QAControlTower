@@ -543,7 +543,13 @@ const server = createServer(async (req, res) => {
     }
 
     if (route('GET', /^\/api\/metrics$/, url, method)) {
-      return send(res, 200, computeMetrics(store.get(), pageParam(url, 'days', 30, 365) || 30))
+      const days = pageParam(url, 'days', 30, 365) || 30
+      const metrics = computeMetrics(store.get(), days)
+      const since = new Date(Date.now() - days * 86_400_000).toISOString()
+      return send(res, 200, {
+        ...metrics,
+        usage: { ...metrics.usage, manual: inspector ? inspector.trace.manualUsageSince(since) : null },
+      })
     }
 
     if (route('GET', /^\/api\/audit$/, url, method)) {

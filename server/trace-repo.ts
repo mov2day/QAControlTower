@@ -345,6 +345,29 @@ export class TraceRepository {
     }
   }
 
+  /**
+   * Tokens the runtime reported in plain `opencode` sessions (usage events the Tower could not tie to a
+   * run of its own). Tower runs are measured from their stage records, so they are excluded here.
+   */
+  manualUsageSince(sinceIso: string): { sessions: number; messages: number; tokens: number; cost: number } {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(DISTINCT session_id) AS sessions, COUNT(*) AS messages,
+                COALESCE(SUM(COALESCE(json_extract(payload, '$.input'), 0) + COALESCE(json_extract(payload, '$.output'), 0)
+                  + COALESCE(json_extract(payload, '$.reasoning'), 0)), 0) AS tokens,
+                COALESCE(SUM(COALESCE(json_extract(payload, '$.cost'), 0)), 0) AS cost
+           FROM trace_events
+          WHERE category = 'usage' AND source = 'plugin' AND run_id IS NULL AND received_at >= ?`,
+      )
+      .get(sinceIso)
+    return {
+      sessions: Number(row?.sessions ?? 0),
+      messages: Number(row?.messages ?? 0),
+      tokens: Number(row?.tokens ?? 0),
+      cost: Math.round(Number(row?.cost ?? 0) * 10_000) / 10_000,
+    }
+  }
+
   countForRun(runId: string): number {
     return Number(
       this.db.prepare('SELECT COUNT(*) AS n FROM trace_events WHERE run_id = ?').get(runId)?.n ?? 0,

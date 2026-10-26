@@ -8,6 +8,7 @@ const EVENT_LABEL: Record<NotifyEvent, string> = {
   emergency: 'Emergency deny',
   revocation: 'Revocations',
   'security.alert': 'Security alerts',
+  budget: 'Token budget warnings and stops',
 }
 
 /** Admin-only: where to send "a human is needed" and other moments, e.g. a Slack channel. */

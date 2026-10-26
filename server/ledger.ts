@@ -67,6 +67,7 @@ export function buildRunLedger(run: Run): RunLedger {
         stage: stage.stage,
         title: `${stage.stage} review round ${review.round}: ${review.verdict}`,
         detail: [
+          review.skipped ? 'no model review: every automated check passed' : null,
           `${blocking} blocking, ${review.findings.length - blocking} minor`,
           review.downgraded ? `${review.downgraded} new major finding(s) treated as notes` : null,
           review.noProgress ? 'same blocking findings as before, so the loop ended' : null,

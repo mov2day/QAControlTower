@@ -8,6 +8,7 @@ import type { StateStore } from './store.js'
 export function classifyAudit(event: AuditEvent): NotifyEvent | null {
   if (event.ruleId === 'ORG-DENY' || event.ruleId === 'ORG-DENY-LIFTED') return 'emergency'
   if (event.kind === 'alert') return 'security.alert'
+  if (event.kind === 'budget') return 'budget'
   if (event.ruleId === 'POLICY-TAMPERED') return 'security.alert'
   if (
     event.kind === 'revocation' &&

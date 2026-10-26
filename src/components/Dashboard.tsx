@@ -36,11 +36,21 @@ const compact = (value: number) =>
 
 /** Tokens as the runtime reported them, and where rework is going; unreported runs are counted, not guessed. */
 function UsageSummary({ usage }: { usage: Metrics['usage'] }) {
+  const manual =
+    usage.manual && usage.manual.tokens > 0 ? (
+      <p className="hint" data-testid="usage-manual">
+        Plain <code>opencode</code> sessions: {compact(usage.manual.tokens)} tokens across{' '}
+        {usage.manual.sessions} session(s), reported by the plugin (not attributed to a run).
+      </p>
+    ) : null
   if (usage.reportedRuns === 0) {
     return (
-      <p className="hint" data-testid="usage-none">
-        Token use: the runtime reported none for {usage.unreportedRuns} run(s), so spend is unknown.
-      </p>
+      <>
+        <p className="hint" data-testid="usage-none">
+          Token use: the runtime reported none for {usage.unreportedRuns} run(s), so spend is unknown.
+        </p>
+        {manual}
+      </>
     )
   }
   return (
@@ -84,6 +94,7 @@ function UsageSummary({ usage }: { usage: Metrics['usage'] }) {
         {usage.unreportedRuns > 0 &&
           ` ${usage.unreportedRuns} run(s) reported no tokens and are not counted.`}
       </p>
+      {manual}
     </div>
   )
 }
@@ -177,7 +188,9 @@ export function Dashboard() {
 
       <p className="hint">
         Independent review: {metrics.autoReview.pass} pass · {metrics.autoReview.revise} sent back ·{' '}
-        {metrics.autoReview.fail} failed. Slowest human decision: {minutes(turnaround.maxMinutes)}.
+        {metrics.autoReview.fail} failed
+        {metrics.autoReview.skipped > 0 && ` · ${metrics.autoReview.skipped} skipped (checks passed)`}.
+        Slowest human decision: {minutes(turnaround.maxMinutes)}.
       </p>
 
       <UsageSummary usage={metrics.usage} />

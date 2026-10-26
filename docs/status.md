@@ -46,7 +46,10 @@ verify:run` should be repeated once to confirm real figures appear. Where a runt
   usage shows as unknown and a token budget never trips. Context size is an estimate (characters ÷ 4).
 - Stage selection is deterministic keyword classification of the request. It is conservative (an
   ambiguous request runs the whole pipeline) but it can misread an unusual phrasing; the override on
-  `POST /api/runs` exists for that. It does not run for plain `opencode` sessions.
+  `POST /api/runs` exists for that (`/scope` in a plain `opencode` session). The plain-session path
+  classifies the user's message in the plugin; it is covered by scripted tests, not a live session.
+- Review skipping (`skipReviewWhenClean`) trusts the deterministic checks: a clean Research or Plan stage
+  that the checks cannot fault goes forward without a model's second opinion. It is off by default.
 - A run that was in flight when the Tower stopped is held for an operator, not restarted.
 - Live runtime signals (hook fields, exit codes in the after-hook, delegation ancestry) are documented in
   [run-inspector-runtime.md](run-inspector-runtime.md) and were checked against one live run; delegation, restart

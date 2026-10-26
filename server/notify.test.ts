@@ -60,6 +60,13 @@ describe('classifyAudit', () => {
     expect(c({ kind: 'revocation', ruleId: 'SKILL-REVOKED' })).toBe('revocation')
     expect(c({ kind: 'alert', title: 'Possible prompt injection via webfetch' })).toBe('security.alert')
     expect(c({ kind: 'alert', ruleId: 'POLICY-TAMPERED' })).toBe('security.alert')
+    expect(c({ kind: 'budget', title: 'Token budget 80% used' })).toBe('budget')
+    expect(c({ kind: 'budget', title: 'Token budget reached' })).toBe('budget')
+  })
+
+  it('does not announce a token summary or a scope choice', () => {
+    expect(classifyAudit(audit({ kind: 'usage', title: 'Run usage: 2200 tokens' }))).toBeNull()
+    expect(classifyAudit(audit({ kind: 'scope', title: 'Stages selected: research' }))).toBeNull()
   })
 
   it('stays quiet about routine events', () => {

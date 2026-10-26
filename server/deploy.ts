@@ -41,6 +41,8 @@ const GENERATED_FILES: Record<string, string> = {
     '---\ndescription: Approve a governed pipeline stage (human gate). Usage: /approve <stage>\n---\nApprove stage $ARGUMENTS\n',
   'command/reject.md':
     '---\ndescription: Reject a governed pipeline stage and stop. Usage: /reject <stage>\n---\nReject stage $ARGUMENTS\n',
+  'command/scope.md':
+    '---\ndescription: Set how much of the pipeline this request needs. Usage: /scope analysis | plan | change\n---\nSet scope $ARGUMENTS\n',
   'control-tower/.gitignore': 'state/\nsecret.json\n',
 }
 
