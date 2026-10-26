@@ -273,3 +273,18 @@ conservative names `Read, Edit, Write, Bash, WebFetch, WebSearch, Skill, Agent` 
 warns on a name it does not know. The first live run showed that `system/init` on 2.1.310 lists `Task` for
 delegation while hooks report `Agent`, and did not list `Glob`, `Grep`, `WebFetch` or `TodoWrite`, so the
 search tools may be deferred rather than absent.
+
+## 13. Phase 2 done (26 October 2026)
+
+`compile.ts` is split into `server/policy.ts` (runtime-neutral) and `server/runtime/opencode-compile.ts`; golden
+hashes taken before the split prove the OpenCode output did not change. `server/runtime/claude-code/` compiles a
+binding into subagent files, a settings fragment (a session-wide deny floor, hooks that fail closed, no prompts),
+three commands a model cannot invoke, and the signed policy; merges settings without touching a person's own
+entries (every Tower entry is listed in `.claude/control-tower/managed.json`); refuses to overwrite agent or
+command files the Tower did not write; and verifies statically (installed version, Claude-only models, tools,
+reviewer independence). A binding can be created for `claude-code`, but it is **not runnable**: verification
+reports that the enforcement hook is not installed, and the driver arrives in phase 3.
+
+Known gaps carried forward: the tool inventory live run (11.2); agent prompts still say "task tool" where
+Claude Code calls it `Agent`; `mcp.ts` still holds reader helpers that `policy.ts` imports; Claude Code's
+`.claude/**` hard deny exists only in the Claude compile, not in the shared lists.

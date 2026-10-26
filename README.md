@@ -280,7 +280,9 @@ server/
   catalog.ts             built-in agents and their authority defaults
   orchestrator.ts        run lifecycle, blocking gates, budgets, plugin evidence
   stage-review.ts        independent automated review of a stage
-  runtime/               runtime adapter interfaces (driver, materializer, introspection), the registry, and the OpenCode adapter
+  policy.ts              runtime-neutral policy: pipeline, plugin policy, signing
+  runtime/               runtime adapter interfaces (driver, materializer, introspection), the registry, the OpenCode adapter
+  runtime/claude-code/   Claude Code compiler, safe settings merge, static verification and materializer
   run-logic.ts           pure pieces: execute verdicts, stage prompts, resets
   sqlite-store.ts        SQLite state (row-per-entity diff writes, append-only audit, durable commits)
   migrations.ts / db.ts  versioned schema migrations with a backup before upgrading

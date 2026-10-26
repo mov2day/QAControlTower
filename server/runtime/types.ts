@@ -8,7 +8,7 @@ import type {
   Usage,
 } from '../../src/types.js'
 import type { PluginPolicy } from '../policy.js'
-import type { RenewResult } from '../deploy.js'
+import type { RenewResult } from './policy-file.js'
 
 /**
  * What the Tower needs from an agent runtime. The orchestrator, the stage reviewer and the API talk to
