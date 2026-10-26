@@ -320,6 +320,13 @@ export interface VerificationReport {
   checkedAt: string
   agents: DeployedAgentReport[]
   problems: string[]
+  /**
+   * `readback`: what the runtime itself resolved after deployment (absent means this, for OpenCode).
+   * `static`: the Tower checked what it wrote; the runtime did not confirm it.
+   */
+  mode?: 'readback' | 'static'
+  /** Things worth knowing that do not block publishing. */
+  warnings?: string[]
 }
 
 export interface DeploymentResult {
