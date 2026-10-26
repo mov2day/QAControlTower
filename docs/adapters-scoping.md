@@ -177,3 +177,57 @@ section 4 comes from the pages the helpers did read; treat the rest as open unti
 3. Include the manual-session path for Claude Code in the first release (recommended: yes, it is the
    enforcement story), or Tower-driven runs only?
 4. Is a managed-settings export (for administrators) in scope, or documented as a recommended hardening step?
+
+## 11. Phase 0 findings (26 October 2026)
+
+Three kinds of evidence, kept apart: **run** (executed here, observed), **types** (read from the published
+`@anthropic-ai/claude-agent-sdk@0.3.310` type definitions), and **docs** (section 4). Nothing model-backed
+could run: Claude Code here fails to authenticate (HTTP 401 inside the desktop app; "Not logged in" in the
+terminal panel). The live script is ready (`scripts/spikes/claude-code-spike.mjs`); it now refuses to report
+when a session cannot authenticate, because a first run reported "CONFIRMED" for hook denials that had simply
+never executed. Run it once after `claude` /login to settle the "still open" rows below.
+
+| #   | Question                                              | Result                                                                                                                                                                                                                                                                                                                            | Evidence                  |
+| --- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| Q1  | Exit code of a shell command in `PostToolUse`?        | **Not available.** `BashOutput` has `stdout`, `stderr`, `interrupted`, `returnCodeInterpretation?` and no numeric exit code. Execute cannot decide pass/fail from hooks alone (see 11.1)                                                                                                                                          | types                     |
+| Q2a | `--session-id` exists?                                | Yes (`--session-id <uuid>`; also `sessionId` in the SDK, not combinable with `resume` unless `forkSession`)                                                                                                                                                                                                                       | run, types                |
+| Q2b | JSON result shape                                     | `type, subtype, is_error, api_error_status, duration_ms, duration_api_ms, num_turns, result, stop_reason, total_cost_usd, usage, modelUsage, permission_denials, terminal_reason, session_id, uuid`, matches the docs. `usage` is the main loop only; `modelUsage` covers subagents and compaction                                | run (error result), types |
+| Q3a | Do hooks identify the subagent?                       | Yes by type: `agent_id` (only inside a subagent) and `agent_type` on every hook input; `SubagentStart/Stop` require both. Live confirmation still open                                                                                                                                                                            | types                     |
+| Q3b | Are project/user settings isolated?                   | CLI: `--setting-sources ""` loads no user, project or local settings (only ours ran, repository-local `disableAllHooks` ignored). SDK: `settingSources: []` ("isolation mode")                                                                                                                                                    | run, types                |
+| Q3c | Can repository files disable Tower-supplied hooks?    | **Yes, in the CLI at 2.1.114**: a repository `.claude/settings.local.json` with `disableAllHooks: true` switched off hooks passed with `--settings`. Not with `--setting-sources ""`, or with an explicit `disableAllHooks: false` in the flag settings. `--bare` skips all hooks, including ours                                 | run                       |
+| Q3d | Do the user's own plugin and hooks leak into a stage? | **Yes.** A default headless session ran three `SessionStart` hooks (the user's plugins); with `--setting-sources project` only ours ran. A driver must isolate                                                                                                                                                                    | run                       |
+| Q5  | Cost of a hook per tool call                          | A Node hook process takes about 28 ms (median; p95 30 ms) per call. SDK hooks are in-process callbacks, with no process at all                                                                                                                                                                                                    | run, types                |
+| Q6a | Changed files without a documented list               | Three sources: `gitDiff` and `structuredPatch` on the Edit and Write outputs; `enableFileCheckpointing` with `rewindFiles(userMessageId, {dryRun: true})` returning `filesChanged`; `git diff` on a worktree (the only one that sees Bash side effects). A setting, `bashEditDiffEnabled`, adds a changed-file list to Bash hooks | types                     |
+| Q6b | Subagent usage                                        | `AgentOutput` carries `totalTokens`, `usage`, `totalToolUseCount`, `totalDurationMs`; `task_progress/notification` messages carry usage; final `modelUsage` is cumulative across main loop, subagents and compaction. Dedupe assistant messages by `message.id`                                                                   | types                     |
+| Q7  | Driver: SDK or `claude -p`?                           | SDK, as decided. It bundles its own Claude Code binary (SDK 0.3.310 bundles 2.1.310), so the Tower pins the behaviour instead of depending on whatever `claude` is on the user's PATH, which here is 2.1.114 and older than the documentation (for example `onFailure`)                                                           | run, types                |
+
+Still open until the live script runs: deny contract (JSON and exit 2) and the fail-open default on this
+version, that a subagent's `tools` allowlist really removes the tool, `PostToolUse` for Edit/Write, resume
+usage totals, and the delegation tool's name in `PreToolUse` (`Task` in the init tool list here; the docs now
+say `Agent`).
+
+### 11.1 Consequences for the design
+
+1. **Execute should not use the model's Bash at all.** With no exit code in the hook data, the Tower exposes
+   an in-process MCP tool (the SDK's `createSdkMcpServer`) that runs only the allowlisted verification
+   commands itself and returns the real exit code and output. The Executer agent gets that tool and no
+   Bash. This keeps "pass or fail comes from exit codes, not prose" and removes the Bash-pattern bypass
+   problem for that stage. Manual sessions, which run Bash directly, show exit codes as "unknown", which the
+   inspector already supports, and can optionally wrap commands to write the code to a side file keyed by
+   `tool_use_id`.
+2. **Use SDK callback hooks, not hook files, for Tower-driven runs.** They cost nothing per call, carry
+   `agent_id` and `agent_type`, cannot be disabled by repository files, and run with `settingSources: []`
+   so neither the user's plugins nor the repository's settings interfere. File-based hooks remain necessary
+   only for manual sessions.
+3. **Hard-deny `.claude/**` and `CLAUDE.md` edits** for governed agents, as `.opencode/**` is today, because
+   a repository settings file can disable hooks (Q3c). Manual sessions should also record the effective
+   settings sources at `SessionStart` and flag `disableAllHooks`.
+4. **Changed files**: use `enableFileCheckpointing` for the stage's own edits and a per-run git worktree
+   (or a recorded baseline commit) for the complete picture, including Bash side effects.
+5. **Usage**: read `modelUsage` from the final result per stage session (it already includes subagents) and
+   the per-message `message.id` dedupe; keep the "unknown, not zero" rule.
+6. **Pin by SDK version**: record the SDK and bundled Claude Code versions on the run snapshot and fail the
+   publish check on an untested version.
+
+Revised phase 1 to 5 effort is unchanged; the Execute tool adds about 2 days to phase 3, and the
+`disableAllHooks` guard adds about a day to phase 4.
