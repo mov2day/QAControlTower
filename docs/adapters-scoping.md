@@ -262,3 +262,14 @@ unchanged: the compiled output, `.opencode/**` files and the call order against 
 
 Next: phase 2 (a Claude Code materializer: `--agents`, `--settings`, skills, commands, static verification),
 which starts by splitting the OpenCode-specific compile out of `compile.ts`.
+
+### 11.2 Tool inventory (pending a live run)
+
+Scenario 7 of `scripts/spikes/claude-code-spike.mjs` asks a subagent defined with
+`tools: [Read, Glob, Grep, Edit, Write, Bash, WebFetch, WebSearch, TodoWrite, Agent, Skill]` which of them it
+really holds. It has not run: starting commands in the terminal panel was refused in this session, so the
+person has to run it (`node scripts/spikes/claude-code-spike.mjs <out>`). Until then the compiler uses the
+conservative names `Read, Edit, Write, Bash, WebFetch, WebSearch, Skill, Agent` and the verifier only
+warns on a name it does not know. The first live run showed that `system/init` on 2.1.310 lists `Task` for
+delegation while hooks report `Agent`, and did not list `Glob`, `Grep`, `WebFetch` or `TodoWrite`, so the
+search tools may be deferred rather than absent.

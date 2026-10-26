@@ -404,6 +404,66 @@ for (const [name, mode, label] of [
   )
 }
 
+// 7. Tool inventory: which tool names does a subagent's `tools` list actually give it?
+{
+  const requested = [
+    'Read',
+    'Glob',
+    'Grep',
+    'Edit',
+    'Write',
+    'Bash',
+    'WebFetch',
+    'WebSearch',
+    'TodoWrite',
+    'Agent',
+    'Skill',
+  ]
+  const agents = {
+    inventory: {
+      description: 'Reports the tools it holds. Use it to learn which tools a subagent has.',
+      prompt: 'Reply with ONLY a JSON array of the exact names of every tool you can call. No prose.',
+      tools: requested,
+      model: 'haiku',
+    },
+  }
+  const r = run(
+    'tool-inventory',
+    'Use the inventory subagent (the Agent tool with subagent_type inventory). Ask it for the exact names of every tool it can call, and reply with its JSON array and nothing else.',
+    { agents, tools: 'Agent Task Read', turns: 6 },
+  )
+  const init = r.events.find((e) => e.type === 'system' && e.subtype === 'init')
+  const text = JSON.stringify(blocks(r.events, 'user', 'tool_result').map((b) => b.content))
+  const match = /\[(?:\\?"[A-Za-z_*()\\: -]+\\?"(?:,\s*)?)+\]/.exec(text.replace(/\\"/g, '"'))
+  let held = []
+  try {
+    held = match ? JSON.parse(match[0]) : []
+  } catch {
+    /* unparseable */
+  }
+  const absent = requested.filter((name) => !held.includes(name))
+  say(
+    held.length ? 'INFO' : 'NOT OBSERVED',
+    'Q-tools names a subagent reports holding',
+    held.length
+      ? `held: ${held.join(', ')}; requested but absent: ${absent.join(', ') || 'none'}`
+      : `could not read a JSON array from the subagent's reply: ${text.slice(0, 200)}`,
+  )
+  say(
+    'INFO',
+    'Main session init tools (this install)',
+    Array.isArray(init?.tools) ? init.tools.join(', ') : 'no init event',
+  )
+  const delegate = r.hooks.find(
+    (h) => h.hook_event_name === 'PreToolUse' && ['Agent', 'Task'].includes(h.tool_name),
+  )
+  say(
+    delegate ? 'INFO' : 'NOT OBSERVED',
+    'Delegation tool name seen by hooks',
+    delegate ? delegate.tool_name : 'none',
+  )
+}
+
 const out = process.argv[2] ?? join(root, 'findings.json')
 writeFileSync(out, JSON.stringify({ ...evidence, verdicts }, null, 2))
 console.log(`\nClaude Code ${evidence.claudeVersion}\n`)
