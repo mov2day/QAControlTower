@@ -9,6 +9,11 @@ export type Stage = 'research' | 'plan' | 'implement' | 'execute' | 'verify'
 
 export const STAGES: Stage[] = ['research', 'plan', 'implement', 'execute', 'verify']
 
+/** Agent runtimes the Tower can govern. Each one is an adapter in `server/runtime/`. */
+export const RUNTIME_IDS = ['opencode'] as const
+export type RuntimeId = (typeof RUNTIME_IDS)[number]
+export const DEFAULT_RUNTIME: RuntimeId = 'opencode'
+
 /** OpenCode permission keys the Tower compiles explicitly. */
 export const PERMISSION_KEYS = [
   'read',
@@ -273,6 +278,8 @@ export interface Binding {
   id: string
   repositoryName: string
   repositoryPath: string
+  /** Absent on bindings from before runtimes existed; that means opencode. */
+  runtime?: RuntimeId
   status: BindingStatus
   policyVersion: number
   defaultModel: string | null

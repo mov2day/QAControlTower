@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { NOTIFY_EVENTS, STAGES } from '../src/types.js'
+import { NOTIFY_EVENTS, RUNTIME_IDS, STAGES } from '../src/types.js'
 import { ROLES } from './security.js'
 
 const pattern = z.string().min(1).max(500)
@@ -67,6 +67,7 @@ const model = z
   .nullable()
 
 export const bindingPatch = z.object({
+  runtime: z.enum(RUNTIME_IDS).optional(),
   agents: z.array(agent).max(100).optional(),
   pipeline: z.array(stageGate).max(STAGES.length).optional(),
   budgets: budgets.optional(),
