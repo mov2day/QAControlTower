@@ -94,6 +94,7 @@ export const bindingPatch = z.object({
 export const createBindingBody = z.object({
   repositoryPath: z.string().min(1).max(1000),
   repositoryName: z.string().min(1).max(200),
+  runtime: z.enum(RUNTIME_IDS).optional(),
 })
 
 export const startRunBody = z.object({

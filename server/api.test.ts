@@ -153,6 +153,45 @@ describe('API security', () => {
     expect(badAgents.status).toBe(400)
   })
 
+  it('creates a binding for a chosen runtime, lets a draft change it, and refuses an unknown one', async () => {
+    const made = await api('/api/bindings', {
+      method: 'POST',
+      body: JSON.stringify({
+        repositoryPath: join(dataDir, 'repo-runtime'),
+        repositoryName: 'repo-runtime',
+        runtime: 'claude-code',
+      }),
+    })
+    expect(made.status).toBe(201)
+    const binding = (await made.json()) as { id: string; runtime?: string }
+    expect(binding.runtime).toBe('claude-code')
+
+    const plain = await api('/api/bindings', {
+      method: 'POST',
+      body: JSON.stringify({ repositoryPath: join(dataDir, 'repo-plain'), repositoryName: 'repo-plain' }),
+    })
+    expect(((await plain.json()) as { runtime?: string }).runtime).toBeUndefined()
+
+    const back = await api(`/api/bindings/${binding.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ runtime: 'opencode' }),
+    })
+    expect(back.status).toBe(200)
+    expect(((await back.json()) as { runtime?: string }).runtime).toBe('opencode')
+
+    const unknown = await api('/api/bindings', {
+      method: 'POST',
+      body: JSON.stringify({ repositoryPath: join(dataDir, 'repo-x'), repositoryName: 'x', runtime: 'nope' }),
+    })
+    expect(unknown.status).toBe(400)
+    const models = await api(`/api/models?repositoryPath=${encodeURIComponent(dataDir)}&runtime=nope`)
+    expect(models.status).toBe(400)
+    const claudeModels = (await (
+      await api(`/api/models?repositoryPath=${encodeURIComponent(dataDir)}&runtime=claude-code`)
+    ).json()) as { id: string }[]
+    expect(claudeModels.map((model) => model.id)).toEqual(['sonnet', 'opus', 'haiku', 'fable'])
+  })
+
   it('pages state, audit and runs', async () => {
     for (const name of ['p1', 'p2']) {
       await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name, role: 'viewer' }) })

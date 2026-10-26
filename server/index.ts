@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import {
   DEFAULT_RUNTIME,
+  RUNTIME_IDS,
   STAGES,
   isActiveRun,
   type AuditEvent,
@@ -13,6 +14,7 @@ import {
   type Binding,
   type McpAccess,
   type ReviewPolicy,
+  type RuntimeId,
   type Stage,
   type TowerState,
 } from '../src/types.js'
@@ -51,6 +53,7 @@ import { buildEvidence, evidenceMarkdown } from './evidence.js'
 import { traceBatch, MAX_BATCH_EVENTS } from './trace-events.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
 import { InstancePool } from './opencode-server.js'
+import { createClaudeCodeAdapter } from './runtime/claude-code/adapter.js'
 import { createOpenCodeAdapter } from './runtime/opencode.js'
 import { createRuntimes } from './runtime/registry.js'
 import { Orchestrator, type ControlOptions } from './orchestrator.js'
@@ -192,7 +195,7 @@ const kit =
         roots: csvPaths(process.env.CT_EVIDENCE_ROOTS),
       }
     : null
-const runtimes = createRuntimes([createOpenCodeAdapter(pool)])
+const runtimes = createRuntimes([createOpenCodeAdapter(pool), createClaudeCodeAdapter()])
 const orchestrator = new Orchestrator(store, runtimes, inspector)
 
 const readRaw = (req: IncomingMessage, limit = 5_000_000) =>
@@ -238,11 +241,16 @@ const findBinding = (id: string): Binding => {
   return binding
 }
 
-async function createBinding(repositoryPath: string, repositoryName: string): Promise<Binding> {
+async function createBinding(
+  repositoryPath: string,
+  repositoryName: string,
+  runtime: RuntimeId = DEFAULT_RUNTIME,
+): Promise<Binding> {
   const binding: Binding = {
     id: `bnd_${randomUUID().slice(0, 8)}`,
     repositoryName,
     repositoryPath,
+    ...(runtime === DEFAULT_RUNTIME ? {} : { runtime }),
     status: 'draft',
     policyVersion: 0,
     defaultModel: null,
@@ -620,7 +628,11 @@ const server = createServer(async (req, res) => {
     if (route('GET', /^\/api\/models$/, url, method)) {
       const repositoryPath = url.searchParams.get('repositoryPath')
       if (!repositoryPath) return send(res, 400, { error: 'repositoryPath is required.' })
-      const models = await runtimes.forId(DEFAULT_RUNTIME).introspection.models(repositoryPath)
+      const wanted = url.searchParams.get('runtime') ?? DEFAULT_RUNTIME
+      if (!(RUNTIME_IDS as readonly string[]).includes(wanted)) {
+        return send(res, 400, { error: `Unsupported runtime "${wanted}".` })
+      }
+      const models = await runtimes.forId(wanted as RuntimeId).introspection.models(repositoryPath)
       return send(res, 200, models)
     }
 
@@ -755,10 +767,10 @@ const server = createServer(async (req, res) => {
 
     // --- bindings ---------------------------------------------------------
     if (route('POST', /^\/api\/bindings$/, url, method)) {
-      const { repositoryPath, repositoryName } = parseBody(createBindingBody, await readBody(req))
+      const { repositoryPath, repositoryName, runtime } = parseBody(createBindingBody, await readBody(req))
       const existing = store.get().bindings.find((binding) => binding.repositoryPath === repositoryPath)
       if (existing) return send(res, 200, existing)
-      return send(res, 201, await createBinding(repositoryPath, repositoryName))
+      return send(res, 201, await createBinding(repositoryPath, repositoryName, runtime))
     }
 
     const update = route('PUT', /^\/api\/bindings\/([^/]+)$/, url, method)
@@ -776,6 +788,12 @@ const server = createServer(async (req, res) => {
           if (blocked) throw new Error(`Skill "${blocked}" is revoked and cannot be selected.`)
           binding.agents = agents
           syncInstructionVersions(binding, who)
+        }
+        if (payload.runtime && payload.runtime !== (binding.runtime ?? DEFAULT_RUNTIME)) {
+          if (binding.status !== 'draft') {
+            throw new Error('A published binding cannot change runtime; create a new binding for it.')
+          }
+          binding.runtime = payload.runtime
         }
         if (payload.baseline) binding.baseline = payload.baseline as Binding['baseline']
         if (payload.governance) binding.governance = payload.governance as Binding['governance']

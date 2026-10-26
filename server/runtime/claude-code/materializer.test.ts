@@ -1,0 +1,209 @@
+// @vitest-environment node
+import { execFileSync } from 'node:child_process'
+import { existsSync, statSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import type { Binding, SkillRef } from '../../../src/types.js'
+import { cloneBuiltInAgents, DEFAULT_PIPELINE } from '../../catalog.js'
+import type { InstancePool } from '../../opencode-server.js'
+import { verifyPolicySignature } from '../../policy.js'
+import { createOpenCodeAdapter } from '../opencode.js'
+import { createRuntimes } from '../registry.js'
+import { createClaudeCodeAdapter } from './adapter.js'
+import { InvalidSettingsError } from './merge.js'
+import { ClaudeCodeMaterializer } from './materializer.js'
+
+const repoWithGit = async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'ct-claude-mat-'))
+  execFileSync('git', ['init', '-q'], { cwd: repo })
+  return repo
+}
+
+const binding = (repositoryPath: string, overrides: Partial<Binding> = {}): Binding => {
+  const agents = cloneBuiltInAgents()
+  agents.find((agent) => agent.id === 'reviewer')!.model = 'claude-haiku-5-5'
+  return {
+    id: 'bnd_cm',
+    repositoryName: 'demo',
+    repositoryPath,
+    runtime: 'claude-code',
+    status: 'published',
+    policyVersion: 1,
+    defaultModel: 'claude-sonnet-5-5',
+    agents,
+    pipeline: structuredClone(DEFAULT_PIPELINE),
+    budgets: { maxRunMinutes: 10, maxRepairAttempts: 2, maxReviewRounds: 2 },
+    reviewPolicy: { assertionChanges: true, sensitivePaths: [] },
+    revokedSkills: [],
+    createdAt: '',
+    updatedAt: '',
+    publishedAt: null,
+    revocation: null,
+    lastDeployment: null,
+    ...overrides,
+  } as Binding
+}
+
+const materializer = new ClaudeCodeMaterializer({ version: async () => '2.1.310' })
+const request = (b: Binding, skills: SkillRef[] = []) => ({
+  binding: b,
+  skills,
+  towerUrl: 'http://127.0.0.1:9',
+  pluginSecret: 'secret',
+  orgDeny: null,
+})
+const read = (repo: string, path: string) => readFile(join(repo, path), 'utf8')
+
+describe('ClaudeCodeMaterializer.deploy', () => {
+  it('writes agents, settings, commands, a signed policy and a private secret, and says it only checked statically', async () => {
+    const repo = await repoWithGit()
+    const result = await materializer.deploy(request(binding(repo)))
+
+    for (const file of [
+      '.claude/agents/research.md',
+      '.claude/agents/orchestrator.md',
+      '.claude/settings.json',
+      '.claude/commands/approve.md',
+      '.claude/commands/reject.md',
+      '.claude/commands/scope.md',
+      '.claude/control-tower/policy.json',
+      '.claude/control-tower/secret.json',
+      '.claude/control-tower/managed.json',
+    ]) {
+      expect(existsSync(join(repo, file)), file).toBe(true)
+      expect(result.files).toContain(file)
+    }
+    expect(
+      verifyPolicySignature(JSON.parse(await read(repo, '.claude/control-tower/policy.json')), 'secret'),
+    ).toBe(true)
+    // Review Focus 5: the secret is private, ignored by git, and denied to every agent's read tools.
+    expect(statSync(join(repo, '.claude/control-tower/secret.json')).mode & 0o777).toBe(0o600)
+    expect(await read(repo, '.claude/control-tower/.gitignore')).toContain('secret.json')
+    const settings = JSON.parse(await read(repo, '.claude/settings.json'))
+    expect(settings.permissions.deny).toContain('Read(/.claude/control-tower/secret.json)')
+    expect(settings.agent).toBe('orchestrator')
+    expect(result.verification.mode).toBe('static')
+    expect(result.compilerVersion).toBeGreaterThan(0)
+    expect(result.instructions?.map((entry) => entry.agentId)).toContain('research')
+  })
+
+  it('cannot be published as runnable yet: the enforcement hook is not installed', async () => {
+    const repo = await repoWithGit()
+    const result = await materializer.deploy(request(binding(repo)))
+    expect(result.verification.ok).toBe(false)
+    expect(result.verification.problems.join()).toMatch(/enforcement hook is not installed/)
+  })
+
+  it('keeps what the person already had in settings.json and in the agents folder', async () => {
+    const repo = await repoWithGit()
+    await mkdir(join(repo, '.claude', 'agents'), { recursive: true })
+    await writeFile(join(repo, '.claude', 'agents', 'mine.md'), 'my agent')
+    await writeFile(
+      join(repo, '.claude', 'settings.json'),
+      JSON.stringify({ model: 'x', permissions: { allow: ['Bash(ls)'] } }),
+    )
+    await materializer.deploy(request(binding(repo)))
+    const settings = JSON.parse(await read(repo, '.claude/settings.json'))
+    expect(settings.model).toBe('x')
+    expect(settings.permissions.allow).toContain('Bash(ls)')
+    expect(await read(repo, '.claude/agents/mine.md')).toBe('my agent')
+  })
+
+  it("refuses before writing anything when an agent file is not the Tower's own", async () => {
+    const repo = await repoWithGit()
+    await mkdir(join(repo, '.claude', 'agents'), { recursive: true })
+    await writeFile(join(repo, '.claude', 'agents', 'research.md'), 'my research agent')
+    await expect(materializer.deploy(request(binding(repo)))).rejects.toThrow(
+      /not written by the Control Tower/,
+    )
+    expect(existsSync(join(repo, '.claude', 'control-tower'))).toBe(false)
+    expect(existsSync(join(repo, '.claude', 'settings.json'))).toBe(false)
+    expect(await read(repo, '.claude/agents/research.md')).toBe('my research agent')
+  })
+
+  it('refuses, leaving it byte-identical, a settings file it cannot parse', async () => {
+    const repo = await repoWithGit()
+    await mkdir(join(repo, '.claude'), { recursive: true })
+    await writeFile(join(repo, '.claude', 'settings.json'), '{ not json')
+    await expect(materializer.deploy(request(binding(repo)))).rejects.toThrow(InvalidSettingsError)
+    expect(await read(repo, '.claude/settings.json')).toBe('{ not json')
+    expect(existsSync(join(repo, '.claude', 'agents'))).toBe(false)
+  })
+
+  it('writes the same agent, command and settings files the second time', async () => {
+    const repo = await repoWithGit()
+    await materializer.deploy(request(binding(repo)))
+    const names = [
+      '.claude/agents/research.md',
+      '.claude/commands/approve.md',
+      '.claude/settings.json',
+      '.claude/control-tower/managed.json',
+    ]
+    const first = await Promise.all(names.map((name) => read(repo, name)))
+    await materializer.deploy(request(binding(repo)))
+    expect(await Promise.all(names.map((name) => read(repo, name)))).toEqual(first)
+  })
+
+  it('installs Tower skills under .claude/skills and unmounts only a revoked Tower skill', async () => {
+    const repo = await repoWithGit()
+    const catalog = await mkdtemp(join(tmpdir(), 'ct-claude-skill-'))
+    await mkdir(join(catalog, 'lint-rules'), { recursive: true })
+    await writeFile(join(catalog, 'lint-rules', 'SKILL.md'), '---\nname: lint-rules\n---\nbody')
+    const skill = {
+      id: 'lint-rules',
+      source: 'tower-catalog',
+      location: join(catalog, 'lint-rules', 'SKILL.md'),
+      hash: 'h',
+    } as SkillRef
+    const b = binding(repo)
+    b.agents.find((agent) => agent.id === 'research')!.skills = ['lint-rules']
+    const result = await materializer.deploy(request(b, [skill]))
+    expect(existsSync(join(repo, '.claude/skills/lint-rules/SKILL.md'))).toBe(true)
+    expect(result.skills).toEqual([{ id: 'lint-rules', hash: 'h' }])
+  })
+})
+
+describe('ClaudeCodeMaterializer policy lifecycle', () => {
+  it('reads, renews and revokes the signed policy where it was written', async () => {
+    const repo = await repoWithGit()
+    const b = binding(repo)
+    await materializer.deploy(request(b))
+    expect(await materializer.readPolicy(repo)).toMatchObject({ bindingId: 'bnd_cm', revoked: false })
+    expect(await materializer.renewPolicy(b, 'secret', null)).toBe('fresh')
+    expect(await materializer.renewPolicy(b, 'wrong-secret', null)).toBe('tampered')
+    await materializer.revoke(b, 'http://127.0.0.1:9', 'secret')
+    const policy = (await materializer.readPolicy(repo))!
+    expect(policy.revoked).toBe(true)
+    expect(verifyPolicySignature(policy, 'secret')).toBe(true)
+    // The person's own files are untouched by a revoke.
+    expect(existsSync(join(repo, '.claude/agents/research.md'))).toBe(true)
+  })
+})
+
+describe('Claude Code adapter in the registry', () => {
+  const pool = {
+    get: async () => ({}),
+    release: async () => undefined,
+    stopAll: async () => undefined,
+  } as unknown as InstancePool
+  const runtimes = createRuntimes([createOpenCodeAdapter(pool), createClaudeCodeAdapter()])
+
+  it('is chosen by the binding, and OpenCode stays the default', () => {
+    expect(runtimes.forBinding({ runtime: 'claude-code' }).id).toBe('claude-code')
+    expect(runtimes.forBinding({}).id).toBe('opencode')
+  })
+
+  it('has no driver until phase 3, and lists the Claude model aliases', async () => {
+    const adapter = runtimes.forId('claude-code')
+    await expect(adapter.driver.createSession('/r', 't')).rejects.toThrow(/phase 3/)
+    expect((await adapter.introspection.models('/r')).map((model) => model.id)).toEqual([
+      'sonnet',
+      'opus',
+      'haiku',
+      'fable',
+    ])
+    expect(await adapter.introspection.mcpServers('/r')).toEqual([])
+  })
+})

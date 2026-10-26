@@ -152,19 +152,29 @@ const exists = (path: string) =>
     () => false,
   )
 
-/** Which agent files may be written: new ones and ones the Tower wrote; never a person's own. */
-export async function planAgentFiles(
+/** Which files may be written: new ones and ones the Tower wrote earlier; never a person's own. */
+export async function planFiles(
   repositoryPath: string,
-  agents: ClaudeAgent[],
+  relatives: string[],
   previous: ManagedManifest | null,
 ): Promise<{ write: string[]; refuse: string[] }> {
   const owned = new Set(previous?.files ?? [])
   const write: string[] = []
   const refuse: string[] = []
-  for (const agent of agents) {
-    const relative = `.claude/agents/${agent.id}.md`
+  for (const relative of relatives) {
     if (!(await exists(join(repositoryPath, relative))) || owned.has(relative)) write.push(relative)
     else refuse.push(relative)
   }
   return { write, refuse }
 }
+
+export const planAgentFiles = (
+  repositoryPath: string,
+  agents: ClaudeAgent[],
+  previous: ManagedManifest | null,
+) =>
+  planFiles(
+    repositoryPath,
+    agents.map((agent) => `.claude/agents/${agent.id}.md`),
+    previous,
+  )

@@ -10,7 +10,7 @@ export type Stage = 'research' | 'plan' | 'implement' | 'execute' | 'verify'
 export const STAGES: Stage[] = ['research', 'plan', 'implement', 'execute', 'verify']
 
 /** Agent runtimes the Tower can govern. Each one is an adapter in `server/runtime/`. */
-export const RUNTIME_IDS = ['opencode'] as const
+export const RUNTIME_IDS = ['opencode', 'claude-code'] as const
 export type RuntimeId = (typeof RUNTIME_IDS)[number]
 export const DEFAULT_RUNTIME: RuntimeId = 'opencode'
 
