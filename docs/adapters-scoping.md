@@ -283,7 +283,11 @@ three commands a model cannot invoke, and the signed policy; merges settings wit
 entries (every Tower entry is listed in `.claude/control-tower/managed.json`); refuses to overwrite agent or
 command files the Tower did not write; and verifies statically (installed version, Claude-only models, tools,
 reviewer independence). A binding can be created for `claude-code`, but it is **not runnable**: verification
-reports that the enforcement hook is not installed, and the driver arrives in phase 3.
+reports that the enforcement hook is not installed, and the driver arrives in phase 3. Until the hook
+exists the settings fragment (whose hooks fail closed) is **staged** in `.claude/control-tower/settings.staged.json`
+and `.claude/settings.json` is not touched, so no repository is left with hooks pointing at a missing file; phase 4
+activates it. Agent and command files of agents that leave the pipeline are removed on the next deploy, and the
+manifest is written before the other files so a failed deploy cannot lock the Tower out of its own files.
 
 Known gaps carried forward: the tool inventory live run (11.2); agent prompts still say "task tool" where
 Claude Code calls it `Agent`; `mcp.ts` still holds reader helpers that `policy.ts` imports; Claude Code's

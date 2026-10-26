@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { access, chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import type { Binding, DeploymentResult } from '../../../src/types.js'
 import { sha256 } from '../../hash.js'
@@ -27,6 +27,7 @@ import { InvalidSettingsError, mergeSettings, planFiles, type ManagedManifest } 
 import { claudeCodeVersion, verifyClaudeCode } from './verify.js'
 
 const MANIFEST = '.claude/control-tower/managed.json'
+const STAGED = '.claude/control-tower/settings.staged.json'
 const SETTINGS = '.claude/settings.json'
 const OWNED_GITIGNORE = 'state/\nsecret.json\n'
 
@@ -57,7 +58,16 @@ const write = async (repo: string, relative: string, content: string, mode?: num
  * result is checked statically: Claude Code cannot print what it resolved.
  */
 export class ClaudeCodeMaterializer implements RuntimeMaterializer {
-  constructor(private readonly options: { version?: (cwd: string) => Promise<string | null> } = {}) {}
+  /**
+   * `enforcerInstalled` is false until the hook ships (phase 4). Until then the settings, whose hooks fail
+   * closed and would block every call if the hook file is missing, are staged rather than made live.
+   */
+  constructor(
+    private readonly options: {
+      version?: (cwd: string) => Promise<string | null>
+      enforcerInstalled?: boolean
+    } = {},
+  ) {}
 
   async deploy(request: DeployRequest): Promise<DeploymentResult> {
     const { binding, skills, towerUrl, pluginSecret, orgDeny } = request
@@ -79,6 +89,23 @@ export class ClaudeCodeMaterializer implements RuntimeMaterializer {
         `Refusing to overwrite files not written by the Control Tower: ${plan.refuse.join(', ')}. Move or rename them, or remove the agent from the pipeline.`,
       )
     }
+
+    // Recorded before anything else is written, so a deploy that fails part-way never leaves files the
+    // next deploy would refuse to overwrite.
+    const intended = [...agentFiles, ...commandFiles]
+    await write(
+      repo,
+      MANIFEST,
+      `${JSON.stringify(
+        {
+          schema: 1,
+          settings: previous?.settings ?? { allow: [], deny: [], hookCommands: [], agent: null },
+          files: [...new Set([...(previous?.files ?? []), ...intended])],
+        } satisfies ManagedManifest,
+        null,
+        2,
+      )}\n`,
+    )
 
     const files: string[] = []
     const put = async (relative: string, content: string, mode?: number) => {
@@ -111,20 +138,36 @@ export class ClaudeCodeMaterializer implements RuntimeMaterializer {
     files.push(...installed)
     const unmounted = await unmountSkillsAt(repo, CLAUDE_CODE_LAYOUT, revoked)
 
+    // Agent and command files of agents that left the pipeline go; a person's own files never do.
+    for (const stale of (previous?.files ?? []).filter(
+      (file) => !intended.includes(file) && /^\.claude\/(agents|commands)\//.test(file),
+    )) {
+      await rm(join(repo, stale), { force: true })
+    }
+
     // Settings go last: a failure earlier leaves no half-installed hook configuration behind.
-    await put(SETTINGS, `${JSON.stringify(merged.settings, null, 2)}\n`)
+    const live = this.options.enforcerInstalled === true
+    const notes = [...merged.warnings]
+    if (live) {
+      await put(SETTINGS, `${JSON.stringify(merged.settings, null, 2)}\n`)
+    } else {
+      await put(STAGED, `${JSON.stringify(config.settings, null, 2)}\n`)
+      notes.push(
+        'The settings are staged, not active: .claude/settings.json was not changed, because its hooks fail closed and the enforcement hook is not installed yet.',
+      )
+    }
     const manifest: ManagedManifest = {
       schema: 1,
-      settings: merged.manifest,
-      files: [...agentFiles, ...commandFiles, ...installed],
+      settings: live
+        ? merged.manifest
+        : (previous?.settings ?? { allow: [], deny: [], hookCommands: [], agent: null }),
+      files: [...intended, ...installed],
     }
     await put(MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`)
 
     const installedVersion = await (this.options.version ?? claudeCodeVersion)(repo)
-    const verification = verifyClaudeCode(binding, config, installedVersion, { installed: false })
-    if (merged.warnings.length > 0) {
-      verification.warnings = [...(verification.warnings ?? []), ...merged.warnings]
-    }
+    const verification = verifyClaudeCode(binding, config, installedVersion, { installed: live })
+    if (notes.length > 0) verification.warnings = [...(verification.warnings ?? []), ...notes]
     return {
       repositoryPath: repo,
       policyVersion: binding.policyVersion,

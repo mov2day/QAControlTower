@@ -46,6 +46,8 @@ const binding = (repositoryPath: string, overrides: Partial<Binding> = {}): Bind
   } as Binding
 }
 
+/** Phase 4 turns this on once the hook exists; until then settings are only staged. */
+const live = new ClaudeCodeMaterializer({ version: async () => '2.1.310', enforcerInstalled: true })
 const materializer = new ClaudeCodeMaterializer({ version: async () => '2.1.310' })
 const request = (b: Binding, skills: SkillRef[] = []) => ({
   binding: b,
@@ -59,7 +61,7 @@ const read = (repo: string, path: string) => readFile(join(repo, path), 'utf8')
 describe('ClaudeCodeMaterializer.deploy', () => {
   it('writes agents, settings, commands, a signed policy and a private secret, and says it only checked statically', async () => {
     const repo = await repoWithGit()
-    const result = await materializer.deploy(request(binding(repo)))
+    const result = await live.deploy(request(binding(repo)))
 
     for (const file of [
       '.claude/agents/research.md',
@@ -104,7 +106,7 @@ describe('ClaudeCodeMaterializer.deploy', () => {
       join(repo, '.claude', 'settings.json'),
       JSON.stringify({ model: 'x', permissions: { allow: ['Bash(ls)'] } }),
     )
-    await materializer.deploy(request(binding(repo)))
+    await live.deploy(request(binding(repo)))
     const settings = JSON.parse(await read(repo, '.claude/settings.json'))
     expect(settings.model).toBe('x')
     expect(settings.permissions.allow).toContain('Bash(ls)')
@@ -115,9 +117,7 @@ describe('ClaudeCodeMaterializer.deploy', () => {
     const repo = await repoWithGit()
     await mkdir(join(repo, '.claude', 'agents'), { recursive: true })
     await writeFile(join(repo, '.claude', 'agents', 'research.md'), 'my research agent')
-    await expect(materializer.deploy(request(binding(repo)))).rejects.toThrow(
-      /not written by the Control Tower/,
-    )
+    await expect(live.deploy(request(binding(repo)))).rejects.toThrow(/not written by the Control Tower/)
     expect(existsSync(join(repo, '.claude', 'control-tower'))).toBe(false)
     expect(existsSync(join(repo, '.claude', 'settings.json'))).toBe(false)
     expect(await read(repo, '.claude/agents/research.md')).toBe('my research agent')
@@ -127,14 +127,14 @@ describe('ClaudeCodeMaterializer.deploy', () => {
     const repo = await repoWithGit()
     await mkdir(join(repo, '.claude'), { recursive: true })
     await writeFile(join(repo, '.claude', 'settings.json'), '{ not json')
-    await expect(materializer.deploy(request(binding(repo)))).rejects.toThrow(InvalidSettingsError)
+    await expect(live.deploy(request(binding(repo)))).rejects.toThrow(InvalidSettingsError)
     expect(await read(repo, '.claude/settings.json')).toBe('{ not json')
     expect(existsSync(join(repo, '.claude', 'agents'))).toBe(false)
   })
 
   it('writes the same agent, command and settings files the second time', async () => {
     const repo = await repoWithGit()
-    await materializer.deploy(request(binding(repo)))
+    await live.deploy(request(binding(repo)))
     const names = [
       '.claude/agents/research.md',
       '.claude/commands/approve.md',
@@ -142,7 +142,7 @@ describe('ClaudeCodeMaterializer.deploy', () => {
       '.claude/control-tower/managed.json',
     ]
     const first = await Promise.all(names.map((name) => read(repo, name)))
-    await materializer.deploy(request(binding(repo)))
+    await live.deploy(request(binding(repo)))
     expect(await Promise.all(names.map((name) => read(repo, name)))).toEqual(first)
   })
 
@@ -159,9 +159,83 @@ describe('ClaudeCodeMaterializer.deploy', () => {
     } as SkillRef
     const b = binding(repo)
     b.agents.find((agent) => agent.id === 'research')!.skills = ['lint-rules']
-    const result = await materializer.deploy(request(b, [skill]))
+    const result = await live.deploy(request(b, [skill]))
     expect(existsSync(join(repo, '.claude/skills/lint-rules/SKILL.md'))).toBe(true)
     expect(result.skills).toEqual([{ id: 'lint-rules', hash: 'h' }])
+  })
+})
+
+describe('before the enforcement hook exists', () => {
+  it('stages the settings instead of making them live, so no fail-closed hook points at a missing file', async () => {
+    const repo = await repoWithGit()
+    await mkdir(join(repo, '.claude'), { recursive: true })
+    const mine = JSON.stringify({ model: 'x', permissions: { allow: ['Bash(ls)'] } })
+    await writeFile(join(repo, '.claude', 'settings.json'), mine)
+    const result = await materializer.deploy(request(binding(repo)))
+    expect(await read(repo, '.claude/settings.json')).toBe(mine)
+    const staged = JSON.parse(await read(repo, '.claude/control-tower/settings.staged.json'))
+    expect(staged.hooks.PreToolUse).toBeDefined()
+    expect(staged.permissions.deny.length).toBeGreaterThan(0)
+    expect(result.files).toContain('.claude/control-tower/settings.staged.json')
+    expect(result.verification.warnings?.join(' ')).toMatch(/staged, not active/)
+  })
+
+  it('does not create a live settings file where there was none', async () => {
+    const repo = await repoWithGit()
+    await materializer.deploy(request(binding(repo)))
+    expect(existsSync(join(repo, '.claude', 'settings.json'))).toBe(false)
+  })
+
+  it('still refuses a settings file it cannot parse, before writing anything', async () => {
+    const repo = await repoWithGit()
+    await mkdir(join(repo, '.claude'), { recursive: true })
+    await writeFile(join(repo, '.claude', 'settings.json'), '{ not json')
+    await expect(materializer.deploy(request(binding(repo)))).rejects.toThrow(InvalidSettingsError)
+    expect(existsSync(join(repo, '.claude', 'control-tower'))).toBe(false)
+  })
+})
+
+describe('files the Tower wrote earlier', () => {
+  it('removes the agent file of an agent that left the pipeline, and can bring it back', async () => {
+    const repo = await repoWithGit()
+    await live.deploy(request(binding(repo)))
+    expect(existsSync(join(repo, '.claude/agents/verifier.md'))).toBe(true)
+    const without = binding(repo)
+    without.pipeline = without.pipeline.map((gate) =>
+      gate.stage === 'verify' ? { ...gate, enabled: false } : gate,
+    )
+    await live.deploy(request(without))
+    expect(existsSync(join(repo, '.claude/agents/verifier.md'))).toBe(false)
+    await live.deploy(request(binding(repo)))
+    expect(existsSync(join(repo, '.claude/agents/verifier.md'))).toBe(true)
+  })
+
+  it('does not lock the Tower out of its own files after a deploy that failed part-way', async () => {
+    const repo = await repoWithGit()
+    const broken = {
+      id: 'lint-rules',
+      source: 'tower-catalog',
+      location: join(repo, 'does-not-exist', 'SKILL.md'),
+      hash: 'h',
+    } as SkillRef
+    const b = binding(repo)
+    b.agents.find((agent) => agent.id === 'research')!.skills = ['lint-rules']
+    await expect(live.deploy(request(b, [broken]))).rejects.toThrow()
+    expect(existsSync(join(repo, '.claude/agents/research.md'))).toBe(true)
+    // The retry must be allowed to overwrite what the failed attempt wrote.
+    await expect(live.deploy(request(binding(repo)))).resolves.toBeDefined()
+  })
+
+  it('never removes a file it did not write', async () => {
+    const repo = await repoWithGit()
+    await live.deploy(request(binding(repo)))
+    await writeFile(join(repo, '.claude/agents/mine.md'), 'my agent')
+    const without = binding(repo)
+    without.pipeline = without.pipeline.map((gate) =>
+      gate.stage === 'verify' ? { ...gate, enabled: false } : gate,
+    )
+    await live.deploy(request(without))
+    expect(await read(repo, '.claude/agents/mine.md')).toBe('my agent')
   })
 })
 
@@ -169,7 +243,7 @@ describe('ClaudeCodeMaterializer policy lifecycle', () => {
   it('reads, renews and revokes the signed policy where it was written', async () => {
     const repo = await repoWithGit()
     const b = binding(repo)
-    await materializer.deploy(request(b))
+    await live.deploy(request(b))
     expect(await materializer.readPolicy(repo)).toMatchObject({ bindingId: 'bnd_cm', revoked: false })
     expect(await materializer.renewPolicy(b, 'secret', null)).toBe('fresh')
     expect(await materializer.renewPolicy(b, 'wrong-secret', null)).toBe('tampered')
