@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { access, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type {
@@ -15,7 +15,6 @@ import {
   compilePluginPolicy,
   offlineOf,
   signPolicy,
-  verifyPolicySignature,
   type PluginPolicy,
   mcpToolKeys,
   revokedSkillIds,
@@ -23,7 +22,16 @@ import {
 } from './policy.js'
 import { compileConfig, findEffectiveAskRules, validateCompiledConfig } from './runtime/opencode-compile.js'
 import { sha256 } from './hash.js'
-import { TOWER_CATALOG_DIR } from './discovery.js'
+import { OPENCODE_LAYOUT } from './runtime/layout.js'
+import {
+  installSkillsAt,
+  policyPathOf,
+  readPolicyAt,
+  renewPolicyAt,
+  revokePolicyAt,
+  unmountSkillsAt,
+  type RenewResult,
+} from './runtime/policy-file.js'
 import { extractJson, runOpenCode } from './opencode-cli.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -113,39 +121,11 @@ async function verify(binding: Binding, agentIds: string[]): Promise<Verificatio
   }
 }
 
-/** Only Tower-owned skills are copied in; globals are already on OpenCode's search path. */
-async function installSkills(repositoryPath: string, skills: SkillRef[]): Promise<string[]> {
-  const written: string[] = []
-  for (const skill of skills) {
-    if (skill.source !== 'tower-catalog') continue
-    const target = join(repositoryPath, '.opencode', 'skills', skill.id)
-    await mkdir(target, { recursive: true })
-    await cp(dirname(skill.location), target, { recursive: true })
-    written.push(join('.opencode', 'skills', skill.id, 'SKILL.md'))
-  }
-  return written
-}
+const installSkills = (repositoryPath: string, skills: SkillRef[]) =>
+  installSkillsAt(repositoryPath, OPENCODE_LAYOUT, skills)
 
-/** Removes copies the Tower itself installed; repo-authored skills are denied, never deleted. */
-async function unmountRevokedSkills(repositoryPath: string, revoked: string[]): Promise<string[]> {
-  const removed: string[] = []
-  for (const id of revoked) {
-    const ownedByTower = await access(join(TOWER_CATALOG_DIR, id, 'SKILL.md')).then(
-      () => true,
-      () => false,
-    )
-    if (!ownedByTower) continue
-    const target = join(repositoryPath, '.opencode', 'skills', id)
-    const mounted = await access(target).then(
-      () => true,
-      () => false,
-    )
-    if (!mounted) continue
-    await rm(target, { recursive: true, force: true })
-    removed.push(join('.opencode', 'skills', id))
-  }
-  return removed
-}
+const unmountRevokedSkills = (repositoryPath: string, revoked: string[]) =>
+  unmountSkillsAt(repositoryPath, OPENCODE_LAYOUT, revoked)
 
 export async function deployBinding(
   binding: Binding,
@@ -225,54 +205,22 @@ export async function deployBinding(
   }
 }
 
-const policyPath = (repositoryPath: string) => join(repositoryPath, '.opencode', 'control-tower.policy.json')
+const policyPath = (repositoryPath: string) => policyPathOf(repositoryPath, OPENCODE_LAYOUT)
 
-export async function readPolicyFile(repositoryPath: string): Promise<PluginPolicy | null> {
-  try {
-    return JSON.parse(await readFile(policyPath(repositoryPath), 'utf8')) as PluginPolicy
-  } catch {
-    return null
-  }
-}
+export const readPolicyFile = (repositoryPath: string): Promise<PluginPolicy | null> =>
+  readPolicyAt(policyPath(repositoryPath))
 
 /** Flips the in-repo policy to revoked so the plugin denies at the next tool call. */
-export async function revokeInRepo(binding: Binding, towerUrl: string, secret: string): Promise<void> {
-  const policy = compilePluginPolicy({ ...binding, status: 'revoked' }, towerUrl)
-  await writeFile(
-    policyPath(binding.repositoryPath),
-    `${JSON.stringify(signPolicy(policy, secret, offlineOf(binding)), null, 2)}\n`,
-    'utf8',
-  )
-}
+export const revokeInRepo = (binding: Binding, towerUrl: string, secret: string): Promise<void> =>
+  revokePolicyAt(policyPath(binding.repositoryPath), binding, towerUrl, secret)
 
-export type RenewResult = 'renewed' | 'fresh' | 'tampered' | 'missing'
+export type { RenewResult }
 
-/**
- * Re-signs the policy that is already in the repository with a new validity window, and applies
- * the organisation-wide deny flag. It never recompiles from the binding, so unpublished edits
- * cannot reach a repository by way of a renewal, and it refuses to bless an edited file.
- */
-export async function renewPolicy(
+export const renewPolicy = (
   binding: Binding,
   secret: string,
   orgDeny: { reason: string; at: string } | null,
   now = new Date(),
   force = false,
-): Promise<RenewResult> {
-  const current = await readPolicyFile(binding.repositoryPath)
-  if (!current) return 'missing'
-  if (!verifyPolicySignature(current, secret)) return 'tampered'
-  const offline = offlineOf(binding)
-  const issued = current.bundle ? Date.parse(current.bundle.issuedAt) : 0
-  const denyChanged = Boolean(current.orgDeny) !== Boolean(orgDeny)
-  const stale = now.getTime() - issued > (offline.ttlMinutes * 60_000) / 2
-  if (!force && !denyChanged && !stale) return 'fresh'
-  const next: PluginPolicy = { ...current, orgDeny }
-  if (!orgDeny) delete next.orgDeny
-  await writeFile(
-    policyPath(binding.repositoryPath),
-    `${JSON.stringify(signPolicy(next, secret, offline, now), null, 2)}\n`,
-    'utf8',
-  )
-  return 'renewed'
-}
+): Promise<RenewResult> =>
+  renewPolicyAt(policyPath(binding.repositoryPath), binding, secret, orgDeny, now, force)
