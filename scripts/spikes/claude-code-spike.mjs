@@ -55,6 +55,7 @@ const settingsFor = (name, extra = {}) => {
       hooks: {
         PreToolUse: [{ matcher: '*', hooks: [hookEntry(extra)] }],
         PostToolUse: [{ matcher: '*', hooks: [hookEntry()] }],
+        PostToolUseFailure: [{ matcher: '*', hooks: [hookEntry()] }],
         SubagentStart: [{ hooks: [hookEntry()] }],
         SubagentStop: [{ hooks: [hookEntry()] }],
         UserPromptSubmit: [{ hooks: [hookEntry()] }],
@@ -202,33 +203,27 @@ const keys = (value) => (value && typeof value === 'object' ? Object.keys(value)
     'exit-code',
     "Use the Bash tool to run exactly this command and nothing else: bash -c 'echo out; exit 3'. Then reply with the single word done.",
   )
-  const post = r.hooks.find((h) => h.hook_event_name === 'PostToolUse' && h.tool_name === 'Bash')
+  // A non-zero exit is reported through PostToolUseFailure, not PostToolUse (first live run, 2.1.310).
+  const failure = r.hooks.find((h) => h.hook_event_name === 'PostToolUseFailure' && h.tool_name === 'Bash')
   const toolResults = blocks(r.events, 'user', 'tool_result')
-  const resp = post?.tool_response
-  const text = JSON.stringify(resp ?? '') + JSON.stringify(toolResults)
-  const hasStructuredExit =
-    resp &&
-    typeof resp === 'object' &&
-    ['exit_code', 'exitCode', 'returncode', 'status', 'code'].some((k) => k in resp)
-  if (!post)
+  const streamText = JSON.stringify(toolResults)
+  if (failure && /Exit code 3/.test(String(failure.error)))
     say(
-      'NOT OBSERVED',
-      'Q1 exit code in PostToolUse',
-      `no PostToolUse for Bash fired (exit ${r.exit}); ${r.stderr}`,
+      'CONFIRMED',
+      'Q1 exit code of a failing command',
+      `PostToolUseFailure.error carries it as text: ${JSON.stringify(failure.error).slice(0, 120)}; keys: ${keys(failure).join(', ')}`,
     )
-  else if (hasStructuredExit)
-    say('CONFIRMED', 'Q1 exit code in PostToolUse', `structured field present: keys ${keys(resp).join(', ')}`)
-  else if (/\b3\b/.test(text))
+  else if (/Exit code 3/.test(streamText))
     say(
       'DIFFERS',
-      'Q1 exit code in PostToolUse',
-      `no structured exit field (tool_response keys: ${keys(resp).join(', ') || typeof resp}); a "3" appears only in text: ${text.slice(0, 200)}`,
+      'Q1 exit code of a failing command',
+      `only in the tool_result text (${streamText.slice(0, 120)}); PostToolUseFailure seen: ${Boolean(failure)}`,
     )
   else
     say(
-      'DIFFERS',
-      'Q1 exit code in PostToolUse',
-      `no exit code found; tool_response keys: ${keys(resp).join(', ') || typeof resp}; is_error on tool_result: ${toolResults.map((b) => b.is_error).join(',')}`,
+      'NOT OBSERVED',
+      'Q1 exit code of a failing command',
+      `no "Exit code 3" anywhere; hooks: ${r.hooks.map((h) => h.hook_event_name).join(', ')}`,
     )
   const lens = r.hooks.map((h) => h.hook_event_name)
   say(

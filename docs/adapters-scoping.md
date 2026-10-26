@@ -201,20 +201,33 @@ never executed. Run it once after `claude` /login to settle the "still open" row
 | Q6b | Subagent usage                                        | `AgentOutput` carries `totalTokens`, `usage`, `totalToolUseCount`, `totalDurationMs`; `task_progress/notification` messages carry usage; final `modelUsage` is cumulative across main loop, subagents and compaction. Dedupe assistant messages by `message.id`                                                                   | types                     |
 | Q7  | Driver: SDK or `claude -p`?                           | SDK, as decided. It bundles its own Claude Code binary (SDK 0.3.310 bundles 2.1.310), so the Tower pins the behaviour instead of depending on whatever `claude` is on the user's PATH, which here is 2.1.114 and older than the documentation (for example `onFailure`)                                                           | run, types                |
 
-Still open until the live script runs: deny contract (JSON and exit 2) and the fail-open default on this
-version, that a subagent's `tools` allowlist really removes the tool, `PostToolUse` for Edit/Write, resume
-usage totals, and the delegation tool's name in `PreToolUse` (`Task` in the init tool list here; the docs now
-say `Agent`).
+### 11.0 Live run (Claude Code 2.1.310, haiku, 26 October 2026)
+
+The login worked and the script ran every scenario. Results (raw evidence kept outside the repository):
+
+| Question                          | Result                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Exit code of a failing command    | A non-zero exit does **not** fire `PostToolUse`; the stream shows the tool result as `"Exit code 3\nout"` with `is_error: true`. A zero exit fires `PostToolUse` (seen in the crash scenario). So the code exists only as text. The script did not register `PostToolUseFailure`, so whether `error` carries it is still to be confirmed (script fixed) |
+| Deny by JSON `permissionDecision` | **Confirmed.** The call did not run; the model saw `PreToolUse:Bash hook error: <reason>`; the denial is listed in the result's `permission_denials` with `tool_use_id` and input, so a denial is evidence the Tower can read back                                                                                                                      |
+| Deny by exit code 2               | **Confirmed**, same effect                                                                                                                                                                                                                                                                                                                              |
+| A crashing hook (exit 1)          | **Fails open by default**: the command ran. The stream's `hook_response` carries `outcome: "error"`, `exit_code: 1` and `stderr`, so the Tower can detect it afterwards (with `--include-hook-events`)                                                                                                                                                  |
+| `onFailure: "block"`              | **Confirmed on 2.1.310**: the call was refused with "failed; blocking because onFailure is \"block\"". It was not honoured-or-absent on 2.1.114, so it needs a minimum version                                                                                                                                                                          |
+| Subagent identity                 | **Confirmed.** `PreToolUse`/`PostToolUse` inside the subagent carry `agent_id` and `agent_type` (`scout`); `SubagentStart` and `SubagentStop` fire (`SubagentStop` has `agent_transcript_path`, `last_assistant_message`); the main-thread call has neither                                                                                             |
+| Delegation tool and its input     | The tool is named **`Agent`** in 2.1.310 (`Task` in 2.1.114); input keys `description, prompt, run_in_background, subagent_type`. A gate must match both names                                                                                                                                                                                          |
+| Subagent `tools` allowlist        | No `Bash` call came from the subagent. Moderate evidence only: the model may simply not have tried; confirm with a prompt that forces the attempt                                                                                                                                                                                                       |
+| Edit tool in hooks                | `PostToolUse` for `Edit` carries `tool_input.file_path` and `tool_response` with `filePath`, `structuredPatch`, `originalFile`; `git diff` in the worktree saw the change                                                                                                                                                                               |
+| JSON result and usage             | Matches the types: `usage`, `modelUsage` keyed by model with tokens, cache tokens and `costUSD`, `total_cost_usd`, `permission_denials`, plus `subagent_stats` and `safety_stops`                                                                                                                                                                       |
+| `--session-id`, `--resume`        | Both work (the resumed session remembered the word). Whether the resumed result's cost is cumulative is **not decidable** from this run (0.00102 then 0.00235); the design avoids it by never resuming a stage session                                                                                                                                  |
 
 ### 11.1 Consequences for the design
 
-1. **Execute should not use the model's Bash at all.** With no exit code in the hook data, the Tower exposes
+1. **Execute should not use the model's Bash at all.** With the exit code available only as text (`Exit code N`, in the tool result and possibly `PostToolUseFailure.error`), the Tower exposes
    an in-process MCP tool (the SDK's `createSdkMcpServer`) that runs only the allowlisted verification
    commands itself and returns the real exit code and output. The Executer agent gets that tool and no
    Bash. This keeps "pass or fail comes from exit codes, not prose" and removes the Bash-pattern bypass
-   problem for that stage. Manual sessions, which run Bash directly, show exit codes as "unknown", which the
-   inspector already supports, and can optionally wrap commands to write the code to a side file keyed by
-   `tool_use_id`.
+   problem for that stage. Manual sessions, which run Bash directly, can read the code from the text only once
+   `PostToolUseFailure` is confirmed (zero exit is `PostToolUse`); until then they show "unknown", which the
+   inspector already supports.
 2. **Use SDK callback hooks, not hook files, for Tower-driven runs.** They cost nothing per call, carry
    `agent_id` and `agent_type`, cannot be disabled by repository files, and run with `settingSources: []`
    so neither the user's plugins nor the repository's settings interfere. File-based hooks remain necessary
@@ -226,7 +239,10 @@ say `Agent`).
    (or a recorded baseline commit) for the complete picture, including Bash side effects.
 5. **Usage**: read `modelUsage` from the final result per stage session (it already includes subagents) and
    the per-message `message.id` dedupe; keep the "unknown, not zero" rule.
-6. **Pin by SDK version**: record the SDK and bundled Claude Code versions on the run snapshot and fail the
+6. **Fail-closed hooks need a minimum version**: set `onFailure: "block"` on every enforcing hook (works on
+   2.1.310, not on 2.1.114), match both `Task` and `Agent` for delegation, and read `hook_response.outcome`
+   in the stream so a failed hook is recorded as a gap instead of passing silently.
+7. **Pin by SDK version**: record the SDK and bundled Claude Code versions on the run snapshot and fail the
    publish check on an untested version.
 
 Revised phase 1 to 5 effort is unchanged; the Execute tool adds about 2 days to phase 3, and the
