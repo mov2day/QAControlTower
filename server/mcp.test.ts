@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Binding } from '../src/types.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
-import {
-  compileConfig,
-  compilePluginPolicy,
-  effectiveBinding,
-  mcpToolKeys,
-  validateCompiledConfig,
-} from './compile.js'
+import { compilePluginPolicy, effectiveBinding, mcpToolKeys } from './policy.js'
+import { compileConfig, validateCompiledConfig } from './runtime/opencode-compile.js'
 import { mcpReaderId, mcpToolKey } from './mcp.js'
 
 const binding = (overrides: Partial<Binding> = {}): Binding => ({

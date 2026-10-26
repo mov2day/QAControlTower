@@ -12,18 +12,16 @@ import type {
 } from '../src/types.js'
 import {
   COMPILER_VERSION,
-  compileConfig,
   compilePluginPolicy,
   offlineOf,
   signPolicy,
   verifyPolicySignature,
   type PluginPolicy,
-  findEffectiveAskRules,
   mcpToolKeys,
   revokedSkillIds,
-  validateCompiledConfig,
   validateReviewSetup,
-} from './compile.js'
+} from './policy.js'
+import { compileConfig, findEffectiveAskRules, validateCompiledConfig } from './runtime/opencode-compile.js'
 import { sha256 } from './hash.js'
 import { TOWER_CATALOG_DIR } from './discovery.js'
 import { extractJson, runOpenCode } from './opencode-cli.js'

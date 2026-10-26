@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Binding, OrgPolicy } from '../src/types.js'
 import { cloneBuiltInAgents } from './catalog.js'
-import { compileConfig } from './compile.js'
+import { compileConfig } from './runtime/opencode-compile.js'
 import {
   applyBaseline,
   applyOrgPolicy,

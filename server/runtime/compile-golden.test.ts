@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Binding } from '../../src/types.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from '../catalog.js'
-import { compileConfig, compilePluginPolicy } from '../compile.js'
+import { compilePluginPolicy } from '../policy.js'
+import { compileConfig } from './opencode-compile.js'
 import { canonicalJson, sha256 } from '../hash.js'
 
 /**

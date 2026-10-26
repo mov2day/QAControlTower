@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Binding } from '../src/types.js'
 import { cloneBuiltInAgents } from './catalog.js'
-import { compileConfig, compilePluginPolicy } from './compile.js'
+import { compilePluginPolicy } from './policy.js'
+import { compileConfig } from './runtime/opencode-compile.js'
 import { DEFAULT_PIPELINE } from './catalog.js'
 import { applyTemplate, TEMPLATES, validateTemplateParams } from './templates.js'
 

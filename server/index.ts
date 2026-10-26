@@ -18,7 +18,7 @@ import {
 } from '../src/types.js'
 import { appendAudit, verifyAuditChain } from './audit.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE, migrateBinding } from './catalog.js'
-import { COMPILER_VERSION, policyFileStatus } from './compile.js'
+import { COMPILER_VERSION, policyFileStatus } from './policy.js'
 import {
   approveInstruction,
   markPublished,

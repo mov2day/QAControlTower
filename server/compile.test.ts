@@ -1,16 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { PERMISSION_KEYS, type Binding, type ResolvedRule } from '../src/types.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE, migrateBinding } from './catalog.js'
+import { compilePluginPolicy, validateReviewSetup } from './policy.js'
 import {
   compileAgentPermissions,
   compileConfig,
   compilePatternPolicy,
-  compilePluginPolicy,
   findEffectiveAskRules,
   validateCompiledConfig,
-  validateReviewSetup,
   type PermissionValue,
-} from './compile.js'
+} from './runtime/opencode-compile.js'
 
 const binding = (overrides: Partial<Binding> = {}): Binding => ({
   id: 'bnd_test',

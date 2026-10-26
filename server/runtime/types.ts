@@ -7,7 +7,7 @@ import type {
   SkillRef,
   Usage,
 } from '../../src/types.js'
-import type { PluginPolicy } from '../compile.js'
+import type { PluginPolicy } from '../policy.js'
 import type { RenewResult } from '../deploy.js'
 
 /**

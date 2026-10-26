@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Binding } from '../src/types.js'
-import { COMPILER_VERSION } from './compile.js'
+import { COMPILER_VERSION } from './policy.js'
 import { findStale, rollout, staleReasons } from './rollout.js'
 
 const binding = (

@@ -39,7 +39,7 @@ describe('plugin module shape', () => {
   })
 })
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
-import { compilePluginPolicy, signPolicy, type PluginPolicy } from './compile.js'
+import { compilePluginPolicy, signPolicy, type PluginPolicy } from './policy.js'
 import { verifyPluginRequest } from './security.js'
 
 /** Writes the signed policy and the secret the way a publish does. */

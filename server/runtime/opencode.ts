@@ -1,5 +1,5 @@
 import type { Binding, DeploymentResult, McpServerInfo, Usage } from '../../src/types.js'
-import type { PluginPolicy } from '../compile.js'
+import type { PluginPolicy } from '../policy.js'
 import { deployBinding, readPolicyFile, renewPolicy, revokeInRepo, type RenewResult } from '../deploy.js'
 import { discoverMcpServers } from '../mcp.js'
 import { commandsRun, failedToolCalls, sessionUsage, textOf, type InstancePool } from '../opencode-server.js'
