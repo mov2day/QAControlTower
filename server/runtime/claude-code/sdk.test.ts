@@ -20,7 +20,8 @@ describe('the pinned Agent SDK', () => {
 
   it('finds the bundled binary on this platform', () => {
     const binary = bundledBinary()
-    if (binary === null) return // No platform package for this machine; the SDK reports it at launch.
-    expect(existsSync(binary)).toBe(true)
+    // pnpm installs only this machine's platform package; the lockfile has the others.
+    if (binary === null && !(process.platform === 'darwin' && process.arch === 'arm64')) return
+    expect(binary !== null && existsSync(binary)).toBe(true)
   })
 })

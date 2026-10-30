@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createSdkMcpServer, query } from '@anthropic-ai/claude-agent-sdk'
@@ -48,7 +49,7 @@ export function bundledBinary(platform = process.platform, arch = process.arch):
   if (!folder) return null
   try {
     const name = `${SDK_PACKAGE}-${platform}-${arch}`
-    const resolved = fileURLToPath(import.meta.resolve(`${name}/package.json`, `file://${folder}/`))
+    const resolved = createRequire(join(folder, 'package.json')).resolve(`${name}/package.json`)
     return join(dirname(resolved), platform === 'win32' ? 'claude.exe' : 'claude')
   } catch {
     return null
