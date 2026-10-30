@@ -537,3 +537,51 @@ required-guarantee checks into the verification report (`runtime-checks.ts`), so
 existing "verification must pass" rule; run start re-checks the version for runtimes that refuse untested ones.
 `GET /api/runtimes` serves the levels, versions and executors for the UI. Nothing changes for a binding that
 requires no guarantee. Next: 3b, 3c and 3d.
+
+### 15.1 Probes P2 and P3 (30 October 2026, Codex 0.165.0, macOS, gpt-6-luna, effort low)
+
+Scripts: `scripts/spikes/codex-approval-spike.mjs` (P2, 17/18) and `scripts/spikes/codex-dynamic-tools-spike.mjs`
+(P3, 5/6), sharing `scripts/spikes/codex-rpc.mjs`. Throwaway repository and `CODEX_HOME`; only `~/.codex/auth.json`
+was copied in for the login. Raw evidence was kept outside the repository.
+
+**P2, approvals with a model: passed, with limits that set G3/G4.**
+
+- `readOnly` + `on-request`: a file edit (`apply_patch`) produced `item/fileChange/requestApproval`; `decline`
+  stopped it (item status `declined`, file absent). Accepting the same request applied it (control).
+- `granular` (all categories true): additionally, a shell write the sandbox refused produced
+  `item/commandExecution/requestApproval` with reason "command failed; retry without sandbox?". Declined: not run.
+  **Accepted: it ran outside the sandbox** (control). So a command approval is an escalation out of the stage
+  sandbox; the driver must decline every one, whatever the allowlist says.
+- Ran without any request, under the sandbox: `cat`, `ls`, `git status`, `node -e`, `curl` (refused by the
+  sandbox's network rule, exit 6). With `on-request`, a sandbox-refused `touch` produced no request at all.
+- **Permission profile confines a model turn.** A per-turn `permissions: "ct_stage"` with
+  `extends = ":read-only"`, `deny` entries for `keys/` and `**/.env`, and `":tmpdir" = "read"`,
+  `":slash_tmp" = "read"` refused `cat .env`, `cat keys/id_rsa`, copy-then-read, Node reads, and every shell write
+  inside and outside the repository; no secret appeared in any item or raw output; source stayed readable; the
+  patch request still reached the client. (`extends = ":workspace"` leaves `$TMPDIR` and `/tmp` writable: a first
+  run wrote outside the repository that way, so the driver compiles from `:read-only`.) Confirmed without a model
+  through `command/exec`: `:read-only` plus `"<dir>" = "write"` makes exactly that folder writable.
+- **Sandbox-refused commands are invisible in the item stream.** They produce no `item/started` or
+  `item/completed`; they appear only in `rawResponseItem/completed` (`experimentalRawEvents`, documented "internal
+  use only"). So refusals by the sandbox cannot be recorded as denials from items; declined approvals can.
+- **`features.multi_agent = false` does not remove the sub-agent tools** on this model (`collaboration.spawn_agent`
+  and others still offered, from user config and from thread `config`). G2 per stage therefore cannot rely on
+  "no delegation" for gpt-6 models; whether sub-agents inherit the turn's profile is P4.
+- The model's shell is reached through code mode (`functions.exec` running `tools.exec_command`), not a
+  top-level shell tool; `shell_tool = false` and `unified_exec = false` did not remove `exec_command`.
+
+Consequences: G3 (Codex, Tower-driven) holds for file edits (every patch asks under a `:read-only` profile, the
+Tower decides each path); for shell commands it is escalation-only, always declined. G4 lists: every command the
+sandbox permits runs without asking; sandbox refusals are not reported as items. G1/G2 come from the per-turn
+profile, now observed in a model turn (secret reads, writes); network refusal was observed in a model turn
+(`curl`, exit 6). Levels stay below **verified** until the driver's live run records them.
+
+**P3, dynamic tools: passed.** A `dynamicTools` function `ct_run_command` (enum-restricted input) was called by the
+model (via code mode, `tools.ct_run_command`) as `item/tool/call` with the arguments; the returned text (exit
+code 7 and a random token) appeared verbatim in the model's reply; a `dynamicToolCall` item recorded it. Execute
+can therefore go through a Tower tool backed by `codex-command-exec`. The model's own shell could not be removed,
+so the Execute verdict must come only from the Tower tool's results, never from `commandExecution` items.
+
+Other observations for the executor: `command/exec` merges `env` into the app-server's own environment (it
+leaked the parent's variables), so the executor must start its app-server from `childEnvironment` and unset the
+rest; `permissionProfile/list` shows `:read-only`, `:workspace`, `:danger-full-access` and user-layer profiles.
