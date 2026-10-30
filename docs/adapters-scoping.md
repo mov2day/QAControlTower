@@ -522,3 +522,18 @@ exit code, stdout and stderr and an exact environment, and a timeout killed the 
 `sandbox-exec` is deprecated by Apple but present on macOS 26.5; Linux (`bwrap`) has not been written or
 tried. Two earlier checks passed for the wrong reason (a Python launcher failing on its cache, a relative
 symlink); the script now requires the specific refusal.
+
+## 15. Phase 3a done (30 October 2026)
+
+The shared groundwork from the final plan is in `server/runtime/`: guarantee levels as data with their
+evidence (`capabilities.ts`; `verified` holds only on the versions its evidence covered, so OpenCode 1.19.3
+reads as `configured` until `pnpm verify:*` runs on it), a sandboxed executor with no unsandboxed fallback and
+an isolation contract suite (`executor.ts`, `executor-contract.ts`; the macOS seatbelt executor passes all 20
+cases here, the Linux bwrap executor is written but has not run, so Linux offers no executor until it passes),
+the decision core callable in process (`decision.ts`), a child environment allowlist that never passes model
+overrides (`env.ts`), tested versions (`versions.ts`; Claude Code and Codex refuse untested versions, OpenCode
+warns), and a launch context on every publish-time readback and run (`launch.ts`). Publishing folds version and
+required-guarantee checks into the verification report (`runtime-checks.ts`), so a run is refused by the
+existing "verification must pass" rule; run start re-checks the version for runtimes that refuse untested ones.
+`GET /api/runtimes` serves the levels, versions and executors for the UI. Nothing changes for a binding that
+requires no guarantee. Next: 3b, 3c and 3d.

@@ -283,6 +283,10 @@ server/
   policy.ts              runtime-neutral policy: pipeline, plugin policy, signing
   runtime/               runtime adapter interfaces (driver, materializer, introspection), the registry, the OpenCode adapter
   runtime/claude-code/   Claude Code compiler, safe settings merge, static verification and materializer
+  runtime/capabilities.ts guarantee levels (G1-G11) per runtime and launch path, with their evidence
+  runtime/executor.ts    sandboxed command executor (macOS seatbelt, Linux bwrap) and its isolation contract
+  runtime/decision.ts    the plugin's decision core, callable in process by a driver
+  runtime/env.ts / versions.ts / launch.ts   child environment allowlist, tested versions, launch context
   run-logic.ts           pure pieces: execute verdicts, stage prompts, resets
   sqlite-store.ts        SQLite state (row-per-entity diff writes, append-only audit, durable commits)
   migrations.ts / db.ts  versioned schema migrations with a backup before upgrading

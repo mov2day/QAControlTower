@@ -26,6 +26,13 @@ const RUNTIME_NEUTRAL = [
   'runtime/policy-file.ts',
   'runtime/registry.ts',
   'runtime/types.ts',
+  'runtime/capabilities.ts',
+  'runtime/decision.ts',
+  'runtime/env.ts',
+  'runtime/executor.ts',
+  'runtime/launch.ts',
+  'runtime/runtime-checks.ts',
+  'runtime/versions.ts',
 ]
 
 /**
