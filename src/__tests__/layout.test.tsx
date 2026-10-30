@@ -102,4 +102,29 @@ describe('RepositoryList', () => {
     renderList(tower({ repositories: [], repositoriesLoaded: true }))
     expect(screen.getByText(/CT_REPOSITORY_ROOTS/)).toBeInTheDocument()
   })
+
+  it('shows the repository being set up at once and navigates only when its binding exists', async () => {
+    let finish: (binding: Binding) => void = () => undefined
+    const openRepository = vi.fn(
+      () =>
+        new Promise<Binding>((resolve) => {
+          finish = resolve
+        }),
+    )
+    const t = tower({ openRepository })
+    const { rerender } = renderList(t)
+    await userEvent.click(screen.getByRole('button', { name: /alpha/ }))
+    expect(openRepository).toHaveBeenCalledWith(expect.objectContaining({ name: 'alpha' }))
+
+    // The hook reports the pending repository; the row says so and the others wait.
+    rerender(
+      <MemoryRouter>
+        <RepositoryList tower={{ ...t, opening: repo('alpha') } as Tower} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('button', { name: /alpha/ })).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByText('Setting up…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /delta/ })).toBeDisabled()
+    finish(bound('alpha', 'draft'))
+  })
 })
