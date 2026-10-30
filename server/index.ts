@@ -14,6 +14,7 @@ import {
   type Binding,
   type McpAccess,
   type ReviewPolicy,
+  type GuaranteeId,
   type RuntimeId,
   type Stage,
   type TowerState,
@@ -55,7 +56,10 @@ import { discoverRepositories, discoverSkills } from './discovery.js'
 import { InstancePool } from './opencode-server.js'
 import { createClaudeCodeAdapter } from './runtime/claude-code/adapter.js'
 import { createOpenCodeAdapter } from './runtime/opencode.js'
-import { createRuntimes } from './runtime/registry.js'
+import { availableExecutors } from './runtime/executor.js'
+import { createRuntimes, runtimeOf } from './runtime/registry.js'
+import { applyRuntimeChecks, DESCRIBED_RUNTIMES, runtimeView } from './runtime/runtime-checks.js'
+import { TESTED_VERSIONS, versionCheck } from './runtime/versions.js'
 import { Orchestrator, type ControlOptions } from './orchestrator.js'
 import { ControlError } from './run-control.js'
 import { ProcessRegistry } from './process-registry.js'
@@ -338,6 +342,13 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
     pluginSecret: auth.pluginSecret(binding.id),
     orgDeny: store.get().settings.emergencyDeny ?? null,
   })
+  // The readback describes one invocation; record which, and fold in the version and required guarantees.
+  const launch = await runtimes
+    .forBinding(binding)
+    .introspection.launchContext(binding.repositoryPath, 'tower')
+    .catch(() => null)
+  const executors = (await availableExecutors()).map((executor) => executor.id)
+  deployment.verification = applyRuntimeChecks(deployment.verification, { binding: next, launch, executors })
   deployment.orgPolicyHash = orgPolicyHash(org)
   deployment.configHash = configHash(binding)
   const saved = await store.update((state) => {
@@ -619,6 +630,23 @@ const server = createServer(async (req, res) => {
       return send(res, 200, await discoverSkills(url.searchParams.get('repositoryPath')))
     }
 
+    if (route('GET', /^\/api\/runtimes$/, url, method)) {
+      const executors = (await availableExecutors()).map((executor) => executor.id)
+      const views = await Promise.all(
+        DESCRIBED_RUNTIMES.map(async (id) => {
+          const adapter = (RUNTIME_IDS as readonly string[]).includes(id)
+          const launch = adapter
+            ? await runtimes
+                .forId(id as RuntimeId)
+                .introspection.launchContext(homedir(), 'tower')
+                .catch(() => null)
+            : null
+          return runtimeView(id, adapter, launch)
+        }),
+      )
+      return send(res, 200, { platform: process.platform, executors, runtimes: views })
+    }
+
     if (route('GET', /^\/api\/mcp$/, url, method)) {
       const repositoryPath = url.searchParams.get('repositoryPath')
       if (!repositoryPath) return send(res, 400, { error: 'repositoryPath is required.' })
@@ -794,6 +822,9 @@ const server = createServer(async (req, res) => {
             throw new Error('A published binding cannot change runtime; create a new binding for it.')
           }
           binding.runtime = payload.runtime
+        }
+        if (payload.requiredGuarantees) {
+          binding.requiredGuarantees = [...new Set(payload.requiredGuarantees as GuaranteeId[])]
         }
         if (payload.baseline) binding.baseline = payload.baseline as Binding['baseline']
         if (payload.governance) binding.governance = payload.governance as Binding['governance']
@@ -1361,6 +1392,16 @@ const server = createServer(async (req, res) => {
         return send(res, 409, {
           error: `Skill content changed since it was published (${drift.map((entry) => `${entry.id}: ${entry.reason}`).join(', ')}). Review it and republish.`,
         })
+      }
+      // A runtime upgraded since publishing may no longer be one the Tower was tested with.
+      const runtime = runtimeOf(binding)
+      if (TESTED_VERSIONS[runtime].onUntested === 'refuse') {
+        const launch = await runtimes
+          .forBinding(binding)
+          .introspection.launchContext(binding.repositoryPath, 'tower')
+          .catch(() => null)
+        const check = versionCheck(runtime, launch?.version ?? null)
+        if (check.action === 'refuse') return send(res, 409, { error: check.message })
       }
       return send(res, 201, await orchestrator.startRun(binding, task, actor, scope))
     }

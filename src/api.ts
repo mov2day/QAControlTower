@@ -1,6 +1,7 @@
 import type { AgentRulesCheck } from './lib/rules'
 import type {
   AgentConfig,
+  RuntimesResponse,
   ArtifactView,
   AuditFilter,
   FailureListResponse,
@@ -316,6 +317,7 @@ export const api = {
   repositories: () => call<Repository[]>('/api/repositories'),
   skills: (repositoryPath: string) =>
     call<SkillRef[]>(`/api/skills?repositoryPath=${encodeURIComponent(repositoryPath)}`),
+  runtimes: () => call<RuntimesResponse>('/api/runtimes'),
   models: (repositoryPath: string) =>
     call<ProviderModel[]>(`/api/models?repositoryPath=${encodeURIComponent(repositoryPath)}`),
   mcp: (repositoryPath: string) =>

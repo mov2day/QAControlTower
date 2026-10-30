@@ -192,6 +192,43 @@ describe('API security', () => {
     expect(claudeModels.map((model) => model.id)).toEqual(['sonnet', 'opus', 'haiku', 'fable'])
   })
 
+  it('describes each runtime on this machine and accepts required guarantees', async () => {
+    const response = await api('/api/runtimes')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      platform: string
+      executors: string[]
+      runtimes: { id: string; adapter: boolean; guarantees: { tower: { id: string; level: string }[] } }[]
+    }
+    expect(body.runtimes.map((runtime) => [runtime.id, runtime.adapter])).toEqual([
+      ['opencode', true],
+      ['claude-code', true],
+      ['codex', false],
+    ])
+    for (const runtime of body.runtimes) expect(runtime.guarantees.tower).toHaveLength(11)
+    if (body.platform === 'darwin') expect(body.executors).toContain('tower-seatbelt')
+
+    const made = await api('/api/bindings', {
+      method: 'POST',
+      body: JSON.stringify({
+        repositoryPath: join(dataDir, 'repo-required'),
+        repositoryName: 'repo-required',
+      }),
+    })
+    const { id } = (await made.json()) as { id: string }
+    const set = await api(`/api/bindings/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ requiredGuarantees: ['G3', 'G6'] }),
+    })
+    expect(set.status).toBe(200)
+    expect(((await set.json()) as { requiredGuarantees?: string[] }).requiredGuarantees).toEqual(['G3', 'G6'])
+    const bad = await api(`/api/bindings/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ requiredGuarantees: ['G99'] }),
+    })
+    expect(bad.status).toBe(400)
+  })
+
   it('pages state, audit and runs', async () => {
     for (const name of ['p1', 'p2']) {
       await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name, role: 'viewer' }) })

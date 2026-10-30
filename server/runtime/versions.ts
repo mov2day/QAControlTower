@@ -1,4 +1,4 @@
-import type { DescribedRuntime } from '../../src/types.js'
+import type { DescribedRuntime, RuntimeVersionCheck } from '../../src/types.js'
 
 /**
  * Which runtime versions the Tower was tested against, and what happens on any other. Runtimes change their
@@ -30,11 +30,7 @@ export const TESTED_VERSIONS: Record<DescribedRuntime, VersionPolicy> = {
   codex: { tested: ['0.165.0'], onUntested: 'refuse' },
 }
 
-export interface VersionCheck {
-  status: 'tested' | 'untested' | 'below-minimum' | 'unknown'
-  action: 'none' | 'warn' | 'refuse'
-  message: string | null
-}
+export type VersionCheck = RuntimeVersionCheck
 
 const NAMES: Record<DescribedRuntime, string> = {
   opencode: 'OpenCode',

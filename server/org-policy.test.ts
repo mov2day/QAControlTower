@@ -212,4 +212,16 @@ describe('configHash', () => {
     ;(b as { updatedAt?: string }).updatedAt = 'later'
     expect(configHash(b)).toBe(before)
   })
+
+  it('changes when required guarantees are set, but not for an empty list', () => {
+    const b = binding()
+    const before = configHash(b)
+    b.requiredGuarantees = []
+    expect(configHash(b)).toBe(before)
+    b.requiredGuarantees = ['G6', 'G3']
+    const required = configHash(b)
+    expect(required).not.toBe(before)
+    b.requiredGuarantees = ['G3', 'G6']
+    expect(configHash(b)).toBe(required)
+  })
 })

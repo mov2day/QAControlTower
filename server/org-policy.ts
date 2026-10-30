@@ -106,5 +106,9 @@ export const configHash = (binding: Binding): string =>
       defaultModel: binding.defaultModel,
       revokedSkills: (binding.revokedSkills ?? []).map((entry) => entry.id),
       offline: binding.offline ?? null,
+      // Only when set, so bindings from before required guarantees keep their hash.
+      ...(binding.requiredGuarantees?.length
+        ? { requiredGuarantees: [...binding.requiredGuarantees].sort() }
+        : {}),
     }),
   ).slice(0, 16)

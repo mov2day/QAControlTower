@@ -570,6 +570,40 @@ export interface StageRun {
 }
 
 /** What a run was governed by, captured when it started. Never recomputed from current settings. */
+/** Whether an installed runtime version is one the Tower was tested with. */
+export interface RuntimeVersionCheck {
+  status: 'tested' | 'untested' | 'below-minimum' | 'unknown'
+  action: 'none' | 'warn' | 'refuse'
+  message: string | null
+}
+
+export interface GuaranteeView {
+  id: GuaranteeId
+  title: string
+  level: Level
+  note: string | null
+  evidence: string | null
+  /** Why the level is lower than the evidence's, e.g. verified on another version. */
+  capped: string | null
+}
+
+export interface RuntimeView {
+  id: DescribedRuntime
+  /** False for a runtime the capability table describes but no adapter runs yet. */
+  adapter: boolean
+  launch: LaunchContext | null
+  version: RuntimeVersionCheck | null
+  guarantees: Record<LaunchPath, GuaranteeView[]>
+}
+
+/** `GET /api/runtimes`: what each runtime can back on this machine. */
+export interface RuntimesResponse {
+  platform: string
+  /** Sandboxed executors that passed their self-test here; empty means Execute cannot run. */
+  executors: string[]
+  runtimes: RuntimeView[]
+}
+
 /**
  * Where and how a runtime was (or would be) started: what a readback or a run actually describes. A
  * publish-time readback is a snapshot of one invocation; a later session may differ in any of these.
