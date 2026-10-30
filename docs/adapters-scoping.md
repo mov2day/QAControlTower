@@ -484,3 +484,41 @@ thread or model. Run on macOS, Codex 0.165.0, in an untrusted throwaway reposito
 
 So `command/exec` is a usable sandboxed executor for Codex stages for writes and network, with real exit
 codes. Secret denial needs a permission profile (P1 in the final plan). Linux and Windows were not tried.
+
+### 14.7 Probes P1 and P5 (30 October 2026)
+
+Both are repeatable scripts with no model calls; the person's own `~/.codex` is never read or written.
+
+**P1, Codex permission profiles** (`scripts/spikes/codex-permission-spike.mjs`, Codex 0.165.0, macOS, 22/22).
+The profile shape that works:
+
+```toml
+default_permissions = ":workspace"      # required once any [permissions] table exists
+[permissions.ct_stage]
+extends = ":workspace"
+[permissions.ct_stage.filesystem]
+"/abs/repo/keys" = "deny"
+"/abs/repo/**/.env" = "deny"
+```
+
+- Through `command/exec` with `permissionProfile`, the secret is refused for `cat`, `sh`, Node, `cp`, a hard
+  link, an absolute symlink and renaming the folder; ordinary source stays readable; network and write rules
+  from section 14.6 still hold.
+- `permissionProfile/list` does not show a profile defined in the project layer, but it applies: in a
+  **trusted** project, `.codex/config.toml` may set `default_permissions` and define the profile
+  (`config/read` reports the project as its origin), and a plain `command/exec` is then confined by it. In an
+  untrusted project it is ignored and `.env` is readable.
+- An explicit `sandboxPolicy` or `permissionProfile: ":workspace"` from the caller bypasses the profile. The
+  Tower driver must always pass the stage's profile itself; a person launching Codex with other flags is the
+  documented manual-session limit.
+- Not covered: whether the profile confines a **model turn** in a thread (P2), other front ends (P6), Linux.
+
+**P5, Tower macOS executor** (`scripts/spikes/tower-seatbelt-spike.mjs`, macOS 26.5.2, 19/19). A generated
+`sandbox-exec` profile (`deny default`; reads allowed except denied subpaths and a `.env` regex; writes only
+to the writable roots, `/dev/null`, `/dev/tty`, `/dev/fd`; no network) refused: denied reads (also through a
+symlink, copy, hard link and Node), writes outside the roots, renaming a denied folder, DNS, and a raw socket
+to an IP (the same socket connected without the sandbox, so the refusal is the sandbox's). It preserved the
+exit code, stdout and stderr and an exact environment, and a timeout killed the whole process group.
+`sandbox-exec` is deprecated by Apple but present on macOS 26.5; Linux (`bwrap`) has not been written or
+tried. Two earlier checks passed for the wrong reason (a Python launcher failing on its cache, a relative
+symlink); the script now requires the specific refusal.
