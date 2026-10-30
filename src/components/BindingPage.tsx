@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { api } from '../api'
 import { canStartRun, computeReadiness, type PageTab } from '../lib/readiness'
@@ -13,7 +13,7 @@ import { ProbePanel } from './ProbePanel'
 import { PipelinePanel } from './PipelinePanel'
 import { ReviewPolicyPanel } from './ReviewPolicyPanel'
 import { SkillGovernancePanel } from './SkillGovernancePanel'
-import { AgentEditor } from './AgentEditor'
+import { AgentEditor, type AgentSection } from './AgentEditor'
 import { EffectivePermissions } from './EffectivePermissions'
 import { McpAccessPanel } from './McpAccessPanel'
 import { RunTimeline } from './RunTimeline'
@@ -51,7 +51,14 @@ export function BindingPage({
   const [skills, setSkills] = useState<SkillRef[]>([])
   const [models, setModels] = useState<ProviderModel[]>([])
   const [agentId, setAgentId] = useState<string>('research')
+  // Kept while switching agents, so comparing one setting across agents stays on the same section.
+  const [agentSection, setAgentSection] = useState<AgentSection>('model')
   const [task, setTask] = useState('')
+  const taskInput = useRef<HTMLInputElement>(null)
+  const [focusTask, setFocusTask] = useState(0)
+  useEffect(() => {
+    if (focusTask > 0) taskInput.current?.focus()
+  }, [focusTask])
 
   useEffect(() => {
     void api
@@ -106,6 +113,16 @@ export function BindingPage({
   const { lamps, next } = computeReadiness(readinessInput)
   const canRun = canStartRun(readinessInput)
   const stale = compilerStale
+  const enforcement = lamps.find((lamp) => lamp.id === 'enforcement')
+  const needsAttention = lamps.some((lamp) => lamp.state === 'attention' || lamp.state === 'blocked')
+  const status =
+    emergency || binding.status === 'revoked'
+      ? { tone: 'blocked', label: emergency ? 'Emergency deny' : 'Revoked' }
+      : binding.status !== 'published'
+        ? { tone: 'idle', label: 'Not enforced' }
+        : needsAttention || enforcement?.state !== 'ok'
+          ? { tone: 'attention', label: `Enforced v${binding.policyVersion}, needs attention` }
+          : { tone: 'ok', label: `Enforced v${binding.policyVersion}` }
   const reviewPolicy = binding.reviewPolicy ?? { assertionChanges: true, sensitivePaths: [] }
   const revokedSkills = binding.revokedSkills ?? []
 
@@ -113,49 +130,64 @@ export function BindingPage({
     <>
       <TemplatePanel binding={binding} tower={tower} />
 
-      <section className="panel">
-        <h3>Agents</h3>
-        <nav className="tabs">
-          {binding.agents.map((agent) => (
-            <button
-              type="button"
-              key={agent.id}
-              className={agent.id === agentId ? 'active' : ''}
-              onClick={() => setAgentId(agent.id)}
-            >
-              {agent.name}
-            </button>
-          ))}
-        </nav>
-        {binding.agents
-          .filter((agent) => agent.id === agentId)
-          .map((agent) => (
-            <AgentEditor
-              key={agent.id}
-              bindingId={binding.id}
-              agent={agent}
-              peers={binding.agents}
-              layerKey={`${orgPolicyHash ?? ''}|${JSON.stringify(binding.baseline ?? null)}`}
-              skills={skills}
-              revokedSkills={revokedSkills.map((entry) => entry.id)}
-              models={models}
-              onChange={(next) =>
-                patch({
-                  agents: binding.agents.map((entry) => (entry.id === next.id ? next : entry)),
-                })
-              }
-            />
-          ))}
-        <InstructionHistory binding={binding} agentId={agentId} guard={guard} />
-        <label className="inline">
-          <input
-            type="checkbox"
-            aria-label="Require approval of instruction changes"
-            checked={binding.governance?.requireInstructionApproval ?? false}
-            onChange={(event) => patch({ governance: { requireInstructionApproval: event.target.checked } })}
-          />
-          Require a second person to approve instruction changes before publishing
-        </label>
+      <section className="panel agents-panel">
+        <h3 className="sr-only">Agents</h3>
+        <div className="agents-layout">
+          <nav className="tabs agent-list" aria-label="Agents">
+            {binding.agents.map((agent) => (
+              <button
+                type="button"
+                key={agent.id}
+                className={agent.id === agentId ? 'active' : ''}
+                aria-label={agent.name}
+                aria-describedby={`agent-meta-${agent.id}`}
+                aria-current={agent.id === agentId ? 'true' : undefined}
+                onClick={() => setAgentId(agent.id)}
+              >
+                <span className="agent-name">{agent.name}</span>
+                <span className="agent-meta" id={`agent-meta-${agent.id}`}>
+                  {agent.model ? agent.model.split('/').pop() : 'default model'}
+                  {agent.skills.length > 0 &&
+                    ` · ${agent.skills.length} skill${agent.skills.length === 1 ? '' : 's'}`}
+                </span>
+              </button>
+            ))}
+          </nav>
+          {binding.agents
+            .filter((agent) => agent.id === agentId)
+            .map((agent) => (
+              <AgentEditor
+                key={agent.id}
+                bindingId={binding.id}
+                agent={agent}
+                peers={binding.agents}
+                layerKey={`${orgPolicyHash ?? ''}|${JSON.stringify(binding.baseline ?? null)}`}
+                skills={skills}
+                revokedSkills={revokedSkills.map((entry) => entry.id)}
+                models={models}
+                section={agentSection}
+                onSection={setAgentSection}
+                onChange={(next) =>
+                  patch({
+                    agents: binding.agents.map((entry) => (entry.id === next.id ? next : entry)),
+                  })
+                }
+              >
+                <InstructionHistory binding={binding} agentId={agentId} guard={guard} />
+                <label className="inline">
+                  <input
+                    type="checkbox"
+                    aria-label="Require approval of instruction changes"
+                    checked={binding.governance?.requireInstructionApproval ?? false}
+                    onChange={(event) =>
+                      patch({ governance: { requireInstructionApproval: event.target.checked } })
+                    }
+                  />
+                  Require a second person to approve instruction changes before publishing
+                </label>
+              </AgentEditor>
+            ))}
+        </div>
       </section>
     </>
   )
@@ -170,30 +202,6 @@ export function BindingPage({
         </div>
       )}
 
-      <section className="panel actions">
-        <button
-          type="button"
-          className="primary"
-          disabled={busy !== null || binding.status === 'revoked'}
-          onClick={() => guard('publish', () => api.publish(binding.id))}
-        >
-          {busy === 'publish' ? 'Publishing…' : 'Publish and enforce'}
-        </button>
-        <button
-          type="button"
-          className="danger"
-          disabled={busy !== null || binding.status !== 'published'}
-          onClick={() => {
-            const reason = window.prompt('Reason for revocation (8+ characters):')
-            if (reason && reason.trim().length >= 8) {
-              void guard('revoke', () => api.revoke(binding.id, reason.trim()))
-            }
-          }}
-        >
-          Revoke
-        </button>
-      </section>
-
       <section className="panel">
         <h3>Run a task</h3>
         {!canRun && !stale && !emergency && (
@@ -201,6 +209,8 @@ export function BindingPage({
         )}
         <div className="row">
           <input
+            ref={taskInput}
+            aria-label="Task for the pipeline"
             value={task}
             placeholder="Describe the task for the pipeline"
             onChange={(event) => setTask(event.target.value)}
@@ -241,9 +251,52 @@ export function BindingPage({
   return (
     <>
       <header className="binding-header">
-        <div>
-          <h2>{binding.repositoryName}</h2>
-          <p className="meta">{binding.repositoryPath}</p>
+        <div className="binding-title">
+          <div className="title-row">
+            <h2>{binding.repositoryName}</h2>
+            <span className={`status-pill ${status.tone}`}>
+              <span className="dot" aria-hidden="true" />
+              {status.label}
+            </span>
+          </div>
+          <p className="meta path" title={binding.repositoryPath}>
+            {binding.repositoryPath}
+          </p>
+        </div>
+        <div className="header-actions">
+          <button
+            type="button"
+            className="danger quiet"
+            disabled={busy !== null || binding.status !== 'published'}
+            onClick={() => {
+              const reason = window.prompt('Reason for revocation (8+ characters):')
+              if (reason && reason.trim().length >= 8) {
+                void guard('revoke', () => api.revoke(binding.id, reason.trim()))
+              }
+            }}
+          >
+            Revoke
+          </button>
+          <button
+            type="button"
+            className={canRun ? '' : 'primary'}
+            disabled={busy !== null || binding.status === 'revoked'}
+            onClick={() => guard('publish', () => api.publish(binding.id))}
+          >
+            {busy === 'publish' ? 'Publishing…' : 'Publish and enforce'}
+          </button>
+          {canRun && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                goTo('overview')
+                setFocusTask((count) => count + 1)
+              }}
+            >
+              Start a run
+            </button>
+          )}
         </div>
       </header>
 

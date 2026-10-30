@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from 'react'
-import { BrowserRouter, Link, Route, Routes, useParams } from 'react-router'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useParams } from 'react-router'
 import { api, setToken } from './api'
+import { AdminPage } from './components/AdminPage'
 import { AuditFeed } from './components/AuditFeed'
 import { AuditPage } from './components/AuditPage'
 import { RunInspector } from './components/inspector/RunInspector'
 import { Dashboard } from './components/Dashboard'
-import { RolloutPanel } from './components/RolloutPanel'
 import { BindingPage } from './components/BindingPage'
 import { RepositoryList } from './components/RepositoryList'
+import { RunsPage } from './components/RunsPage'
 import { SignIn } from './components/SignIn'
 import { useTower, type Tower } from './hooks/useTower'
 import type { Principal, Role } from './types'
@@ -40,69 +41,200 @@ export default function App() {
   )
 }
 
+const ACTIVITY_KEY = 'ct.activityOpen'
+
+/** Whether the activity drawer was left open, remembered per browser; storage may be unavailable. */
+function useActivityDrawer() {
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(ACTIVITY_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem(ACTIVITY_KEY, open ? '1' : '0')
+    } catch {
+      // A preference only; the drawer still works without it.
+    }
+  }, [open])
+  return [open, setOpen] as const
+}
+
+const NARROW = '(max-width: 860px)'
+
+function useNarrow() {
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.(NARROW).matches ?? false)
+  useEffect(() => {
+    const query = window.matchMedia?.(NARROW)
+    if (!query) return
+    const onChange = () => setNarrow(query.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+  return narrow
+}
+
 function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) => void }) {
   const tower = useTower(onSignOut)
+  const location = useLocation()
+  const narrow = useNarrow()
+  const [navOpen, setNavOpen] = useState(false)
+  const [activityOpen, setActivityOpen] = useActivityDrawer()
+  const activityButton = useRef<HTMLButtonElement>(null)
+  const [openedByClick, setOpenedByClick] = useState(false)
+
+  // On a phone the navigation is a drawer: close it once the person has picked somewhere to go.
+  useEffect(() => setNavOpen(false), [location.pathname])
+
+  useEffect(() => {
+    if (!navOpen) return
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setNavOpen(false)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [navOpen])
+
+  const closeActivity = useCallback(() => {
+    setActivityOpen(false)
+    activityButton.current?.focus()
+  }, [setActivityOpen])
 
   return (
-    <div className="shell">
-      <header className="top">
-        <h1>
+    <div className={`shell${activityOpen ? ' activity-open' : ''}${navOpen ? ' nav-open' : ''}`}>
+      <aside className="sidebar" id="sidebar" aria-label="Navigation" inert={narrow && !navOpen}>
+        <p className="brand">
           <Link to="/">QA Control Tower</Link>
-        </h1>
-        <p className="whoami">
-          {me.name} · {me.role}{' '}
-          <button type="button" onClick={() => onSignOut()}>
-            Sign out
-          </button>
         </p>
-      </header>
-
-      {tower.state.settings.emergencyDeny && (
-        <div className="banner error" role="alert">
-          EMERGENCY DENY in force: {tower.state.settings.emergencyDeny.reason} (since{' '}
-          {new Date(tower.state.settings.emergencyDeny.at).toLocaleString()}). Every governed agent is refused
-          every tool.
-        </div>
-      )}
-
-      {tower.error && (
-        <div className="banner error" role="alert">
-          {tower.error}
-        </div>
-      )}
-
-      <div className="layout">
+        <nav className="main-nav" aria-label="Main">
+          <NavLink to="/" end>
+            Repositories
+          </NavLink>
+          <NavLink to="/runs">Runs</NavLink>
+          <NavLink to="/audit">Audit</NavLink>
+          <NavLink to="/admin">Admin</NavLink>
+        </nav>
         <RepositoryList tower={tower} />
+      </aside>
+      {navOpen && (
+        <button
+          type="button"
+          className="scrim"
+          aria-label="Close navigation"
+          tabIndex={-1}
+          onClick={() => setNavOpen(false)}
+        />
+      )}
+
+      <div className="workspace">
+        <header className="top">
+          <button
+            type="button"
+            className="menu-button"
+            aria-controls="sidebar"
+            aria-expanded={navOpen}
+            onClick={() => setNavOpen((value) => !value)}
+          >
+            Menu
+          </button>
+          <p className="brand compact">
+            <Link to="/">QA Control Tower</Link>
+          </p>
+          <div className="top-actions">
+            <p className="whoami">
+              {me.name} · {me.role}
+            </p>
+            <button
+              type="button"
+              ref={activityButton}
+              className={activityOpen ? 'toggle on' : 'toggle'}
+              aria-controls="activity"
+              aria-expanded={activityOpen}
+              onClick={() => {
+                setOpenedByClick(!activityOpen)
+                setActivityOpen(!activityOpen)
+              }}
+            >
+              Activity
+            </button>
+            <button type="button" onClick={() => onSignOut()}>
+              Sign out
+            </button>
+          </div>
+        </header>
+
+        {tower.state.settings.emergencyDeny && (
+          <div className="banner error" role="alert">
+            EMERGENCY DENY in force: {tower.state.settings.emergencyDeny.reason} (since{' '}
+            {new Date(tower.state.settings.emergencyDeny.at).toLocaleString()}). Every governed agent is
+            refused every tool.
+          </div>
+        )}
+
+        {tower.error && (
+          <div className="banner error" role="alert">
+            {tower.error}
+          </div>
+        )}
+
         <main>
-          <Routes>
-            <Route path="/bindings/:bindingId" element={<BindingRoute tower={tower} role={me.role} />} />
-            <Route
-              path="/runs/:runId"
-              element={<RunInspector role={me.role} onChanged={tower.refresh} onSignOut={onSignOut} />}
-            />
-            <Route path="/audit" element={<AuditPage bindings={tower.state.bindings} />} />
-            <Route
-              path="*"
-              element={
-                <>
-                  <p className="empty">Select a repository to configure its governed agents.</p>
-                  <RolloutPanel role={me.role} refreshKey={tower.state.settings.orgPolicyHash ?? ''} />
-                  <Dashboard />
-                </>
-              }
-            />
-          </Routes>
+          {tower.opening ? (
+            <PendingRepository name={tower.opening.name} />
+          ) : (
+            <Routes>
+              <Route path="/bindings/:bindingId" element={<BindingRoute tower={tower} role={me.role} />} />
+              <Route path="/runs" element={<RunsPage runs={tower.state.runs} loaded={tower.loaded} />} />
+              <Route
+                path="/runs/:runId"
+                element={<RunInspector role={me.role} onChanged={tower.refresh} onSignOut={onSignOut} />}
+              />
+              <Route path="/audit" element={<AuditPage bindings={tower.state.bindings} />} />
+              <Route path="/admin" element={<AdminPage me={me} tower={tower} />} />
+              <Route
+                path="*"
+                element={
+                  <>
+                    <p className="empty">Select a repository to configure its governed agents.</p>
+                    <Dashboard />
+                  </>
+                }
+              />
+            </Routes>
+          )}
         </main>
-        <AuditFeed tower={tower} me={me} />
       </div>
+
+      {activityOpen && <AuditFeed tower={tower} onClose={closeActivity} focusOnOpen={openedByClick} />}
     </div>
+  )
+}
+
+/** Shown from the moment a not-yet-governed repository is clicked until its binding exists. */
+function PendingRepository({ name }: { name: string }) {
+  return (
+    <section className="pending-page" aria-busy="true" aria-live="polite">
+      <header className="binding-header">
+        <div className="binding-title">
+          <h2>{name}</h2>
+          <p className="meta">Setting up governance with the default pipeline…</p>
+        </div>
+      </header>
+      <div className="skeleton" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </div>
+    </section>
   )
 }
 
 function BindingRoute({ tower, role }: { tower: Tower; role: Role }) {
   const { bindingId } = useParams()
   const binding = tower.state.bindings.find((entry) => entry.id === bindingId)
-  if (!binding) return <p className="empty">Select a repository to configure its governed agents.</p>
+  if (!binding) {
+    if (!tower.loaded) return <p className="hint">Loading…</p>
+    return <p className="empty">This repository is not governed. Select one from the list.</p>
+  }
   return (
     <BindingPage
       key={binding.id}
