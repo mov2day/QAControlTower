@@ -2,6 +2,8 @@ import type {
   Binding,
   CommandRecord,
   DeploymentResult,
+  LaunchContext,
+  LaunchPath,
   McpServerInfo,
   RuntimeId,
   SkillRef,
@@ -97,6 +99,8 @@ export interface RuntimeModel {
 export interface RuntimeIntrospection {
   models(repositoryPath: string): Promise<RuntimeModel[]>
   mcpServers(repositoryPath: string): Promise<McpServerInfo[]>
+  /** How the runtime would be started for this repository on this path, now. */
+  launchContext(repositoryPath: string, path: LaunchPath): Promise<LaunchContext>
 }
 
 export interface RuntimeAdapter {

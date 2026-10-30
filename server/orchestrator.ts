@@ -203,6 +203,17 @@ export class Orchestrator {
         error: null,
       }))
 
+    // What the runtime is, here and now. Describing it must never stop a run; a gap is recorded instead.
+    let launch: Run['launch']
+    let launchError: string | null = null
+    try {
+      launch = await this.runtimes
+        .forBinding(binding)
+        .introspection.launchContext(binding.repositoryPath, 'tower')
+    } catch (error) {
+      launchError = error instanceof Error ? error.message : String(error)
+    }
+
     const run: Run = {
       id: `run_${randomUUID().slice(0, 10)}`,
       bindingId: binding.id,
@@ -214,6 +225,7 @@ export class Orchestrator {
       stages,
       scope,
       snapshot: buildRunSnapshot(binding),
+      ...(launch ? { launch } : {}),
       control: { revision: 0, pause: 'none', requests: [] },
       attempts: [],
       repairs: [],
@@ -240,6 +252,19 @@ export class Orchestrator {
         },
         { category: 'run', status: 'started', payload: { snapshotHash: run.snapshot?.hash ?? null, actor } },
       )
+      if (launchError) {
+        this.audit(state, {
+          kind: 'system',
+          actor,
+          title: 'Launch context unavailable',
+          detail: `The runtime could not be described for this run: ${launchError}`,
+          bindingId: binding.id,
+          runId: run.id,
+          stage: null,
+          policyVersion: binding.policyVersion,
+          ruleId: null,
+        })
+      }
       this.audit(
         state,
         {

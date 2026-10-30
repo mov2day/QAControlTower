@@ -346,6 +346,8 @@ export interface VerificationReport {
   mode?: 'readback' | 'static'
   /** Things worth knowing that do not block publishing. */
   warnings?: string[]
+  /** The invocation this readback describes; absent on deployments before launch contexts existed. */
+  launch?: LaunchContext
 }
 
 export interface DeploymentResult {
@@ -568,6 +570,26 @@ export interface StageRun {
 }
 
 /** What a run was governed by, captured when it started. Never recomputed from current settings. */
+/**
+ * Where and how a runtime was (or would be) started: what a readback or a run actually describes. A
+ * publish-time readback is a snapshot of one invocation; a later session may differ in any of these.
+ */
+export interface LaunchContext {
+  runtime: DescribedRuntime
+  version: string | null
+  /** Absolute path of the runtime binary found on PATH; null when not found. */
+  binary: string | null
+  platform: string
+  arch: string
+  launchPath: LaunchPath
+  cwd: string
+  /** The runtime's own configuration folder, when it has one. */
+  configHome: string | null
+  /** Whether the runtime treats the repository's own configuration as trusted (Codex). */
+  trust: 'trusted' | 'untrusted' | 'not-applicable' | 'unknown'
+  at: string
+}
+
 export interface RunSnapshot {
   schema: 1
   /** SHA-256 over every other field except `capturedAt`. */
@@ -677,6 +699,8 @@ export interface Run {
   control?: RunControl
   /** Absent on runs recorded before snapshots existed; those show provenance as unavailable. */
   snapshot?: RunSnapshot
+  /** How the runtime was started for this run; absent when it could not be described. */
+  launch?: LaunchContext
   /** Superseded stage attempts, oldest first. The current attempt is in `stages`. */
   attempts?: StageAttempt[]
   repairs: RepairRecord[]

@@ -42,7 +42,11 @@ export function staticRuntimes(driver: RuntimeDriver): Runtimes {
         renewPolicy: unavailable('Renewing the policy'),
         revoke: unavailable('Revoking'),
       },
-      introspection: { models: unavailable('Model discovery'), mcpServers: unavailable('MCP discovery') },
+      introspection: {
+        models: unavailable('Model discovery'),
+        mcpServers: unavailable('MCP discovery'),
+        launchContext: unavailable('Describing the launch'),
+      },
     },
   ])
 }

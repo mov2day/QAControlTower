@@ -1,7 +1,18 @@
-import type { Binding, DeploymentResult, McpServerInfo, Usage } from '../../src/types.js'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type {
+  Binding,
+  DeploymentResult,
+  LaunchContext,
+  LaunchPath,
+  McpServerInfo,
+  Usage,
+} from '../../src/types.js'
 import type { PluginPolicy } from '../policy.js'
 import { deployBinding, readPolicyFile, renewPolicy, revokeInRepo, type RenewResult } from '../deploy.js'
 import { discoverMcpServers } from '../mcp.js'
+import { openCodeVersion } from '../opencode-cli.js'
+import { describeLaunch, whichBinary } from './launch.js'
 import { commandsRun, failedToolCalls, sessionUsage, textOf, type InstancePool } from '../opencode-server.js'
 import type {
   DeployRequest,
@@ -104,7 +115,22 @@ export class OpenCodeMaterializer implements RuntimeMaterializer {
 }
 
 export class OpenCodeIntrospection implements RuntimeIntrospection {
-  constructor(private readonly pool: Pick<InstancePool, 'get'>) {}
+  constructor(
+    private readonly pool: Pick<InstancePool, 'get'>,
+    private readonly version: (cwd: string) => Promise<string | null> = openCodeVersion,
+  ) {}
+
+  async launchContext(repositoryPath: string, path: LaunchPath): Promise<LaunchContext> {
+    return describeLaunch({
+      runtime: 'opencode',
+      version: await this.version(repositoryPath),
+      binary: whichBinary('opencode'),
+      launchPath: path,
+      cwd: repositoryPath,
+      configHome: join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'opencode'),
+      trust: 'not-applicable',
+    })
+  }
 
   async models(repositoryPath: string): Promise<RuntimeModel[]> {
     const instance = await this.pool.get(repositoryPath)

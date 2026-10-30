@@ -134,6 +134,39 @@ beforeEach(async () => {
 })
 
 describe('Orchestrator pipeline', () => {
+  it('records how the runtime was started for the run', async () => {
+    const { pool } = fakePool({ reply: (agent) => `${agent} finished` })
+    const binding = await seed(newBinding(['research']))
+    const launch = {
+      runtime: 'opencode' as const,
+      version: '1.18.23',
+      binary: '/usr/local/bin/opencode',
+      platform: 'darwin',
+      arch: 'arm64',
+      launchPath: 'tower' as const,
+      cwd: binding.repositoryPath,
+      configHome: null,
+      trust: 'not-applicable' as const,
+      at: '2026-10-30T00:00:00Z',
+    }
+    pool.forBinding(binding).introspection.launchContext = async () => launch
+    const run = await new Orchestrator(store, pool).startRun(binding, 'Explain the cart')
+    expect(run.launch).toEqual(launch)
+    expect((await settle(run.id)).launch).toEqual(launch)
+  })
+
+  it('still starts a run when the runtime cannot be described, and records the gap', async () => {
+    const { pool } = fakePool({ reply: (agent) => `${agent} finished` })
+    const binding = await seed(newBinding(['research']))
+    const run = await new Orchestrator(store, pool).startRun(binding, 'Explain the cart')
+    expect(run.launch).toBeUndefined()
+    expect(run.status).toBe('running')
+    const gap = store.get().audit.find((event) => event.title === 'Launch context unavailable')
+    expect(gap?.runId).toBe(run.id)
+    expect(gap?.detail).toMatch(/not available/)
+    await settle(run.id)
+  })
+
   it('runs enabled stages in order, feeding each stage the earlier output', async () => {
     const { pool, prompts } = fakePool({ reply: (agent) => `${agent} finished` })
     const binding = await seed(newBinding(['research', 'plan']))
