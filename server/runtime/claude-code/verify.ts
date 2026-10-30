@@ -2,20 +2,12 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { Binding, DeployedAgentReport, VerificationReport } from '../../../src/types.js'
 import { validateReviewSetup } from '../../policy.js'
+import { compareVersions } from '../versions.js'
 import { KNOWN_TOOLS, MIN_CLAUDE_CODE_VERSION, UNCONFIRMED_TOOLS, type ClaudeCodeConfig } from './compile.js'
 
 const run = promisify(execFile)
 
-/** Numeric comparison of dotted versions: negative when `a` is older than `b`. */
-export function compareVersions(a: string, b: string): number {
-  const left = a.split('.').map(Number)
-  const right = b.split('.').map(Number)
-  for (let i = 0; i < Math.max(left.length, right.length); i++) {
-    const diff = (left[i] ?? 0) - (right[i] ?? 0)
-    if (diff !== 0) return diff
-  }
-  return 0
-}
+export { compareVersions }
 
 /** The installed Claude Code version, or null when it cannot be run or says nothing recognisable. */
 export async function claudeCodeVersion(
