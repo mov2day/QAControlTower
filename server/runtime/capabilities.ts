@@ -1,0 +1,296 @@
+import {
+  DEFAULT_RUNTIME,
+  LEVELS,
+  type Binding,
+  type DescribedRuntime,
+  type GuaranteeId,
+  type LaunchPath,
+  type Level,
+} from '../../src/types.js'
+
+/**
+ * What the Tower may say about each runtime, per launch path, as data. A level above `proposed` names the
+ * evidence it rests on, and `verified` is held only for the versions that evidence covered: on any other
+ * version it reads as `configured`. See final plan section 2.
+ */
+
+export const GUARANTEES: Record<GuaranteeId, { title: string; mechanism: string }> = {
+  G1: { title: 'Sandbox for the whole session', mechanism: 'operating-system sandbox' },
+  G2: { title: 'Sandbox per stage', mechanism: 'a separate session or thread per stage' },
+  G3: { title: 'Tool calls refused before they run', mechanism: 'plugin, hooks or approvals' },
+  G4: { title: 'Which tool calls the refusal does not see', mechanism: 'stated per runtime' },
+  G5: { title: 'Stage order and review gates', mechanism: 'Tower orchestration or hooks' },
+  G6: { title: 'Execute decided by real exit codes, under the stage sandbox', mechanism: 'Tower executor' },
+  G7: { title: 'Independent reviewer, and the model that actually ran', mechanism: 'separate session' },
+  G8: { title: 'Readback at publish', mechanism: "the runtime's own resolved configuration" },
+  G9: { title: 'Configuration of a running session observed', mechanism: 'session hook or driver' },
+  G10: { title: 'Untrusted web content quarantined', mechanism: 'readers with no repository authority' },
+  G11: { title: 'Correlated trace and usage', mechanism: 'driver events and hooks' },
+}
+
+export interface CapabilityEntry {
+  runtime: DescribedRuntime
+  path: LaunchPath
+  guarantee: GuaranteeId
+  level: Level
+  /** Only on these platforms; absent means every platform. */
+  platforms?: NodeJS.Platform[]
+  /** `verified` holds only on these versions; absent means the level does not depend on the version. */
+  versions?: string[]
+  note: string
+  evidence: string | null
+}
+
+const OPENCODE_VERIFIED = ['1.18.23']
+const entry = (
+  runtime: DescribedRuntime,
+  path: LaunchPath,
+  guarantee: GuaranteeId,
+  level: Level,
+  note: string,
+  evidence: string | null = null,
+  extra: Partial<CapabilityEntry> = {},
+): CapabilityEntry => ({ runtime, path, guarantee, level, note, evidence, ...extra })
+
+export const CAPABILITIES: CapabilityEntry[] = [
+  // OpenCode: the compiled permissions and the plugin. No operating-system sandbox.
+  entry('opencode', 'tower', 'G1', 'not-available', 'Permissions and the plugin, not an OS sandbox.'),
+  entry('opencode', 'tower', 'G2', 'not-available', 'Permissions and the plugin, not an OS sandbox.'),
+  entry(
+    'opencode',
+    'tower',
+    'G3',
+    'verified',
+    'The plugin refuses a call before it runs.',
+    'pnpm verify:run',
+    {
+      versions: OPENCODE_VERIFIED,
+    },
+  ),
+  entry(
+    'opencode',
+    'tower',
+    'G4',
+    'configured',
+    'The plugin sees every built-in tool call; it does not see what a permitted shell command does.',
+    'server/assets/control-tower/core.js evaluateToolCall',
+  ),
+  entry(
+    'opencode',
+    'tower',
+    'G5',
+    'verified',
+    'The Tower holds each stage at its gate.',
+    'pnpm verify:gate',
+    {
+      versions: OPENCODE_VERIFIED,
+    },
+  ),
+  entry(
+    'opencode',
+    'tower',
+    'G6',
+    'proposed',
+    'Exit codes come from the transcript; commands are not yet run in a sandboxed executor.',
+  ),
+  entry(
+    'opencode',
+    'tower',
+    'G7',
+    'configured',
+    'Publishing refuses a reviewer on a reviewed model; the model that ran is not checked.',
+    'server/policy.ts validateReviewSetup',
+  ),
+  entry(
+    'opencode',
+    'tower',
+    'G8',
+    'verified',
+    'Read back with `opencode debug agent`.',
+    'pnpm verify:deploy',
+    {
+      versions: OPENCODE_VERIFIED,
+    },
+  ),
+  entry(
+    'opencode',
+    'tower',
+    'G9',
+    'configured',
+    'The Tower started the session and reads its transcript.',
+    'server/runtime/opencode.ts',
+  ),
+  entry('opencode', 'tower', 'G10', 'verified', 'Quarantined web reader.', 'pnpm verify:web', {
+    versions: OPENCODE_VERIFIED,
+  }),
+  entry(
+    'opencode',
+    'tower',
+    'G11',
+    'configured',
+    'Checked against one live run.',
+    'docs/run-inspector-runtime.md',
+  ),
+  entry('opencode', 'manual', 'G1', 'not-available', 'Permissions and the plugin, not an OS sandbox.'),
+  entry('opencode', 'manual', 'G2', 'not-available', 'Permissions and the plugin, not an OS sandbox.'),
+  entry(
+    'opencode',
+    'manual',
+    'G3',
+    'configured',
+    'Same plugin as Tower-driven runs; tested with scripted sessions.',
+    'server/plugin.test.ts',
+  ),
+  entry(
+    'opencode',
+    'manual',
+    'G5',
+    'configured',
+    'The plugin gates delegations; tested with scripted sessions.',
+    'server/plugin.test.ts',
+  ),
+  entry(
+    'opencode',
+    'manual',
+    'G8',
+    'configured',
+    'Publish-time readback; a later session is not re-read.',
+    'server/deploy.ts verifyAgent',
+  ),
+  entry('opencode', 'manual', 'G9', 'not-available', 'A plain session is not inspected.'),
+
+  // Claude Code: materializer only (phases 3b and 4 build the driver and the hook).
+  entry('claude-code', 'tower', 'G1', 'not-available', 'No OS sandbox is used for Claude Code stages.'),
+  entry('claude-code', 'tower', 'G2', 'not-available', 'No OS sandbox is used for Claude Code stages.'),
+  entry(
+    'claude-code',
+    'tower',
+    'G3',
+    'proposed',
+    'SDK callback hooks; hook denial itself was observed with the CLI.',
+    'adapters-scoping.md §11.0',
+  ),
+  entry('claude-code', 'tower', 'G5', 'proposed', 'Tower orchestration, as for OpenCode.'),
+  entry(
+    'claude-code',
+    'tower',
+    'G6',
+    'proposed',
+    'Execute through an SDK tool backed by the Tower executor.',
+    'adapters-scoping.md §14.7 (P5)',
+  ),
+  entry('claude-code', 'tower', 'G7', 'proposed', 'Effective model read from modelUsage.'),
+  entry(
+    'claude-code',
+    'tower',
+    'G8',
+    'configured',
+    'Static check of the files the Tower wrote; no runtime readback.',
+    'server/runtime/claude-code/verify.ts',
+  ),
+  entry('claude-code', 'manual', 'G3', 'proposed', 'Hook shim (phase 4).'),
+  entry('claude-code', 'manual', 'G5', 'proposed', 'Delegation gate on the Agent tool (phase 4).'),
+  entry('claude-code', 'manual', 'G9', 'proposed', 'SessionStart observation (P8).'),
+
+  // Codex: no adapter yet (phases 3c and 3d).
+  entry(
+    'codex',
+    'tower',
+    'G1',
+    'proposed',
+    'Sandbox and permission profile per turn; observed for command/exec only.',
+    'adapters-scoping.md §14.6, §14.7',
+  ),
+  entry('codex', 'tower', 'G2', 'proposed', 'One thread and sandbox per stage.'),
+  entry('codex', 'tower', 'G3', 'proposed', 'The Tower answers approval requests (P2).'),
+  entry('codex', 'tower', 'G4', 'proposed', 'Commands Codex treats as safe reads run without asking.'),
+  entry('codex', 'tower', 'G6', 'proposed', 'Execute through command/exec under the stage profile.'),
+  entry('codex', 'tower', 'G8', 'proposed', 'config/read with origins, as a publish-time snapshot.'),
+  entry(
+    'codex',
+    'manual',
+    'G1',
+    'configured',
+    'From .codex/ files, once the person trusts the project; not tested in any front end (P6).',
+    'adapters-scoping.md §14.5, §14.7',
+  ),
+  entry('codex', 'manual', 'G2', 'not-available', 'One sandbox per session; hooks do not change it.'),
+  entry('codex', 'manual', 'G5', 'not-available', 'Needs hooks (phase 7).'),
+  entry(
+    'codex',
+    'manual',
+    'G8',
+    'configured',
+    'Publish-time snapshot; a later session may differ.',
+    'adapters-scoping.md §14.5',
+  ),
+]
+
+export const levelRank = (level: Level) => LEVELS.indexOf(level)
+
+export interface LevelQuery {
+  platform?: NodeJS.Platform
+  /** The installed runtime version; null when unknown. */
+  version?: string | null
+}
+
+export interface ResolvedLevel {
+  level: Level
+  entry: CapabilityEntry | null
+  /** Why the level is lower than the entry's, if it is. */
+  capped?: string
+}
+
+/** The level that holds here. No entry means not available; `verified` on an unverified version is `configured`. */
+export function levelOf(
+  runtime: DescribedRuntime,
+  path: LaunchPath,
+  guarantee: GuaranteeId,
+  { platform = process.platform, version = null }: LevelQuery = {},
+): ResolvedLevel {
+  const found = CAPABILITIES.find(
+    (candidate) =>
+      candidate.runtime === runtime &&
+      candidate.path === path &&
+      candidate.guarantee === guarantee &&
+      (!candidate.platforms || candidate.platforms.includes(platform)),
+  )
+  if (!found) return { level: 'not-available', entry: null }
+  if (found.level === 'verified' && found.versions && (!version || !found.versions.includes(version))) {
+    return {
+      level: 'configured',
+      entry: found,
+      capped: `Verified on ${found.versions.join(', ')} only; this is ${version ?? 'an unknown version'}.`,
+    }
+  }
+  return { level: found.level, entry: found }
+}
+
+export interface RequirementContext extends LevelQuery {
+  /** Ids of the sandboxed executors that passed their self-test on this machine. */
+  executors: string[]
+}
+
+/** One sentence per required guarantee the binding's runtime cannot back on Tower-driven runs. */
+export function requirementProblems(
+  binding: Pick<Binding, 'runtime' | 'requiredGuarantees'>,
+  context: RequirementContext,
+): string[] {
+  const runtime = binding.runtime ?? DEFAULT_RUNTIME
+  const problems: string[] = []
+  for (const guarantee of binding.requiredGuarantees ?? []) {
+    const { level, capped } = levelOf(runtime, 'tower', guarantee, context)
+    const title = `${guarantee} (${GUARANTEES[guarantee].title.toLowerCase()})`
+    if (level !== 'verified') {
+      problems.push(
+        `${title} is required, but on ${runtime} it is ${level.replace('-', ' ')}.${capped ? ` ${capped}` : ''}`,
+      )
+    }
+    if (guarantee === 'G6' && context.executors.length === 0) {
+      problems.push(
+        `${title} is required, but this machine has no sandboxed executor, so Execute cannot run.`,
+      )
+    }
+  }
+  return problems
+}

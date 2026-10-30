@@ -14,6 +14,23 @@ export const RUNTIME_IDS = ['opencode', 'claude-code'] as const
 export type RuntimeId = (typeof RUNTIME_IDS)[number]
 export const DEFAULT_RUNTIME: RuntimeId = 'opencode'
 
+/**
+ * What the Tower may claim about a runtime, kept apart by mechanism. See
+ * docs/superpowers/plans/2026-10-30-runtime-adapters-final-plan.md section 2.
+ */
+export const GUARANTEE_IDS = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11'] as const
+export type GuaranteeId = (typeof GUARANTEE_IDS)[number]
+
+/** Weakest first. Only `verified` may be called enforced. */
+export const LEVELS = ['not-available', 'proposed', 'configured', 'verified'] as const
+export type Level = (typeof LEVELS)[number]
+
+/** Tower-driven runs, or a person using the runtime's own CLI, app or IDE in a governed repository. */
+export type LaunchPath = 'tower' | 'manual'
+
+/** Runtimes the capability table describes, including ones without an adapter yet. */
+export type DescribedRuntime = RuntimeId | 'codex'
+
 /** OpenCode permission keys the Tower compiles explicitly. */
 export const PERMISSION_KEYS = [
   'read',
@@ -280,6 +297,8 @@ export interface Binding {
   repositoryPath: string
   /** Absent on bindings from before runtimes existed; that means opencode. */
   runtime?: RuntimeId
+  /** Guarantees this repository may not run without; publishing fails while one is below verified. */
+  requiredGuarantees?: GuaranteeId[]
   status: BindingStatus
   policyVersion: number
   defaultModel: string | null
