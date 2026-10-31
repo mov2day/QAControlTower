@@ -645,6 +645,20 @@ person signs in to once with `mkdir -p '<folder>' && CODEX_HOME='<folder>' codex
 signed in to Codex for the Tower" and that command. There is no fallback to `~/.codex` and no copied credential.
 The live run has not been repeated on that home yet: it needs the person to run the login step first.
 
+### 15.3 Live run on the signed-in Tower home (31 October 2026)
+
+After the person signed the Tower's own Codex home in (`data/codex-home`, ChatGPT login, no copied credential),
+`scripts/spikes/codex-driver-live.ts` ran on Codex 0.165.0, macOS, `gpt-6-luna`: **5 of 7 checks passed.** The
+write outside scope was declined and recorded as a denial (`edit .env.local: DEFAULT-DENY`), Execute's verdict came
+from the real exit code of `npm test` run through the Tower tool (1), tokens were measured for both stages, and the
+launch context was recorded. The two failures were the allowed edit and its changed-file record: the model put the
+allowed change to `src/a.js` and the refused `.env.local` into **one** `apply_patch`, and an approval covers the
+whole patch, so declining it also dropped the allowed part. That is the correct refusal, not a leak, but the
+allowed-edit path was not observed in this run (an earlier run in the 3c session observed it). A model can lose
+legitimate work this way; telling the stage to keep refused paths out of a patch, or retrying the allowed part,
+is a phase 5 or 6 follow-up. The run also showed a read-only `rg --files` search running without approval, as
+G4 predicts.
+
 ## 16. Phase 3d done: Codex in-repo files (31 October 2026)
 
 `server/runtime/codex/` writes Codex's own files for manual sessions ([plan](superpowers/plans/2026-10-30-phase-3d-codex-files.md)):
