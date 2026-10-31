@@ -6,7 +6,7 @@ import type { Readable, Writable } from 'node:stream'
 import type { Binding, CommandRecord, Usage } from '../../../src/types.js'
 import type { PluginPolicy } from '../../policy.js'
 import { childEnvironment } from '../env.js'
-import { availableExecutors, type SandboxedExecutor } from '../executor.js'
+import { availableExecutors, canonicalPath, type SandboxedExecutor } from '../executor.js'
 import { CLAUDE_CODE_LAYOUT } from '../layout.js'
 import { whichBinary } from '../launch.js'
 import { policyPathOf, readPolicyAt } from '../policy-file.js'
@@ -424,8 +424,11 @@ function usageOf(record: SessionRecord): Usage {
 
 const relativeTo = (root: string, target: string) => {
   if (!isAbsolute(target)) return target
-  const path = relative(root, target)
-  return path && !path.startsWith('..') ? path : target
+  for (const base of [root, canonicalPath(root)]) {
+    const path = relative(base, target)
+    if (path && !path.startsWith('..')) return path
+  }
+  return target
 }
 
 /** Hook denials carry the Tower rule; Claude Code's own refusals (deny rules, `dontAsk`) are added once each. */

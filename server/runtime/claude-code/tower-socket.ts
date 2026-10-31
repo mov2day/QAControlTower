@@ -4,7 +4,7 @@ import type { CommandRecord } from '../../../src/types.js'
 import { HARD_DENY_READ } from '../../catalog.js'
 import type { PluginPolicy } from '../../policy.js'
 import { decideToolCall, runAllowlistedCommand } from '../decision.js'
-import type { SandboxedExecutor, StageSandbox } from '../executor.js'
+import { canonicalPath, type SandboxedExecutor, type StageSandbox } from '../executor.js'
 import { canonicalTool, toNeutral } from './tools.js'
 
 /**
@@ -132,7 +132,13 @@ function decideHook(
     if (translated.kind === 'unknown') {
       return refuse(toolName, '', 'TOOL-UNKNOWN', `${toolName} is not a tool the Tower knows how to govern.`)
     }
-    const decision = decideToolCall(options.policy, agentId, options.root, translated.call)
+    // Claude Code reports real paths (/private/var/... for /var/... on macOS); compare like with like.
+    const call =
+      (translated.call.tool === 'read' || translated.call.tool === 'edit') &&
+      translated.call.target.startsWith('/')
+        ? { ...translated.call, target: canonicalPath(translated.call.target) }
+        : translated.call
+    const decision = decideToolCall(options.policy, agentId, canonicalPath(options.root), call)
     if (decision.allowed) return { decision: 'allow' }
     return refuse(canonicalTool(translated.call), decision.target, decision.ruleId, decision.detail)
   } catch (error) {

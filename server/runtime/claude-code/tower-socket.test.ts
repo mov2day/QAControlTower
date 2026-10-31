@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { compilePluginPolicy } from '../../policy.js'
@@ -122,6 +122,27 @@ describe('the hook script and the Tower socket', () => {
       'TOOL-UNKNOWN',
       'AGENT-NOT-IN-POLICY',
     ])
+  })
+
+  it('decides paths Claude Code reports through the real path of a symlinked repository', async () => {
+    const folder = mkdtempSync('/tmp/ct-link-')
+    folders.push(folder)
+    mkdirSync(join(folder, 'real'))
+    symlinkSync(join(folder, 'real'), join(folder, 'link'))
+    const linked = join(folder, 'link')
+    const socket = await serveTowerSocket({
+      path: socketPath(),
+      policy: compilePluginPolicy(claudeBinding(linked), 'http://127.0.0.1:9'),
+      root: linked,
+      mainAgent: 'implementer',
+    })
+    opened.push(socket)
+    const real = realpathSync(join(folder, 'real'))
+    expect(
+      (await hook(socket.path, { tool_name: 'Read', tool_input: { file_path: `${real}/a.ts` } })).stdout,
+    ).toBe('')
+    await hook(socket.path, { tool_name: 'Write', tool_input: { file_path: `${real}/.env` } })
+    expect(socket.denials.map((denial) => denial.target)).toEqual(['.env'])
   })
 
   it('records post-tool events, including a failing command’s text', async () => {
