@@ -283,6 +283,7 @@ server/
   policy.ts              runtime-neutral policy: pipeline, plugin policy, signing
   runtime/               runtime adapter interfaces (driver, materializer, introspection), the registry, the OpenCode adapter
   runtime/claude-code/   Claude Code compiler, safe settings merge, static verification and materializer
+  runtime/codex/         Codex in-repo files: compiler, TOML merge, config/read snapshot, materializer (driver in 3c)
   runtime/capabilities.ts guarantee levels (G1-G11) per runtime and launch path, with their evidence
   runtime/executor.ts    sandboxed command executor (macOS seatbelt, Linux bwrap) and its isolation contract
   runtime/decision.ts    the plugin's decision core, callable in process by a driver
