@@ -49,7 +49,7 @@ export interface ExecResult {
   executor: ExecutorId
 }
 
-export type ExecutorId = 'tower-seatbelt' | 'tower-bwrap'
+export type ExecutorId = 'tower-seatbelt' | 'tower-bwrap' | 'codex-command-exec'
 
 export interface SandboxedExecutor {
   id: ExecutorId

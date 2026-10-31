@@ -7,3 +7,4 @@ playwright-report
 test-results
 docs/plan.MD
 .claude/worktrees
+server/runtime/codex/protocol

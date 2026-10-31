@@ -282,3 +282,8 @@ model mismatch (A8), and a guarantee shown as Configured until its verification 
 5. Which platforms to support for the Tower executor in the first release: macOS and Linux (recommended), or
    macOS only? Windows gets no Execute until an executor exists.
 6. Track B1 before Track A (recommended), or ship runtime screens in the current layout first?
+
+Decided 31 October 2026: no API keys anywhere, only the person's existing subscriptions. For Codex, Tower-driven
+runs use the Tower's own Codex home, which the person signs in to once with `codex login` (ChatGPT); the Tower
+never copies credentials and never falls back to `~/.codex`. Details in
+[the 3c plan](2026-10-30-phase-3c-codex-driver.md).

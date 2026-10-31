@@ -538,6 +538,113 @@ existing "verification must pass" rule; run start re-checks the version for runt
 `GET /api/runtimes` serves the levels, versions and executors for the UI. Nothing changes for a binding that
 requires no guarantee. Next: 3b, 3c and 3d.
 
+### 15.1 Probes P2 and P3 (30 October 2026, Codex 0.165.0, macOS, gpt-6-luna, effort low)
+
+Scripts: `scripts/spikes/codex-approval-spike.mjs` (P2, 17/18) and `scripts/spikes/codex-dynamic-tools-spike.mjs`
+(P3, 5/6), sharing `scripts/spikes/codex-rpc.mjs`. Throwaway repository and `CODEX_HOME`; only `~/.codex/auth.json`
+was copied in for the login (before the 31 October decision; the copies are deleted, and the scripts now run on the
+Tower's signed-in Codex home, §15.2). Raw evidence was kept outside the repository.
+
+**P2, approvals with a model: passed, with limits that set G3/G4.**
+
+- `readOnly` + `on-request`: a file edit (`apply_patch`) produced `item/fileChange/requestApproval`; `decline`
+  stopped it (item status `declined`, file absent). Accepting the same request applied it (control).
+- `granular` (all categories true): additionally, a shell write the sandbox refused produced
+  `item/commandExecution/requestApproval` with reason "command failed; retry without sandbox?". Declined: not run.
+  **Accepted: it ran outside the sandbox** (control). So a command approval is an escalation out of the stage
+  sandbox; the driver must decline every one, whatever the allowlist says.
+- Ran without any request, under the sandbox: `cat`, `ls`, `git status`, `node -e`, `curl` (refused by the
+  sandbox's network rule, exit 6). With `on-request`, a sandbox-refused `touch` produced no request at all.
+- **Permission profile confines a model turn.** A per-turn `permissions: "ct_stage"` with
+  `extends = ":read-only"`, `deny` entries for `keys/` and `**/.env`, and `":tmpdir" = "read"`,
+  `":slash_tmp" = "read"` refused `cat .env`, `cat keys/id_rsa`, copy-then-read, Node reads, and every shell write
+  inside and outside the repository; no secret appeared in any item or raw output; source stayed readable; the
+  patch request still reached the client. (`extends = ":workspace"` leaves `$TMPDIR` and `/tmp` writable: a first
+  run wrote outside the repository that way, so the driver compiles from `:read-only`.) Confirmed without a model
+  through `command/exec`: `:read-only` plus `"<dir>" = "write"` makes exactly that folder writable.
+- **Sandbox-refused commands are invisible in the item stream.** They produce no `item/started` or
+  `item/completed`; they appear only in `rawResponseItem/completed` (`experimentalRawEvents`, documented "internal
+  use only"). So refusals by the sandbox cannot be recorded as denials from items; declined approvals can.
+- **`features.multi_agent = false` does not remove the sub-agent tools** on this model (`collaboration.spawn_agent`
+  and others still offered, from user config and from thread `config`). G2 per stage therefore cannot rely on
+  "no delegation" for gpt-6 models; whether sub-agents inherit the turn's profile is P4.
+- The model's shell is reached through code mode (`functions.exec` running `tools.exec_command`), not a
+  top-level shell tool; `shell_tool = false` and `unified_exec = false` did not remove `exec_command`.
+
+Consequences: G3 (Codex, Tower-driven) holds for file edits (every patch asks under a `:read-only` profile, the
+Tower decides each path); for shell commands it is escalation-only, always declined. G4 lists: every command the
+sandbox permits runs without asking; sandbox refusals are not reported as items. G1/G2 come from the per-turn
+profile, now observed in a model turn (secret reads, writes); network refusal was observed in a model turn
+(`curl`, exit 6). Levels stay below **verified** until the driver's live run records them.
+
+**P3, dynamic tools: passed.** A `dynamicTools` function `ct_run_command` (enum-restricted input) was called by the
+model (via code mode, `tools.ct_run_command`) as `item/tool/call` with the arguments; the returned text (exit
+code 7 and a random token) appeared verbatim in the model's reply; a `dynamicToolCall` item recorded it. Execute
+can therefore go through a Tower tool backed by `codex-command-exec`. The model's own shell could not be removed,
+so the Execute verdict must come only from the Tower tool's results, never from `commandExecution` items.
+
+Other observations for the executor: `command/exec` merges `env` into the app-server's own environment (it
+leaked the parent's variables), so the executor must start its app-server from `childEnvironment` and unset the
+rest; `permissionProfile/list` shows `:read-only`, `:workspace`, `:danger-full-access` and user-layer profiles.
+
+### 15.2 Phase 3c done: the Codex driver (31 October 2026)
+
+`server/runtime/codex/` holds a JSON-RPC client for `codex app-server` (`app-server.ts`), the stage profile
+compiler (`driver-profile.ts`), the driver (`driver.ts`, `createCodexDriver()`), and the protocol types of Codex
+0.165.0 (`protocol/`, regenerated by `scripts/codex-protocol-types.mjs`). `server/runtime/executor-codex.ts` is the
+`codex-command-exec` executor; it passes all 20 cases of the isolation suite on macOS. It runs each command
+through `/usr/bin/env -u` because Codex adds `CODEX_SANDBOX*` variables that a request cannot unset. The driver
+passes `runDriverContract` against a scripted fake app-server. It is not yet wired into the Codex adapter or the
+registry, which the 3d branch owns.
+
+How the driver works, from P2 and P3 (§15.1):
+
+- One thread per stage. Every `thread/start` and `turn/start` carries the agent's own profile (`permissions`)
+  and granular approvals. The profiles are written into a Codex home the Tower owns.
+- `item/fileChange/requestApproval`: the paths come from the `fileChange` item announced under the same id.
+  Each path is decided by `decideToolCall(edit)`. The change is accepted only if every path is allowed, and
+  every refused path is recorded as a denial.
+- `item/commandExecution/requestApproval` asks to leave the sandbox. It is always declined and recorded as
+  `SANDBOX-ESCALATION`, together with the allowlist's own verdict.
+- Execute agents get one dynamic tool, `ct_run_command`. Commands with shell operators are refused. Otherwise
+  `runAllowlistedCommand` runs the command in the executor under the stage sandbox, with a private scratch
+  folder as its only writable root. For Execute agents, the model's own `commandExecution` items are not
+  counted as commands.
+- Usage comes from `thread/tokenUsage/updated`. Input is reported without cached tokens, and cached tokens are
+  reported separately. Cost stays 0, which means "not reported". Changed files come from completed
+  `fileChange` items. Abort sends `turn/interrupt`. A `LaunchContext` is recorded per thread.
+
+**Live run** (`scripts/spikes/codex-driver-live.ts`, gpt-6-luna, macOS, Codex 0.165.0; only `auth.json` was
+copied into a throwaway Codex home, before the sign-in decision below; the copy is deleted). An Implement stage was asked to change `src/a.js`, which is allowed, and
+to write `.env.local`, which is outside scope. The `.env.local` patch was declined and recorded
+(`DEFAULT-DENY`). The `src/a.js` patch was accepted and applied under the read-only profile, and it was
+reported as a changed file. An Execute stage called `ct_run_command` with `npm test`. The Tower ran it through
+`codex-command-exec`, and exit code 1 was recorded. Tokens were measured for both stages (Implement: 4,466
+input, 84,352 cached, 574 output; Execute: 28,998 input, 80 output). Result: 7/7. An earlier attempt scored
+5/7: the model's first patch had a wrong context line, it then gave up on the allowed edit, and the driver
+correctly reported no change.
+
+Levels set from this evidence (Codex Tower-driven, macOS only, `capabilities.ts`):
+
+- **G3 verified on 0.165.0.** Refusals are recorded for file edits; commands can only escalate, and every
+  escalation is declined.
+- **G6 verified on 0.165.0.** The executor suite passes, and the live Execute verdict came from a real exit code.
+- **G1 and G2 configured.** The profile refused secret reads and writes in a model turn, but Codex does not
+  report those refusals, so the Tower cannot record them. Sub-agent tools remain on gpt-6 models (P4).
+- **G4 configured.** The limits are stated in the row.
+- **G11 configured.**
+- **G8 stays proposed.** It belongs to 3d.
+
+Not verified: Linux; a network refusal through the driver itself (P2 saw `curl` refused in a model turn);
+sub-agents (P4); stages other than Implement and Execute in a live run.
+
+**Sign-in (decided 31 October 2026).** No API keys; Codex runs on the person's ChatGPT login only. The driver uses
+the Tower's own Codex home (`CT_CODEX_HOME`, else `codex-home` next to the database; `driver-home.ts`), which the
+person signs in to once with `CODEX_HOME='<folder>' codex login`. Before a stage starts, `codexSignIn` asks
+`codex login status` about that folder only; when it is not signed in with ChatGPT the stage is refused with "Not
+signed in to Codex for the Tower" and that command. There is no fallback to `~/.codex` and no copied credential.
+The live run has not been repeated on that home yet: it needs the person to run the login step first.
+
 ## 16. Phase 3d done: Codex in-repo files (31 October 2026)
 
 `server/runtime/codex/` writes Codex's own files for manual sessions ([plan](superpowers/plans/2026-10-30-phase-3d-codex-files.md)):
