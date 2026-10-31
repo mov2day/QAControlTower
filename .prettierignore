@@ -8,3 +8,4 @@ test-results
 docs/plan.MD
 .claude/worktrees
 server/runtime/codex/protocol
+server/runtime/**/__golden__
