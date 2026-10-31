@@ -4,6 +4,7 @@ import {
   STATUS_LABEL,
   clock,
   exitText,
+  formatDuration,
   receiptDelaySeconds,
   shortHash,
   toneOf,
@@ -62,7 +63,7 @@ export function EventDetails({ event, related, incomplete, onSelect, onFilterSes
         <dt>Received</dt>
         <dd>
           {clock(event.receivedAt)}
-          {delay > 5 && <span className="badge warn"> delayed {delay}s</span>}
+          {delay > 5 && <span className="badge warn"> delayed {formatDuration(delay)}</span>}
         </dd>
         <dt>Agent</dt>
         <dd>{event.agentId ?? <Unreported />}</dd>

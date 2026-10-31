@@ -168,87 +168,116 @@ export function TraceTimeline({
 
   return (
     <section className="trace-timeline" aria-label="Trace timeline">
+      <div className="trace-chips" role="group" aria-label="Quick event filters">
+        {[
+          ['', 'All events'],
+          ['policy', 'Policy decisions'],
+          ['tool', 'Tool calls'],
+          ['command', 'Commands'],
+        ].map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={filters.category === value}
+            onClick={() => onFilters({ category: value })}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <form
         className="trace-filters"
         onSubmit={(event) => event.preventDefault()}
         aria-label="Timeline filters"
       >
-        <label>
-          Stage
-          <select
-            value={filters.stage}
-            onChange={(event) => onFilters({ stage: event.target.value, attempt: '' })}
-          >
-            <option value="">All stages</option>
-            {stages.map((stage) => (
-              <option key={stage} value={stage}>
-                {stage}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Attempt
-          <select value={filters.attempt} onChange={(event) => onFilters({ attempt: event.target.value })}>
-            <option value="">All attempts</option>
-            {attempts
-              .filter((attempt) => !filters.stage || attempt.stage === filters.stage)
-              .map((attempt) => (
-                <option key={attempt.id} value={attempt.id}>
-                  {attempt.label} ({attempt.cause.replace(/_/g, ' ')}){attempt.current ? ' — current' : ''}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label>
-          Agent
-          <select value={filters.agent} onChange={(event) => onFilters({ agent: event.target.value })}>
-            <option value="">Any agent</option>
-            {agents.map((agent) => (
-              <option key={agent} value={agent}>
-                {agent}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Event type
-          <select value={filters.category} onChange={(event) => onFilters({ category: event.target.value })}>
-            <option value="">Any type</option>
-            {TRACE_CATEGORIES.map((category) => (
-              <option key={category} value={category}>
-                {CATEGORY_LABEL[category]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Outcome
-          <select value={filters.status} onChange={(event) => onFilters({ status: event.target.value })}>
-            <option value="">Any outcome</option>
-            {TRACE_STATUSES.map((value) => (
-              <option key={value} value={value}>
-                {STATUS_LABEL[value]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          From
-          <input
-            type="datetime-local"
-            value={filters.from}
-            onChange={(event) => onFilters({ from: event.target.value })}
-          />
-        </label>
-        <label>
-          To
-          <input
-            type="datetime-local"
-            value={filters.to}
-            onChange={(event) => onFilters({ to: event.target.value })}
-          />
-        </label>
+        <details className="trace-advanced">
+          <summary>More filters</summary>
+          <div className="trace-advanced-fields">
+            <label>
+              Stage
+              <select
+                value={filters.stage}
+                onChange={(event) => onFilters({ stage: event.target.value, attempt: '' })}
+              >
+                <option value="">All stages</option>
+                {stages.map((stage) => (
+                  <option key={stage} value={stage}>
+                    {stage}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Attempt
+              <select
+                value={filters.attempt}
+                onChange={(event) => onFilters({ attempt: event.target.value })}
+              >
+                <option value="">All attempts</option>
+                {attempts
+                  .filter((attempt) => !filters.stage || attempt.stage === filters.stage)
+                  .map((attempt) => (
+                    <option key={attempt.id} value={attempt.id}>
+                      {attempt.label} ({attempt.cause.replace(/_/g, ' ')})
+                      {attempt.current ? ' — current' : ''}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Agent
+              <select value={filters.agent} onChange={(event) => onFilters({ agent: event.target.value })}>
+                <option value="">Any agent</option>
+                {agents.map((agent) => (
+                  <option key={agent} value={agent}>
+                    {agent}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Event type
+              <select
+                value={filters.category}
+                onChange={(event) => onFilters({ category: event.target.value })}
+              >
+                <option value="">Any type</option>
+                {TRACE_CATEGORIES.map((category) => (
+                  <option key={category} value={category}>
+                    {CATEGORY_LABEL[category]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Outcome
+              <select value={filters.status} onChange={(event) => onFilters({ status: event.target.value })}>
+                <option value="">Any outcome</option>
+                {TRACE_STATUSES.map((value) => (
+                  <option key={value} value={value}>
+                    {STATUS_LABEL[value]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              From
+              <input
+                type="datetime-local"
+                value={filters.from}
+                onChange={(event) => onFilters({ from: event.target.value })}
+              />
+            </label>
+            <label>
+              To
+              <input
+                type="datetime-local"
+                value={filters.to}
+                onChange={(event) => onFilters({ to: event.target.value })}
+              />
+            </label>
+          </div>
+        </details>
         <label>
           Search
           <input

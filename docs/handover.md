@@ -121,6 +121,9 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
 8. **UI track B2 to B4** (plan §Track B):
    - B2: the home page queues waiting/paused/recovery runs, never-published bindings, skill drift, Codex
      projects untrusted at the last publish check, and untested runtime versions;
-   - B3: the Run Inspector layout: sticky decision bar, stage rail, slide-over details;
-   - B4: design tokens.
+   - B3: the Run Inspector now has a compact sticky decision bar, stage rail, quick filters, a slide-over
+     event panel, and readable durations. Verify these patterns with each supported runtime as integration
+     work continues;
+   - B4: type and table-spacing tokens complement the existing palette and monospace tokens. Continue
+     migrating remaining one-off values as the UI changes.
 9. **Push.** When the person says so, push `main` and `runtime-4`.

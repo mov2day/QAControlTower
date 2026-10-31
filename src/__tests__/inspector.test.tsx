@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunInspector } from '../components/inspector/RunInspector'
+import { formatDuration } from '../lib/trace'
 import type { Role, Run, TraceEvent } from '../types'
 
 const event = (seq: number, over: Partial<TraceEvent> = {}): TraceEvent => ({
@@ -324,6 +325,43 @@ afterEach(() => {
 })
 
 describe('Run Inspector', () => {
+  it('formats long durations without unreadable minute counts', () => {
+    expect(formatDuration(90)).toBe('90s')
+    expect(formatDuration(3_900)).toBe('1 h 5 min')
+    expect(formatDuration(90_000)).toBe('1 d 1 h')
+    expect(formatDuration(Number.NaN)).toBe('not recorded')
+  })
+
+  it('filters the timeline from the stage rail and clears the selection', async () => {
+    const user = userEvent.setup()
+    open()
+    const rail = await screen.findByRole('navigation', { name: 'Filter by stage' })
+    await user.click(within(rail).getByRole('button', { name: /Execute/ }))
+    expect(screen.getByTestId('where')).toHaveTextContent('stage=execute')
+    await user.click(within(rail).getByRole('button', { name: 'All stages' }))
+    expect(screen.getByTestId('where')).not.toHaveTextContent('stage=execute')
+  })
+
+  it('closes the selected event drawer with Escape', async () => {
+    const user = userEvent.setup()
+    open()
+    await user.click(await screen.findByRole('option', { name: /edit denied by PATH-DENIED/ }))
+    expect(screen.getByRole('complementary', { name: 'Selected event' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('complementary', { name: 'Selected event' })).not.toBeInTheDocument()
+  })
+
+  it('applies a quick event filter while keeping advanced filters collapsed', async () => {
+    const user = userEvent.setup()
+    open()
+    const chips = await screen.findByRole('group', { name: 'Quick event filters' })
+    const policy = within(chips).getByRole('button', { name: 'Policy decisions' })
+    await user.click(policy)
+    expect(policy).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('where')).toHaveTextContent('category=policy')
+    expect(screen.getByText('More filters').closest('details')).not.toHaveAttribute('open')
+  })
+
   it('shows the outcome, historical policy, who started it and what could not be proven', async () => {
     open()
     expect(await screen.findByRole('heading', { name: 'Fix the cart total' })).toBeInTheDocument()
@@ -418,6 +456,7 @@ describe('Run Inspector', () => {
     const user = userEvent.setup()
     open()
     await screen.findByRole('listbox', { name: 'Trace events' })
+    await user.click(screen.getByText('More filters'))
     await user.selectOptions(screen.getByLabelText('Event type'), 'policy')
     await waitFor(() => expect(world.requests.some((r) => r.includes('category=policy'))).toBe(true))
     expect(screen.getByTestId('where')).toHaveTextContent('category=policy')
@@ -431,6 +470,7 @@ describe('Run Inspector', () => {
     const user = userEvent.setup()
     open()
     await screen.findByRole('listbox', { name: 'Trace events' })
+    await user.click(screen.getByText('More filters'))
     await user.selectOptions(screen.getByLabelText('Stage'), 'execute')
     await waitFor(() => expect(world.requests.some((r) => r.includes('attemptId=att_1%2Catt_2'))).toBe(true))
   })
@@ -440,6 +480,7 @@ describe('Run Inspector', () => {
     world.events = []
     open('/runs/run_1')
     expect(await screen.findByText(/No trace events were captured/)).toBeInTheDocument()
+    await user.click(screen.getByText('More filters'))
     await user.selectOptions(screen.getByLabelText('Event type'), 'review')
     expect(await screen.findByText(/No events match these filters/)).toBeInTheDocument()
   })

@@ -3,7 +3,7 @@ import { RUNTIME_NAMES } from '../../lib/runtimes'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { api } from '../../api'
 import { useRunDetail, useRunEvents } from '../../hooks/useRunInspector'
-import { attemptsOf, incompleteCallIds, STAGE_LABEL } from '../../lib/trace'
+import { attemptsOf, formatDuration, incompleteCallIds, STAGE_LABEL } from '../../lib/trace'
 import {
   isActiveRun,
   type Role,
@@ -136,6 +136,15 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
     update(mapped)
   }
 
+  useEffect(() => {
+    if (!selectedId) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') update({ event: null })
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selectedId, update])
+
   // A deep link may name an event outside what has loaded yet; fetch it so its details always show.
   const loaded = stream.events.find((event) => event.eventId === selectedId) ?? null
   useEffect(() => {
@@ -241,49 +250,93 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
         </div>
       )}
 
+      {waiting && (
+        <div className="inspector-decision-bar" role="status">
+          <span>A stage is waiting for your decision.</span>
+          <a href="#run-decision-controls">Review decision</a>
+        </div>
+      )}
+
       <section className="overview" aria-label="Run overview">
         <dl>
-          <dt>Outcome</dt>
-          <dd>{run.status.replace(/_/g, ' ')}</dd>
-          <dt>Current stage</dt>
-          <dd>{current ? STAGE_LABEL[current.stage] : live ? 'between stages' : 'finished'}</dd>
-          <dt>Elapsed</dt>
-          <dd>{elapsed >= 120 ? `${Math.round(elapsed / 60)} min` : `${elapsed}s`}</dd>
-          <dt>Policy</dt>
-          <dd>
-            v{run.policyVersion}{' '}
-            {run.snapshot ? (
-              <code>{run.snapshot.hash.slice(0, 12)}</code>
-            ) : (
-              <span className="badge warn">snapshot unavailable</span>
-            )}
-          </dd>
-          <dt>Review</dt>
-          <dd>
-            {waiting
-              ? 'waiting for a person'
-              : run.stages.some((s) => s.review)
-                ? 'decided'
-                : 'no human review needed'}
-          </dd>
-          <dt>Evidence</dt>
-          <dd>
-            {detail.events ?? 0} event(s)
-            {detail.coverage && detail.coverage.incompleteCalls.length > 0 && (
-              <span className="badge warn">{detail.coverage.incompleteCalls.length} incomplete</span>
-            )}
-          </dd>
+          <div>
+            <dt>Outcome</dt>
+            <dd>{run.status.replace(/_/g, ' ')}</dd>
+          </div>
+          <div>
+            <dt>Current stage</dt>
+            <dd>{current ? STAGE_LABEL[current.stage] : live ? 'between stages' : 'finished'}</dd>
+          </div>
+          <div>
+            <dt>Elapsed</dt>
+            <dd>{formatDuration(elapsed)}</dd>
+          </div>
+          <div>
+            <dt>Policy</dt>
+            <dd>
+              v{run.policyVersion}{' '}
+              {run.snapshot ? (
+                <code>{run.snapshot.hash.slice(0, 12)}</code>
+              ) : (
+                <span className="badge warn">snapshot unavailable</span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Review</dt>
+            <dd>
+              {waiting
+                ? 'waiting for a person'
+                : run.stages.some((s) => s.review)
+                  ? 'decided'
+                  : 'no human review needed'}
+            </dd>
+          </div>
+          <div>
+            <dt>Evidence</dt>
+            <dd>
+              {detail.events ?? 0} event(s)
+              {detail.coverage && detail.coverage.incompleteCalls.length > 0 && (
+                <span className="badge warn">{detail.coverage.incompleteCalls.length} incomplete</span>
+              )}
+            </dd>
+          </div>
         </dl>
       </section>
 
-      <RunControls
-        run={run}
-        role={role}
-        onChanged={async () => {
-          await refresh()
-          onChanged?.()
-        }}
-      />
+      <div id="run-decision-controls">
+        <RunControls
+          run={run}
+          role={role}
+          onChanged={async () => {
+            await refresh()
+            onChanged?.()
+          }}
+        />
+      </div>
+
+      <nav className="inspector-stage-rail" aria-label="Filter by stage">
+        <button
+          type="button"
+          aria-pressed={!filters.stage}
+          onClick={() => onFilters({ stage: '', attempt: '' })}
+        >
+          All stages
+        </button>
+        {run.stages.map((stage) => (
+          <button
+            key={stage.stage}
+            type="button"
+            aria-label={`Filter to ${STAGE_LABEL[stage.stage]} stage`}
+            aria-pressed={filters.stage === stage.stage}
+            onClick={() =>
+              onFilters({ stage: filters.stage === stage.stage ? '' : stage.stage, attempt: '' })
+            }
+          >
+            {STAGE_LABEL[stage.stage]} <span>{stage.status.replace(/_/g, ' ')}</span>
+          </button>
+        ))}
+      </nav>
 
       <div className="inspector-body">
         {params.get('session') && (
@@ -305,25 +358,26 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
           live={live}
           agents={agents}
         />
-        <div className="inspector-side">
-          {selected ? (
-            <EventDetails
-              event={selected}
-              related={related}
-              incomplete={selected.callId !== null && incomplete.has(selected.callId)}
-              onSelect={(eventId) => update({ event: eventId })}
-              onFilterSession={(sessionId) => update({ session: sessionId })}
-            />
-          ) : selectedId ? (
-            <p className="banner warn" role="status">
-              Event {selectedId} was not found in this run.
-            </p>
-          ) : (
-            <p className="empty">
-              Select an event to see its source, timing, policy decision and related events.
-            </p>
-          )}
-        </div>
+        {selectedId && (
+          <aside className="inspector-side" aria-label="Selected event">
+            <button type="button" className="inspector-side-close" onClick={() => update({ event: null })}>
+              Close event details
+            </button>
+            {selected ? (
+              <EventDetails
+                event={selected}
+                related={related}
+                incomplete={selected.callId !== null && incomplete.has(selected.callId)}
+                onSelect={(eventId) => update({ event: eventId })}
+                onFilterSession={(sessionId) => update({ session: sessionId })}
+              />
+            ) : selectedId ? (
+              <p className="banner warn" role="status">
+                Event {selectedId} was not found in this run.
+              </p>
+            ) : null}
+          </aside>
+        )}
       </div>
 
       <div className="page-tabs" role="tablist" aria-label="Run records">
