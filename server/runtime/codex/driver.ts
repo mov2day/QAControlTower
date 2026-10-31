@@ -1,0 +1,547 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import type { CommandRecord, LaunchContext, Usage } from '../../../src/types.js'
+import type { PluginPolicy } from '../../policy.js'
+import { decideToolCall, runAllowlistedCommand } from '../decision.js'
+import { childEnvironment } from '../env.js'
+import { createCodexCommandExecExecutor } from '../executor-codex.js'
+import type { SandboxedExecutor } from '../executor.js'
+import { describeLaunch, whichBinary } from '../launch.js'
+import type {
+  ChangedFile,
+  DeniedCall,
+  PromptRequest,
+  RuntimeDriver,
+  RuntimeSession,
+  SessionEvidence,
+  TurnResult,
+} from '../types.js'
+import { AppServerClient, spawnAppServer, type Transport } from './app-server.js'
+import { codexConfigToml, profileId, stageSandbox } from './driver-profile.js'
+import type { AskForApproval } from './protocol/v2/AskForApproval.js'
+import type { CommandExecutionRequestApprovalParams } from './protocol/v2/CommandExecutionRequestApprovalParams.js'
+import type { DynamicToolCallParams } from './protocol/v2/DynamicToolCallParams.js'
+import type { DynamicToolCallResponse } from './protocol/v2/DynamicToolCallResponse.js'
+import type { DynamicToolSpec } from './protocol/v2/DynamicToolSpec.js'
+import type { FileChangeRequestApprovalParams } from './protocol/v2/FileChangeRequestApprovalParams.js'
+import type { ItemCompletedNotification } from './protocol/v2/ItemCompletedNotification.js'
+import type { ItemStartedNotification } from './protocol/v2/ItemStartedNotification.js'
+import type { ThreadStartParams } from './protocol/v2/ThreadStartParams.js'
+import type { ThreadStartResponse } from './protocol/v2/ThreadStartResponse.js'
+import type { ThreadTokenUsageUpdatedNotification } from './protocol/v2/ThreadTokenUsageUpdatedNotification.js'
+import type { TokenUsageBreakdown } from './protocol/v2/TokenUsageBreakdown.js'
+import type { Turn } from './protocol/v2/Turn.js'
+import type { TurnCompletedNotification } from './protocol/v2/TurnCompletedNotification.js'
+import type { TurnStartParams } from './protocol/v2/TurnStartParams.js'
+import type { TurnStartResponse } from './protocol/v2/TurnStartResponse.js'
+
+/**
+ * Runs pipeline stages on `codex app-server` with the Tower as the approver (final plan 3c; evidence in
+ * adapters-scoping.md §15.1). Each stage is its own thread, and every turn carries the stage's permission
+ * profile, compiled from the signed policy: `:read-only` plus the agent's denied reads, so the sandbox refuses
+ * secrets and every file edit becomes an approval request decided per path by the shared decision core.
+ *
+ * Codex asks about a command only to run it outside the sandbox ("retry without sandbox?"); those requests
+ * are always declined, whatever the allowlist says. Execute never uses the model's own shell: Execute agents
+ * get one Tower tool, `ct_run_command`, which checks the allowlist and runs the command in a sandboxed executor,
+ * and only those results count as Execute's commands.
+ */
+
+export const RUN_COMMAND_TOOL = 'ct_run_command'
+
+/** Ask for every category, so requests reach the Tower rather than being settled by Codex. */
+export const APPROVALS: AskForApproval = {
+  granular: {
+    sandbox_approval: true,
+    rules: true,
+    skill_approval: true,
+    request_permissions: true,
+    mcp_elicitations: true,
+  },
+}
+
+export interface CodexDriverOptions {
+  /** The signed policy deployed in the repository; null means nothing was published, and nothing runs. */
+  policyFor(repositoryPath: string): Promise<PluginPolicy | null>
+  /** A Codex home the Tower owns for this repository; the driver rewrites its `config.toml`. Never `~/.codex`. */
+  codexHome(repositoryPath: string): string
+  /** Starts the app-server; defaults to `codex app-server` with an allowlisted environment. */
+  connect?(repositoryPath: string, codexHome: string): Transport
+  /** Runs Execute's commands; defaults to Codex's own sandbox through `command/exec`. */
+  executor?: SandboxedExecutor
+  /** Agents whose stage is Execute. */
+  executeAgents?: string[]
+  /** Model when the prompt names none; null lets Codex choose. */
+  model?: string | null
+  /** The installed Codex version, for launch contexts. */
+  version?: string | null
+  commandTimeoutMs?: number
+  commandOutputCap?: number
+}
+
+interface Waiter {
+  turnId: string | null
+  resolve(turn: Turn): void
+  reject(error: Error): void
+}
+
+interface Session {
+  id: string
+  repositoryPath: string
+  title: string
+  agent: string | null
+  threadId: string | null
+  turnId: string | null
+  waiter: Waiter | null
+  replies: string[]
+  announced: Map<string, string[]>
+  changed: ChangedFile[]
+  commands: CommandRecord[]
+  denied: DeniedCall[]
+  usage: TokenUsageBreakdown | null
+  usageReports: number
+  launch: LaunchContext | null
+  scratch: string | null
+}
+
+interface Server {
+  client: AppServerClient
+  ready: Promise<void>
+  policy: PluginPolicy
+  codexHome: string
+}
+
+const runCommandTool = (patterns: string[]): DynamicToolSpec => ({
+  type: 'function',
+  name: RUN_COMMAND_TOOL,
+  description:
+    'Runs one verification command in the Tower sandbox and returns its real exit code and output. This is the only way to run commands in this stage; a command outside the allowlist is refused without running.' +
+    (patterns.length ? ` Allowed commands: ${patterns.join(', ')}.` : ''),
+  inputSchema: {
+    type: 'object',
+    properties: { command: { type: 'string', description: 'The command line, without shell operators.' } },
+    required: ['command'],
+    additionalProperties: false,
+  },
+})
+
+/** Splits a command line into argv. Quotes group words; shell operators are refused, as there is no shell. */
+export function commandArgv(line: string): string[] | null {
+  if (/[;&|<>`$\\\n\r]/.test(line)) return null
+  const argv: string[] = []
+  for (const match of line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) argv.push(match[1] ?? match[2] ?? match[3])
+  return argv.length ? argv : null
+}
+
+const modelId = (model: string | null | undefined) => (model ? model.replace(/^openai\//, '') : null)
+
+function usageOf(total: TokenUsageBreakdown | null, reports: number): Usage {
+  if (!total)
+    return { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0, reportedMessages: 0 }
+  return {
+    input: total.inputTokens - total.cachedInputTokens,
+    output: total.outputTokens,
+    reasoning: total.reasoningOutputTokens,
+    cacheRead: total.cachedInputTokens,
+    cacheWrite: total.cacheWriteInputTokens,
+    // Codex reports tokens only; 0 is `Usage`'s "the runtime reported none", not a price.
+    cost: 0,
+    reportedMessages: reports,
+  }
+}
+
+export class CodexDriver implements RuntimeDriver {
+  private readonly servers = new Map<string, Server>()
+  private readonly sessions = new Map<string, Session>()
+  private readonly byThread = new Map<string, Session>()
+  private readonly executeAgents: Set<string>
+
+  constructor(private readonly options: CodexDriverOptions) {
+    this.executeAgents = new Set(options.executeAgents ?? ['executer'])
+  }
+
+  async createSession(repositoryPath: string, title: string): Promise<RuntimeSession> {
+    const id = `codex_${randomUUID()}`
+    this.sessions.set(id, {
+      id,
+      repositoryPath,
+      title,
+      agent: null,
+      threadId: null,
+      turnId: null,
+      waiter: null,
+      replies: [],
+      announced: new Map(),
+      changed: [],
+      commands: [],
+      denied: [],
+      usage: null,
+      usageReports: 0,
+      launch: null,
+      scratch: null,
+    })
+    return { id }
+  }
+
+  async prompt(repositoryPath: string, sessionId: string, request: PromptRequest): Promise<TurnResult> {
+    const session = this.session(sessionId)
+    const server = await this.server(repositoryPath)
+    if (!server.policy.agents[request.agent]) {
+      throw new Error(
+        `Agent "${request.agent}" is not part of this repository's policy; nothing was sent to Codex.`,
+      )
+    }
+    const model = modelId(request.model) ?? modelId(this.options.model)
+    if (!session.threadId || session.agent !== request.agent) {
+      await this.startThread(server, session, request.agent, model)
+    }
+    session.replies = []
+    const completed = new Promise<Turn>((resolve, reject) => {
+      session.waiter = { turnId: null, resolve, reject }
+    })
+    const params: TurnStartParams = {
+      threadId: session.threadId!,
+      input: [{ type: 'text', text: request.text, text_elements: [] }],
+      cwd: repositoryPath,
+      approvalPolicy: APPROVALS,
+      // Always the stage's own profile: an explicit profile overrides any other (adapters-scoping.md §14.7).
+      permissions: profileId(request.agent),
+      ...(model ? { model } : {}),
+    }
+    try {
+      const started = await server.client.call<TurnStartResponse>('turn/start', params)
+      session.turnId = started.turn.id
+      if (session.waiter) session.waiter.turnId = started.turn.id
+    } catch (error) {
+      session.waiter = null
+      throw error
+    }
+    const turn = await completed
+    session.turnId = null
+    if (turn.status === 'failed') throw new Error(turn.error?.message ?? 'Codex reported a failed turn.')
+    if (turn.status === 'interrupted') throw new Error('The Codex turn was interrupted.')
+    const fromTurn = turn.items.filter((item) => item.type === 'agentMessage').map((item) => item.text)
+    const replies = session.replies.length ? session.replies : fromTurn
+    return { text: replies.at(-1) ?? '' }
+  }
+
+  async collect(_repositoryPath: string, sessionId: string): Promise<SessionEvidence> {
+    const session = this.sessions.get(sessionId)
+    if (!session) return { changedFiles: [], commands: [], deniedCalls: [], usage: usageOf(null, 0) }
+    return {
+      changedFiles: [...session.changed],
+      commands: [...session.commands],
+      deniedCalls: [...session.denied],
+      usage: usageOf(session.usage, session.usageReports),
+    }
+  }
+
+  async usage(_repositoryPath: string, sessionId: string): Promise<Usage> {
+    const session = this.sessions.get(sessionId)
+    return usageOf(session?.usage ?? null, session?.usageReports ?? 0)
+  }
+
+  async abort(repositoryPath: string, sessionId: string): Promise<boolean> {
+    const session = this.sessions.get(sessionId)
+    const server = this.servers.get(repositoryPath)
+    if (!session?.threadId || !session.turnId || !server) return false
+    try {
+      await server.client.call('turn/interrupt', { threadId: session.threadId, turnId: session.turnId })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async release(repositoryPath: string): Promise<void> {
+    const server = this.servers.get(repositoryPath)
+    this.servers.delete(repositoryPath)
+    server?.client.close()
+  }
+
+  async stopAll(): Promise<void> {
+    for (const path of [...this.servers.keys()]) await this.release(path)
+  }
+
+  /** How the thread behind a session was started; null before its first prompt. */
+  launchFor(sessionId: string): LaunchContext | null {
+    return this.sessions.get(sessionId)?.launch ?? null
+  }
+
+  private session(sessionId: string): Session {
+    const session = this.sessions.get(sessionId)
+    if (!session) throw new Error(`Unknown Codex session ${sessionId}.`)
+    return session
+  }
+
+  private server(repositoryPath: string): Promise<Server> {
+    const existing = this.servers.get(repositoryPath)
+    if (existing) return existing.ready.then(() => existing)
+    return this.startServer(repositoryPath)
+  }
+
+  private async startServer(repositoryPath: string): Promise<Server> {
+    const policy = await this.options.policyFor(repositoryPath)
+    if (!policy) throw new Error('No policy is deployed in this repository, so no Codex stage can run.')
+    const codexHome = this.options.codexHome(repositoryPath)
+    mkdirSync(codexHome, { recursive: true })
+    const profiles = Object.keys(policy.agents).map((agent) => ({
+      id: profileId(agent),
+      sandbox: stageSandbox(policy, agent, repositoryPath),
+    }))
+    writeFileSync(join(codexHome, 'config.toml'), codexConfigToml(profiles))
+    const transport =
+      this.options.connect?.(repositoryPath, codexHome) ??
+      spawnAppServer({ codexHome, cwd: repositoryPath, env: childEnvironment(process.env).env })
+    const client = new AppServerClient(transport, {
+      onRequest: (method, params) => this.answer(method, params),
+      onNotification: (method, params) => this.observe(method, params),
+      onClose: (reason) => this.serverClosed(repositoryPath, reason),
+    })
+    const server: Server = { client, policy, codexHome, ready: client.initialize().then(() => undefined) }
+    this.servers.set(repositoryPath, server)
+    try {
+      await server.ready
+    } catch (error) {
+      this.servers.delete(repositoryPath)
+      throw error
+    }
+    return server
+  }
+
+  private async startThread(server: Server, session: Session, agent: string, model: string | null) {
+    const execute = this.executeAgents.has(agent)
+    const params: ThreadStartParams = {
+      cwd: session.repositoryPath,
+      approvalPolicy: APPROVALS,
+      permissions: profileId(agent),
+      ephemeral: true,
+      config: { features: { multi_agent: false } },
+      ...(model ? { model } : {}),
+      ...(execute ? { dynamicTools: [runCommandTool(server.policy.agents[agent].bash.allow)] } : {}),
+    }
+    const started = await server.client.call<ThreadStartResponse>('thread/start', params)
+    if (session.threadId) this.byThread.delete(session.threadId)
+    session.threadId = started.thread.id
+    session.agent = agent
+    this.byThread.set(started.thread.id, session)
+    session.launch = describeLaunch({
+      runtime: 'codex',
+      version: this.options.version ?? null,
+      binary: this.options.connect ? null : whichBinary('codex'),
+      launchPath: 'tower',
+      cwd: session.repositoryPath,
+      configHome: server.codexHome,
+      // The Tower passes every setting itself; the repository's own .codex/ is not what governs this thread.
+      trust: 'not-applicable',
+    })
+  }
+
+  private serverClosed(repositoryPath: string, reason: string) {
+    this.servers.delete(repositoryPath)
+    for (const session of this.sessions.values()) {
+      if (session.repositoryPath !== repositoryPath || !session.waiter) continue
+      session.waiter.reject(new Error(reason))
+      session.waiter = null
+    }
+  }
+
+  private observe(method: string, params: unknown) {
+    switch (method) {
+      case 'item/started': {
+        const { item, threadId } = params as ItemStartedNotification
+        const session = this.byThread.get(threadId)
+        if (session && item.type === 'fileChange') {
+          session.announced.set(
+            item.id,
+            item.changes.map((change) => change.path),
+          )
+        }
+        return
+      }
+      case 'item/completed': {
+        const { item, threadId } = params as ItemCompletedNotification
+        const session = this.byThread.get(threadId)
+        if (!session) return
+        if (item.type === 'agentMessage') session.replies.push(item.text)
+        if (item.type === 'commandExecution' && item.status !== 'declined') {
+          // The model's own shell never counts for Execute: its verdict comes from the Tower tool only.
+          if (!this.executeAgents.has(session.agent ?? '')) {
+            session.commands.push({
+              command: item.command,
+              exit: item.exitCode,
+              output: item.aggregatedOutput ?? '',
+            })
+          }
+        }
+        if (item.type === 'fileChange' && item.status === 'completed') {
+          for (const change of item.changes) {
+            session.changed.push({
+              file: relative(session.repositoryPath, change.path) || change.path,
+              status: change.kind.type,
+              patch: change.diff,
+            })
+          }
+        }
+        return
+      }
+      case 'thread/tokenUsage/updated': {
+        const { threadId, tokenUsage } = params as ThreadTokenUsageUpdatedNotification
+        const session = this.byThread.get(threadId)
+        if (!session) return
+        session.usage = tokenUsage.total
+        session.usageReports += 1
+        return
+      }
+      case 'turn/completed': {
+        const { threadId, turn } = params as TurnCompletedNotification
+        const session = this.byThread.get(threadId)
+        const waiter = session?.waiter
+        if (!waiter || (waiter.turnId && waiter.turnId !== turn.id)) return
+        session.waiter = null
+        waiter.resolve(turn)
+        return
+      }
+    }
+  }
+
+  private async answer(method: string, params: unknown): Promise<unknown> {
+    const threadId = (params as { threadId?: string } | null)?.threadId
+    const session = threadId ? this.byThread.get(threadId) : undefined
+    const server = session ? this.servers.get(session.repositoryPath) : undefined
+    const refuse = (tool: string, target: string, detail: string) =>
+      session?.denied.push({ tool, target, detail })
+
+    switch (method) {
+      case 'item/fileChange/requestApproval': {
+        const request = params as FileChangeRequestApprovalParams
+        if (!session || !server) return { decision: 'decline' }
+        const paths = session.announced.get(request.itemId) ?? []
+        if (!paths.length) {
+          refuse('edit', '(unknown)', 'Codex asked to change files it had not announced; declined.')
+          return { decision: 'decline' }
+        }
+        let allowed = true
+        for (const path of paths) {
+          const decision = decideToolCall(server.policy, session.agent!, session.repositoryPath, {
+            tool: 'edit',
+            target: path,
+          })
+          if (!decision.allowed) {
+            allowed = false
+            refuse(
+              'edit',
+              relative(session.repositoryPath, path) || path,
+              `${decision.ruleId}: ${decision.detail}`,
+            )
+          }
+        }
+        return { decision: allowed ? 'accept' : 'decline' }
+      }
+      case 'item/commandExecution/requestApproval': {
+        const request = params as CommandExecutionRequestApprovalParams
+        const command = request.command ?? '(unknown command)'
+        const allowlist =
+          session && server
+            ? decideToolCall(server.policy, session.agent!, session.repositoryPath, {
+                tool: 'shell',
+                target: command,
+              })
+            : null
+        refuse(
+          'shell',
+          command,
+          `SANDBOX-ESCALATION: Codex asked to run this outside the stage sandbox${request.reason ? ` (${request.reason})` : ''}; the Tower never allows that.` +
+            (allowlist
+              ? ` Allowlist alone: ${allowlist.allowed ? 'allowed' : 'refused'} (${allowlist.ruleId}).`
+              : ''),
+        )
+        return { decision: 'decline' }
+      }
+      case 'item/tool/call':
+        return this.runTool(session, server, params as DynamicToolCallParams)
+      case 'item/permissions/requestApproval':
+        refuse(
+          'permissions',
+          'additional permissions',
+          'Codex asked for more permissions; the Tower grants none.',
+        )
+        return { permissions: {}, scope: 'turn' }
+      case 'item/tool/requestUserInput':
+        return { answers: {} }
+      case 'mcpServer/elicitation/request':
+        return { action: 'decline', content: null, _meta: null }
+      case 'applyPatchApproval':
+      case 'execCommandApproval':
+        refuse(
+          method === 'applyPatchApproval' ? 'edit' : 'shell',
+          '(legacy request)',
+          'Legacy approval; declined.',
+        )
+        return { decision: 'denied' }
+      default:
+        throw new Error(`The Tower does not answer ${method}.`)
+    }
+  }
+
+  private async runTool(
+    session: Session | undefined,
+    server: Server | undefined,
+    call: DynamicToolCallParams,
+  ): Promise<DynamicToolCallResponse> {
+    const reply = (text: string, success: boolean): DynamicToolCallResponse => ({
+      contentItems: [{ type: 'inputText', text }],
+      success,
+    })
+    if (
+      !session ||
+      !server ||
+      call.tool !== RUN_COMMAND_TOOL ||
+      !this.executeAgents.has(session.agent ?? '')
+    ) {
+      return reply(`Unknown tool ${call.tool}.`, false)
+    }
+    const line = String((call.arguments as { command?: unknown } | null)?.command ?? '').trim()
+    const argv = commandArgv(line)
+    if (!argv) {
+      session.denied.push({
+        tool: 'shell',
+        target: line,
+        detail: 'SHELL-SYNTAX: run one command without shell operators.',
+      })
+      return reply(
+        'Refused: run one command without shell operators (; & | < > $ `). Nothing was run.',
+        false,
+      )
+    }
+    session.scratch ??= mkdtempSync(join(tmpdir(), 'ct-codex-execute-'))
+    const { decision, result } = await runAllowlistedCommand({
+      policy: server.policy,
+      agentId: session.agent!,
+      root: session.repositoryPath,
+      executor: this.options.executor ?? createCodexCommandExecExecutor(),
+      argv,
+      sandbox: stageSandbox(server.policy, session.agent!, session.repositoryPath, [session.scratch]),
+      env: childEnvironment(process.env, { set: { TMPDIR: session.scratch, HOME: session.scratch } }).env,
+      timeoutMs: this.options.commandTimeoutMs ?? 10 * 60_000,
+      outputCap: this.options.commandOutputCap ?? 256 * 1024,
+    })
+    if (!result) {
+      session.denied.push({ tool: 'shell', target: line, detail: `${decision.ruleId}: ${decision.detail}` })
+      return reply(`Refused by the Tower (${decision.ruleId}): ${decision.detail} Nothing was run.`, false)
+    }
+    const output = `${result.stdout}${result.stderr}`
+    session.commands.push({ command: line, exit: result.exitCode, output })
+    const status = result.timedOut ? ' (timed out)' : result.exitCode === null ? ' (did not run)' : ''
+    return reply(
+      `exit code ${result.exitCode ?? 'none'}${status}${result.truncated ? ', output truncated' : ''}\n${output.slice(-8000)}`,
+      result.exitCode === 0,
+    )
+  }
+}
+
+export function createCodexDriver(options: CodexDriverOptions): CodexDriver {
+  return new CodexDriver(options)
+}

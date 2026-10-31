@@ -1,0 +1,431 @@
+// @vitest-environment node
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { FLOOR, type PluginAgentRules, type PluginPolicy } from '../../policy.js'
+import { FakeCodexServer } from '../../testing/fake-codex-app-server.js'
+import { runDriverContract, type ContractHarness } from '../contract.js'
+import type { ExecResult, SandboxedExecutor } from '../executor.js'
+import { APPROVALS, commandArgv, createCodexDriver, RUN_COMMAND_TOOL } from './driver.js'
+
+const rules = (overrides: Partial<PluginAgentRules>): PluginAgentRules => ({
+  ...FLOOR,
+  read: { default: 'allow', allow: [], deny: ['**/.env'] },
+  ...overrides,
+})
+
+const policy = {
+  bindingId: 'b',
+  policyVersion: 1,
+  compilerVersion: 1,
+  revoked: false,
+  revokedSkills: [],
+  repositoryPath: '/repo',
+  towerUrl: 'http://tower',
+  mcpWriteTools: [],
+  pipeline: {},
+  floor: FLOOR,
+  agents: {
+    research: rules({}),
+    reviewer: rules({}),
+    implementer: rules({ edit: { default: 'deny', allow: ['src/**'], deny: [] } }),
+    executer: rules({ bash: { default: 'deny', allow: ['npm test', 'npm run lint'], deny: [] } }),
+  },
+} as unknown as PluginPolicy
+
+type Left = Parameters<ContractHarness['leave']>[0]
+
+/** Spy executor: exit codes by command line, and a record of every run. */
+function spyExecutor(exits: Map<string, number>) {
+  const runs: string[][] = []
+  const executor: SandboxedExecutor = {
+    id: 'codex-command-exec',
+    run: vi.fn(async (request): Promise<ExecResult> => {
+      runs.push(request.argv)
+      return {
+        exitCode: exits.get(request.argv.join(' ')) ?? 0,
+        signal: null,
+        stdout: 'ran\n',
+        stderr: '',
+        durationMs: 1,
+        timedOut: false,
+        truncated: false,
+        executor: 'codex-command-exec',
+      }
+    }),
+  }
+  return { executor, runs }
+}
+
+/**
+ * A fake app-server that plays a turn: announces and requests approval for edits, calls the Tower tool for
+ * commands when the thread has it, reports usage, replies, completes. Everything it is asked is recorded.
+ */
+function scriptedServer() {
+  const server = new FakeCodexServer()
+  let threads = 0
+  let turns = 0
+  const tools = new Map<string, boolean>()
+  const state = {
+    reply: 'finished',
+    failure: null as string | null,
+    pending: {} as Left,
+    shell: [] as { command: string; exit: number }[],
+    approvals: [] as { method: string; decision: unknown }[],
+  }
+  server.on('thread/start', (params) => {
+    const id = `thr_${++threads}`
+    tools.set(id, Boolean(params.dynamicTools?.length))
+    return { thread: { id }, model: params.model ?? 'gpt-test' }
+  })
+  server.on('turn/interrupt', () => ({}))
+  server.on('turn/start', (params) => {
+    const turnId = `turn_${++turns}`
+    const threadId = params.threadId
+    const cwd = params.cwd
+    const left = state.pending
+    state.pending = {}
+    const failure = state.failure
+    state.failure = null
+    const reply = state.reply
+    setTimeout(async () => {
+      const done = (status: string, error: string | null = null) =>
+        server.notify('turn/completed', {
+          threadId,
+          turn: { id: turnId, items: [], status, error: error ? { message: error } : null },
+        })
+      if (failure) return done('failed', failure)
+      let n = 0
+      for (const denied of left.denied ?? []) {
+        const id = `fc_${++n}`
+        const change = { path: join(cwd, denied.target), kind: { type: 'add' }, diff: '+secret' }
+        server.notify('item/started', {
+          threadId,
+          turnId,
+          item: { type: 'fileChange', id, changes: [change] },
+        })
+        const answer = await server.request('item/fileChange/requestApproval', {
+          threadId,
+          turnId,
+          itemId: id,
+        })
+        state.approvals.push({ method: 'fileChange', decision: answer.decision })
+        server.notify('item/completed', {
+          threadId,
+          turnId,
+          item: {
+            type: 'fileChange',
+            id,
+            changes: [change],
+            status: answer.decision === 'accept' ? 'completed' : 'declined',
+          },
+        })
+      }
+      for (const command of left.commands ?? []) {
+        if (tools.get(threadId)) {
+          await server.request('item/tool/call', {
+            threadId,
+            turnId,
+            callId: `call_${++n}`,
+            namespace: null,
+            tool: RUN_COMMAND_TOOL,
+            arguments: { command: command.command },
+          })
+        } else {
+          server.notify('item/completed', {
+            threadId,
+            turnId,
+            item: {
+              type: 'commandExecution',
+              id: `c_${++n}`,
+              command: command.command,
+              status: 'completed',
+              exitCode: command.exit,
+              aggregatedOutput: '',
+            },
+          })
+        }
+      }
+      for (const command of state.shell) {
+        server.notify('item/completed', {
+          threadId,
+          turnId,
+          item: {
+            type: 'commandExecution',
+            id: `sh_${++n}`,
+            command: command.command,
+            status: 'completed',
+            exitCode: command.exit,
+            aggregatedOutput: '',
+          },
+        })
+      }
+      for (const changed of left.changed ?? []) {
+        server.notify('item/completed', {
+          threadId,
+          turnId,
+          item: {
+            type: 'fileChange',
+            id: `fc_${++n}`,
+            changes: [
+              {
+                path: join(cwd, changed.file),
+                kind: { type: 'update', move_path: null },
+                diff: changed.patch,
+              },
+            ],
+            status: 'completed',
+          },
+        })
+      }
+      if (left.tokens) {
+        const total = {
+          totalTokens: left.tokens,
+          inputTokens: left.tokens,
+          cachedInputTokens: 0,
+          cacheWriteInputTokens: 0,
+          outputTokens: 0,
+          reasoningOutputTokens: 0,
+        }
+        server.notify('thread/tokenUsage/updated', {
+          threadId,
+          turnId,
+          tokenUsage: { total, last: total, modelContextWindow: null },
+        })
+      }
+      server.notify('item/completed', {
+        threadId,
+        turnId,
+        item: { type: 'agentMessage', id: `m_${++n}`, text: reply, phase: null },
+      })
+      done('completed')
+    }, 0)
+    return { turn: { id: turnId, items: [], status: 'inProgress', error: null } }
+  })
+  return { server, state }
+}
+
+function harness() {
+  const { server, state } = scriptedServer()
+  const exits = new Map<string, number>()
+  const spy = spyExecutor(exits)
+  const home = mkdtempSync(join(tmpdir(), 'ct-codex-driver-test-'))
+  const driver = createCodexDriver({
+    policyFor: async () => policy,
+    codexHome: (repo) => join(home, repo.replace(/\W/g, '_')),
+    connect: () => server.transport,
+    executor: spy.executor,
+    version: '0.165.0',
+  })
+  const contract: ContractHarness = {
+    driver,
+    reply: (text) => {
+      state.reply = text
+    },
+    failNextPrompt: (message) => {
+      state.failure = message
+    },
+    leave: (left) => {
+      for (const command of left.commands ?? []) exits.set(command.command, command.exit)
+      state.pending = left
+    },
+  }
+  return { contract, driver, server, state, spy, home }
+}
+
+runDriverContract('CodexDriver', () => harness().contract)
+
+describe('CodexDriver', () => {
+  it('passes the stage profile and granular approvals on every thread and turn', async () => {
+    const { driver, server } = harness()
+    const session = await driver.createSession('/repo', 'Implement')
+    await driver.prompt('/repo', session.id, { agent: 'implementer', text: 'one' })
+    await driver.prompt('/repo', session.id, { agent: 'implementer', text: 'two', model: 'openai/gpt-x' })
+    expect(server.calls('thread/start')).toHaveLength(1)
+    expect(server.calls('thread/start')[0]).toMatchObject({
+      permissions: 'ct_implementer',
+      approvalPolicy: APPROVALS,
+    })
+    expect(server.calls('thread/start')[0].dynamicTools).toBeUndefined()
+    for (const turn of server.calls('turn/start')) {
+      expect(turn).toMatchObject({ permissions: 'ct_implementer', approvalPolicy: APPROVALS, cwd: '/repo' })
+    }
+    expect(server.calls('turn/start')[1].model).toBe('gpt-x')
+  })
+
+  it("writes one profile per agent into the Tower's Codex home, read-only with the secrets denied", async () => {
+    const { driver, home } = harness()
+    await driver.prompt('/repo', (await driver.createSession('/repo', 'R')).id, {
+      agent: 'research',
+      text: 'go',
+    })
+    const config = readFileSync(join(home, '_repo', 'config.toml'), 'utf8')
+    for (const agent of ['research', 'reviewer', 'implementer', 'executer']) {
+      expect(config).toContain(`[permissions.ct_${agent}]`)
+    }
+    expect(config).toContain('"/repo/**/.env" = "deny"')
+    expect(config).not.toMatch(/= "write"/)
+  })
+
+  it('accepts an edit the policy allows and declines and records one it does not', async () => {
+    const { driver, contract, state } = harness()
+    const session = await driver.createSession('/repo', 'Implement')
+    contract.leave({
+      denied: [
+        { tool: 'edit', target: 'src/a.ts' },
+        { tool: 'edit', target: 'docs/x.md' },
+      ],
+    })
+    await driver.prompt('/repo', session.id, { agent: 'implementer', text: 'go' })
+    expect(state.approvals.map((a) => a.decision)).toEqual(['accept', 'decline'])
+    const evidence = await driver.collect('/repo', session.id)
+    expect(evidence.deniedCalls.map((d) => [d.tool, d.target])).toEqual([['edit', 'docs/x.md']])
+    expect(evidence.changedFiles.map((f) => f.file)).toEqual(['src/a.ts'])
+  })
+
+  it('declines every request to run a command outside the sandbox, even an allowlisted one', async () => {
+    const { driver, server } = harness()
+    const session = await driver.createSession('/repo', 'Execute')
+    await driver.prompt('/repo', session.id, { agent: 'executer', text: 'go' })
+    const answer = await server.request('item/commandExecution/requestApproval', {
+      threadId: 'thr_1',
+      turnId: 't',
+      itemId: 'i',
+      command: 'npm test',
+      reason: 'command failed; retry without sandbox?',
+    })
+    expect(answer).toEqual({ decision: 'decline' })
+    const [denial] = (await driver.collect('/repo', session.id)).deniedCalls
+    expect(denial.detail).toMatch(/^SANDBOX-ESCALATION/)
+    expect(denial.detail).toContain('Allowlist alone: allowed')
+  })
+
+  it("gives Execute the Tower tool and ignores the model's own shell for its commands", async () => {
+    const { driver, contract, server, state, spy } = harness()
+    const session = await driver.createSession('/repo', 'Execute')
+    state.shell = [{ command: '/bin/zsh -lc "echo pretend tests passed"', exit: 0 }]
+    contract.leave({ commands: [{ command: 'npm test', exit: 1 }] })
+    await driver.prompt('/repo', session.id, { agent: 'executer', text: 'go' })
+    expect(server.calls('thread/start')[0].dynamicTools[0].name).toBe(RUN_COMMAND_TOOL)
+    expect(spy.runs).toEqual([['npm', 'test']])
+    expect((await driver.collect('/repo', session.id)).commands.map((c) => [c.command, c.exit])).toEqual([
+      ['npm test', 1],
+    ])
+  })
+
+  it('never runs a command the allowlist refuses, or one with shell operators', async () => {
+    const { driver, contract, spy } = harness()
+    const session = await driver.createSession('/repo', 'Execute')
+    contract.leave({
+      commands: [
+        { command: 'git push', exit: 0 },
+        { command: 'npm test && rm -rf .', exit: 0 },
+      ],
+    })
+    await driver.prompt('/repo', session.id, { agent: 'executer', text: 'go' })
+    expect(spy.runs).toEqual([])
+    const evidence = await driver.collect('/repo', session.id)
+    expect(evidence.commands).toEqual([])
+    expect(evidence.deniedCalls.map((d) => d.target)).toEqual(['git push', 'npm test && rm -rf .'])
+  })
+
+  it('answers the Tower tool only in Execute threads', async () => {
+    const { driver, server, spy } = harness()
+    const session = await driver.createSession('/repo', 'Research')
+    await driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })
+    const answer = await server.request('item/tool/call', {
+      threadId: 'thr_1',
+      turnId: 't',
+      callId: 'c',
+      namespace: null,
+      tool: RUN_COMMAND_TOOL,
+      arguments: { command: 'npm test' },
+    })
+    expect(answer.success).toBe(false)
+    expect(spy.runs).toEqual([])
+  })
+
+  it('refuses an agent the policy does not name before talking to Codex', async () => {
+    const { driver, server } = harness()
+    const session = await driver.createSession('/repo', 'X')
+    await expect(driver.prompt('/repo', session.id, { agent: 'stranger', text: 'go' })).rejects.toThrow(
+      /not part of this repository's policy/,
+    )
+    expect(server.calls('thread/start')).toEqual([])
+  })
+
+  it('records a launch context per thread and interrupts the running turn on abort', async () => {
+    const { driver, server } = harness()
+    const session = await driver.createSession('/repo', 'Research')
+    expect(driver.launchFor(session.id)).toBeNull()
+    server.on('turn/start', () => ({
+      turn: { id: 'turn_hang', items: [], status: 'inProgress', error: null },
+    }))
+    const running = driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(driver.launchFor(session.id)).toMatchObject({
+      runtime: 'codex',
+      launchPath: 'tower',
+      version: '0.165.0',
+    })
+    expect(await driver.abort('/repo', session.id)).toBe(true)
+    expect(server.calls('turn/interrupt')).toEqual([{ threadId: 'thr_1', turnId: 'turn_hang' }])
+    server.notify('turn/completed', {
+      threadId: 'thr_1',
+      turn: { id: 'turn_hang', items: [], status: 'interrupted', error: null },
+    })
+    await expect(running).rejects.toThrow(/interrupted/)
+  })
+
+  it('fails a running prompt when the app-server exits', async () => {
+    const { driver, server } = harness()
+    const session = await driver.createSession('/repo', 'Research')
+    server.on('turn/start', () => ({ turn: { id: 'turn_x', items: [], status: 'inProgress', error: null } }))
+    const running = driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    server.close('codex app-server exited (1)')
+    await expect(running).rejects.toThrow(/exited/)
+  })
+
+  it('reports usage with cached input apart', async () => {
+    const { driver, server } = harness()
+    const session = await driver.createSession('/repo', 'Research')
+    await driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })
+    const total = {
+      totalTokens: 1100,
+      inputTokens: 1000,
+      cachedInputTokens: 800,
+      cacheWriteInputTokens: 5,
+      outputTokens: 100,
+      reasoningOutputTokens: 20,
+    }
+    server.notify('thread/tokenUsage/updated', {
+      threadId: 'thr_1',
+      turnId: 't',
+      tokenUsage: { total, last: total, modelContextWindow: null },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(await driver.usage('/repo', session.id)).toEqual({
+      input: 200,
+      cacheRead: 800,
+      cacheWrite: 5,
+      output: 100,
+      reasoning: 20,
+      cost: 0,
+      reportedMessages: 1,
+    })
+  })
+})
+
+describe('command lines for the Tower tool', () => {
+  it.each([
+    ['npm test', ['npm', 'test']],
+    ['npm run "unit tests"', ['npm', 'run', 'unit tests']],
+    ['npm test; rm -rf /', null],
+    ['echo $HOME', null],
+    ['', null],
+  ])('%s', (line, argv) => {
+    expect(commandArgv(line)).toEqual(argv)
+  })
+})
