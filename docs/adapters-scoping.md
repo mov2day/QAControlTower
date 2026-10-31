@@ -659,6 +659,15 @@ legitimate work this way; telling the stage to keep refused paths out of a patch
 is a phase 5 or 6 follow-up. The run also showed a read-only `rg --files` search running without approval, as
 G4 predicts.
 
+**Follow-up the same day.** The driver now tells the running turn, with `turn/steer` (added to the vendored protocol
+types), which paths of a declined patch were refused and why, and which of its paths are allowed and may be sent
+again in a separate patch; at most `MAX_DECLINE_EXPLANATIONS` (3) times per session, so a model cannot loop on it.
+Unit tests cover a mixed patch, an all-refused patch, the cap, and an accepted patch (no explanation). The live
+rerun passed **7 of 7**: Codex 0.165.0 accepted the `turn/steer` request on the active turn and the model
+acknowledged the refusal and did not retry it. In that run the model happened to send `src/a.js` and `.env.local`
+as separate patches, so the explanation carried "nothing in it was allowed"; the mixed-patch retry itself is covered
+by the unit tests only, not yet observed live.
+
 ## 16. Phase 3d done: Codex in-repo files (31 October 2026)
 
 `server/runtime/codex/` writes Codex's own files for manual sessions ([plan](superpowers/plans/2026-10-30-phase-3d-codex-files.md)):
