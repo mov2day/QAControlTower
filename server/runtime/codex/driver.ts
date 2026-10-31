@@ -19,6 +19,7 @@ import type {
   TurnResult,
 } from '../types.js'
 import { AppServerClient, spawnAppServer, type Transport } from './app-server.js'
+import { codexSignIn, towerCodexHome, type CodexSignIn } from './driver-home.js'
 import { codexConfigToml, profileId, stageSandbox } from './driver-profile.js'
 import type { AskForApproval } from './protocol/v2/AskForApproval.js'
 import type { CommandExecutionRequestApprovalParams } from './protocol/v2/CommandExecutionRequestApprovalParams.js'
@@ -65,8 +66,13 @@ export const APPROVALS: AskForApproval = {
 export interface CodexDriverOptions {
   /** The signed policy deployed in the repository; null means nothing was published, and nothing runs. */
   policyFor(repositoryPath: string): Promise<PluginPolicy | null>
-  /** A Codex home the Tower owns for this repository; the driver rewrites its `config.toml`. Never `~/.codex`. */
-  codexHome(repositoryPath: string): string
+  /**
+   * The Tower's own Codex home, signed in once by the person (`driver-home.ts`); defaults to
+   * `towerCodexHome()`. The driver rewrites its `config.toml`. Never `~/.codex`, and there is no fallback to it.
+   */
+  codexHome?: string
+  /** Readiness of that home; defaults to `codex login status` against it. Nothing runs until it is signed in. */
+  signIn?(home: string): CodexSignIn
   /** Starts the app-server; defaults to `codex app-server` with an allowlisted environment. */
   connect?(repositoryPath: string, codexHome: string): Transport
   /** Runs Execute's commands; defaults to Codex's own sandbox through `command/exec`. */
@@ -157,6 +163,8 @@ export class CodexDriver implements RuntimeDriver {
   private readonly sessions = new Map<string, Session>()
   private readonly byThread = new Map<string, Session>()
   private readonly executeAgents: Set<string>
+  /** Profiles of every repository started, so rewriting the shared config never drops a running one's. */
+  private readonly profiles = new Map<string, { id: string; sandbox: ReturnType<typeof stageSandbox> }[]>()
 
   constructor(private readonly options: CodexDriverOptions) {
     this.executeAgents = new Set(options.executeAgents ?? ['executer'])
@@ -207,7 +215,7 @@ export class CodexDriver implements RuntimeDriver {
       cwd: repositoryPath,
       approvalPolicy: APPROVALS,
       // Always the stage's own profile: an explicit profile overrides any other (adapters-scoping.md §14.7).
-      permissions: profileId(request.agent),
+      permissions: profileId(request.agent, repositoryPath),
       ...(model ? { model } : {}),
     }
     try {
@@ -285,13 +293,18 @@ export class CodexDriver implements RuntimeDriver {
   private async startServer(repositoryPath: string): Promise<Server> {
     const policy = await this.options.policyFor(repositoryPath)
     if (!policy) throw new Error('No policy is deployed in this repository, so no Codex stage can run.')
-    const codexHome = this.options.codexHome(repositoryPath)
+    const codexHome = this.options.codexHome ?? towerCodexHome()
+    const signIn = (this.options.signIn ?? codexSignIn)(codexHome)
+    if (!signIn.signedIn) throw new Error(signIn.message ?? 'Not signed in to Codex for the Tower.')
     mkdirSync(codexHome, { recursive: true })
-    const profiles = Object.keys(policy.agents).map((agent) => ({
-      id: profileId(agent),
-      sandbox: stageSandbox(policy, agent, repositoryPath),
-    }))
-    writeFileSync(join(codexHome, 'config.toml'), codexConfigToml(profiles))
+    this.profiles.set(
+      repositoryPath,
+      Object.keys(policy.agents).map((agent) => ({
+        id: profileId(agent, repositoryPath),
+        sandbox: stageSandbox(policy, agent, repositoryPath),
+      })),
+    )
+    writeFileSync(join(codexHome, 'config.toml'), codexConfigToml([...this.profiles.values()].flat()))
     const transport =
       this.options.connect?.(repositoryPath, codexHome) ??
       spawnAppServer({ codexHome, cwd: repositoryPath, env: childEnvironment(process.env).env })
@@ -316,7 +329,7 @@ export class CodexDriver implements RuntimeDriver {
     const params: ThreadStartParams = {
       cwd: session.repositoryPath,
       approvalPolicy: APPROVALS,
-      permissions: profileId(agent),
+      permissions: profileId(agent, session.repositoryPath),
       ephemeral: true,
       config: { features: { multi_agent: false } },
       ...(model ? { model } : {}),

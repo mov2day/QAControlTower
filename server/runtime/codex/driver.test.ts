@@ -7,7 +7,11 @@ import { FLOOR, type PluginAgentRules, type PluginPolicy } from '../../policy.js
 import { FakeCodexServer } from '../../testing/fake-codex-app-server.js'
 import { runDriverContract, type ContractHarness } from '../contract.js'
 import type { ExecResult, SandboxedExecutor } from '../executor.js'
+import type { CodexSignIn } from './driver-home.js'
+import { profileId } from './driver-profile.js'
 import { APPROVALS, commandArgv, createCodexDriver, RUN_COMMAND_TOOL } from './driver.js'
+
+const IMPLEMENTER = profileId('implementer', '/repo')
 
 const rules = (overrides: Partial<PluginAgentRules>): PluginAgentRules => ({
   ...FLOOR,
@@ -206,14 +210,17 @@ function scriptedServer() {
   return { server, state }
 }
 
-function harness() {
+const signedIn = (): CodexSignIn => ({ signedIn: true, message: null, command: 'codex login' })
+
+function harness(signIn: (home: string) => CodexSignIn = signedIn) {
   const { server, state } = scriptedServer()
   const exits = new Map<string, number>()
   const spy = spyExecutor(exits)
   const home = mkdtempSync(join(tmpdir(), 'ct-codex-driver-test-'))
   const driver = createCodexDriver({
     policyFor: async () => policy,
-    codexHome: (repo) => join(home, repo.replace(/\W/g, '_')),
+    codexHome: home,
+    signIn,
     connect: () => server.transport,
     executor: spy.executor,
     version: '0.165.0',
@@ -244,12 +251,12 @@ describe('CodexDriver', () => {
     await driver.prompt('/repo', session.id, { agent: 'implementer', text: 'two', model: 'openai/gpt-x' })
     expect(server.calls('thread/start')).toHaveLength(1)
     expect(server.calls('thread/start')[0]).toMatchObject({
-      permissions: 'ct_implementer',
+      permissions: IMPLEMENTER,
       approvalPolicy: APPROVALS,
     })
     expect(server.calls('thread/start')[0].dynamicTools).toBeUndefined()
     for (const turn of server.calls('turn/start')) {
-      expect(turn).toMatchObject({ permissions: 'ct_implementer', approvalPolicy: APPROVALS, cwd: '/repo' })
+      expect(turn).toMatchObject({ permissions: IMPLEMENTER, approvalPolicy: APPROVALS, cwd: '/repo' })
     }
     expect(server.calls('turn/start')[1].model).toBe('gpt-x')
   })
@@ -260,9 +267,9 @@ describe('CodexDriver', () => {
       agent: 'research',
       text: 'go',
     })
-    const config = readFileSync(join(home, '_repo', 'config.toml'), 'utf8')
+    const config = readFileSync(join(home, 'config.toml'), 'utf8')
     for (const agent of ['research', 'reviewer', 'implementer', 'executer']) {
-      expect(config).toContain(`[permissions.ct_${agent}]`)
+      expect(config).toContain(`[permissions.${profileId(agent, '/repo')}]`)
     }
     expect(config).toContain('"/repo/**/.env" = "deny"')
     expect(config).not.toMatch(/= "write"/)
@@ -344,6 +351,29 @@ describe('CodexDriver', () => {
     })
     expect(answer.success).toBe(false)
     expect(spy.runs).toEqual([])
+  })
+
+  it("keeps every repository's profiles in the one Tower Codex home", async () => {
+    const { driver, home } = harness()
+    await driver.prompt('/a', (await driver.createSession('/a', 'R')).id, { agent: 'research', text: 'go' })
+    await driver.prompt('/b', (await driver.createSession('/b', 'R')).id, { agent: 'research', text: 'go' })
+    const config = readFileSync(join(home, 'config.toml'), 'utf8')
+    expect(config).toContain(`[permissions.${profileId('research', '/a')}]`)
+    expect(config).toContain(`[permissions.${profileId('research', '/b')}]`)
+    expect(profileId('research', '/a')).not.toBe(profileId('research', '/b'))
+  })
+
+  it('runs nothing until the Tower Codex home is signed in, and says what to run', async () => {
+    const { driver, server } = harness((home) => ({
+      signedIn: false,
+      message: `Not signed in to Codex for the Tower. Run: CODEX_HOME='${home}' codex login`,
+      command: `CODEX_HOME='${home}' codex login`,
+    }))
+    const session = await driver.createSession('/repo', 'Research')
+    await expect(driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })).rejects.toThrow(
+      /Not signed in to Codex for the Tower\. Run: CODEX_HOME='.+' codex login/,
+    )
+    expect(server.received).toEqual([])
   })
 
   it('refuses an agent the policy does not name before talking to Codex', async () => {

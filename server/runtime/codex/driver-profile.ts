@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
 import type { PluginPolicy } from '../../policy.js'
 import type { StageSandbox } from '../executor.js'
@@ -22,9 +23,14 @@ export function stageSandbox(
   return { writableRoots, deniedReads: [...new Set(deniedReads)], network: false }
 }
 
-/** A profile id Codex accepts as a TOML key, stable per agent. */
-export function profileId(agentId: string): string {
-  return `ct_${agentId.replace(/[^A-Za-z0-9_]/g, '_')}`
+/**
+ * A profile id Codex accepts as a TOML key, stable per agent and, when given, per repository: one Tower Codex
+ * home serves every repository, so profiles of different repositories must not collide.
+ */
+export function profileId(agentId: string, repositoryPath?: string): string {
+  const agent = agentId.replace(/[^A-Za-z0-9_]/g, '_')
+  if (!repositoryPath) return `ct_${agent}`
+  return `ct_${createHash('sha256').update(repositoryPath).digest('hex').slice(0, 10)}_${agent}`
 }
 
 const tomlString = (value: string) => JSON.stringify(value)
