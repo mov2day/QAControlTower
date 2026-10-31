@@ -142,10 +142,20 @@ export function compileCodex(source: Binding, options: CodexCompileOptions): Cod
     ),
   )
   const denied = new Set(deny)
+  // Codex 0.165 accepts a glob only for `deny`; `read` takes an exact path or a trailing `/**`.
+  const editPatterns = [...HARD_DENY_EDIT, '.codex/**', 'AGENTS.md', ...(baseline?.denyEdit ?? [])]
+  const nested = editPatterns.filter((pattern) => pattern.replace(/\/\*\*$/, '').includes('*'))
+  if (nested.some((pattern) => !HARD_DENY_EDIT.includes(pattern))) {
+    warnings.push(
+      `Codex cannot make these paths read-only, because it takes globs only for denied reads: ${nested
+        .filter((pattern) => !HARD_DENY_EDIT.includes(pattern))
+        .join(', ')}.`,
+    )
+  }
   const readOnly = unique(
-    [...HARD_DENY_EDIT, '.codex/**', 'AGENTS.md', ...(baseline?.denyEdit ?? [])].map((pattern) =>
-      absoluteEntry(repo, pattern),
-    ),
+    editPatterns
+      .filter((pattern) => !nested.includes(pattern))
+      .map((pattern) => absoluteEntry(repo, pattern)),
   ).filter((entry) => !denied.has(entry))
 
   const settings: CodexSetting[] = []

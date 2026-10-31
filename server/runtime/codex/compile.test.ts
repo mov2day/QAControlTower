@@ -65,7 +65,8 @@ describe('compileCodex', () => {
     for (const pattern of HARD_DENY_READ) expect(entries[absoluteEntry(REPO, pattern)]).toBe('deny')
     expect(entries[`${REPO}/.codex/control-tower/secret.json`]).toBe('deny')
     expect(entries[`${REPO}/.git`]).toBe('read')
-    expect(entries[`${REPO}/**/.git/**`]).toBe('read')
+    // Codex takes globs only for deny, so nested copies are not listed.
+    expect(entries[`${REPO}/**/.git/**`]).toBeUndefined()
     expect(entries[`${REPO}/.codex`]).toBe('read')
     expect(entries[`${REPO}/.github/workflows`]).toBe('read')
     expect(entries[`${REPO}/AGENTS.md`]).toBe('read')
