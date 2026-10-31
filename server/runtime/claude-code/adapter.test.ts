@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { claudeBinding } from '../../testing/claude-binding.js'
 import { claudeBindingFor, createClaudeCodeAdapter } from './adapter.js'
 import { isFullModelId } from './models.js'
-import { installedSdk } from './sdk.js'
 
 describe('the Claude Code adapter', () => {
   it('offers full model ids only', async () => {
@@ -12,10 +11,9 @@ describe('the Claude Code adapter', () => {
     expect(models.every((model) => isFullModelId(model.id))).toBe(true)
   })
 
-  it("describes Tower-driven launches with the SDK's bundled Claude Code", async () => {
+  it("describes Tower-driven launches with the person's own claude", async () => {
     const launch = await createClaudeCodeAdapter().introspection.launchContext('/repo', 'tower')
-    expect(launch.version).toBe(installedSdk().claudeCodeVersion)
-    expect(launch.configHome).toBeNull()
+    expect(launch).toMatchObject({ runtime: 'claude-code', launchPath: 'tower' })
   })
 
   it('refuses to run a stage for a repository no binding governs', async () => {
