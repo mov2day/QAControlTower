@@ -1,7 +1,10 @@
 // @vitest-environment node
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createRuntimes } from '../registry.js'
 import { createCodexAdapter } from './adapter.js'
+import { liveCodexSkipReason, makeSandbox } from './testing.js'
 import { codexVersion } from './version.js'
 
 describe('Codex adapter', () => {
@@ -42,5 +45,31 @@ describe('codexVersion', () => {
 
   it('is null when the command is missing', async () => {
     expect(await codexVersion('.', 'no-such-codex')).toBeNull()
+  })
+})
+
+const skip = await liveCodexSkipReason()
+
+describe.skipIf(skip !== null)(`Codex introspection, live${skip ? ` (skipped: ${skip})` : ''}`, () => {
+  it('lists models without a model call, and reads trust for a manual launch', async () => {
+    const box = makeSandbox()
+    try {
+      const trusted = createCodexAdapter({ codexHome: box.trustedHome }).introspection
+      const models = await trusted.models(box.repo)
+      expect(models.length).toBeGreaterThan(0)
+      expect(models[0].provider).toBe('openai')
+      await mkdir(join(box.repo, '.codex'), { recursive: true })
+      await writeFile(join(box.repo, '.codex', 'config.toml'), 'model = "gpt-5.4"\n')
+      expect((await trusted.launchContext(box.repo, 'manual')).trust).toBe('trusted')
+      const untrusted = createCodexAdapter({ codexHome: box.untrustedHome }).introspection
+      expect(await untrusted.launchContext(box.repo, 'manual')).toMatchObject({
+        trust: 'untrusted',
+        configHome: box.untrustedHome,
+        version: '0.165.0',
+      })
+      expect(await untrusted.mcpServers(box.repo)).toEqual([])
+    } finally {
+      box.cleanup()
+    }
   })
 })
