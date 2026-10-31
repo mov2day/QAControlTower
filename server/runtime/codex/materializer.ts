@@ -209,6 +209,12 @@ export class CodexMaterializer implements RuntimeMaterializer {
         mode: 'readback',
         warnings,
         launch: snapshot.launch,
+        keys: snapshot.keys.map((key) => ({
+          key: key.key,
+          value: key.actual === null ? null : JSON.stringify(key.actual),
+          origin: key.origin,
+          status: key.status,
+        })),
       },
     }
   }

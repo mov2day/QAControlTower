@@ -2,10 +2,11 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { api } from '../api'
 import { RepositoryList } from '../components/RepositoryList'
 import { StatusStrip } from '../components/StatusStrip'
 import type { Tower } from '../hooks/useTower'
-import type { Binding, Repository } from '../types'
+import type { Binding, GuaranteeView, Repository, RuntimeView } from '../types'
 
 afterEach(cleanup)
 
@@ -40,6 +41,39 @@ describe('StatusStrip', () => {
     rerender(<StatusStrip lamps={[...lamps]} next={next} current="skills" onGo={onGo} />)
     expect(screen.queryByRole('button', { name: /Open/ })).not.toBeInTheDocument()
   })
+})
+
+const guarantee = (level: GuaranteeView['level']): GuaranteeView => ({
+  id: 'G3',
+  title: 'Tool-call interception',
+  level,
+  note: null,
+  evidence: null,
+  capped: null,
+})
+const runtimeView = (id: RuntimeView['id'], blocked = false): RuntimeView => ({
+  id,
+  adapter: true,
+  launch: null,
+  version: { status: 'tested', action: 'none', message: null },
+  guarantees: { tower: [guarantee('verified')], manual: [guarantee('configured')] },
+  limits: [],
+  readiness: blocked
+    ? [
+        {
+          id: 'login',
+          label: 'Claude login',
+          state: 'blocked',
+          detail: 'Not signed in.',
+          command: 'claude auth login',
+        },
+      ]
+    : [],
+})
+vi.spyOn(api, 'runtimes').mockResolvedValue({
+  platform: 'darwin',
+  executors: ['seatbelt'],
+  runtimes: [runtimeView('opencode'), runtimeView('claude-code', true), runtimeView('codex')],
 })
 
 describe('RepositoryList', () => {
@@ -114,7 +148,12 @@ describe('RepositoryList', () => {
     const t = tower({ openRepository })
     const { rerender } = renderList(t)
     await userEvent.click(screen.getByRole('button', { name: /alpha/ }))
-    expect(openRepository).toHaveBeenCalledWith(expect.objectContaining({ name: 'alpha' }))
+    // Nothing is created until a runtime is chosen and confirmed.
+    expect(openRepository).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog', { name: 'Govern alpha' })
+    await userEvent.click(within(dialog).getByRole('radio', { name: /Claude Code/ }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Govern with Claude Code' }))
+    expect(openRepository).toHaveBeenCalledWith(expect.objectContaining({ name: 'alpha' }), 'claude-code')
 
     // The hook reports the pending repository; the row says so and the others wait.
     rerender(

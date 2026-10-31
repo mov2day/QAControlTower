@@ -1,7 +1,8 @@
 import type { Binding, PolicyFileStatus } from '../types'
+import { RUNTIME_NAMES } from './runtimes'
 
 export type LampState = 'ok' | 'attention' | 'blocked' | 'idle'
-export type PageTab = 'overview' | 'agents' | 'gates' | 'skills' | 'checks'
+export type PageTab = 'overview' | 'agents' | 'gates' | 'skills' | 'runtime' | 'checks'
 
 export interface Lamp {
   id: 'enforcement' | 'verification' | 'signature' | 'organisation' | 'skills' | 'instructions' | 'config'
@@ -73,10 +74,14 @@ export function computeReadiness(input: ReadinessInput): { lamps: Lamp[]; next: 
   )
 
   if (deployment) {
+    const runtime = RUNTIME_NAMES[deployment.verification.launch?.runtime ?? binding.runtime ?? 'opencode']
+    // A static check is of the files the Tower wrote; only a readback is the runtime's own answer.
+    const checked =
+      deployment.verification.mode === 'static' ? 'Files checked (no readback)' : `Checked against ${runtime}`
     lamps.push(
       deployment.verification.ok
-        ? { id: 'verification', state: 'ok', label: 'Checked against OpenCode' }
-        : { id: 'verification', state: 'blocked', label: 'OpenCode check failed' },
+        ? { id: 'verification', state: 'ok', label: checked }
+        : { id: 'verification', state: 'blocked', label: `${runtime} check failed` },
     )
   }
 

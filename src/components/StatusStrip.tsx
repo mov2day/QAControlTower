@@ -5,6 +5,7 @@ const TAB_LABEL: Record<PageTab, string> = {
   agents: 'Agents',
   gates: 'Gates & budgets',
   skills: 'Skills & tools',
+  runtime: 'Runtime',
   checks: 'Checks',
 }
 

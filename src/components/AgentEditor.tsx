@@ -115,6 +115,9 @@ export function AgentEditor({
 }: Props) {
   const check = useRulesCheck(bindingId, agent, layerKey)
   const set = (patch: Partial<AgentConfig>) => onChange({ ...agent, ...patch })
+  // A model this runtime does not offer (an alias, or one kept from another runtime) stays visible, with why.
+  const foreignModel =
+    Boolean(agent.model) && models.length > 0 && !models.some((model) => model.id === agent.model)
   const setAuthority = (patch: Partial<AgentConfig['authority']>) =>
     onChange({ ...agent, authority: { ...agent.authority, ...patch } })
 
@@ -190,12 +193,21 @@ export function AgentEditor({
                 onChange={(event) => set({ model: event.target.value || null })}
               >
                 <option value="">Inherit binding default</option>
+                {foreignModel && <option value={agent.model!}>{agent.model} (not available here)</option>}
                 {models.map((model) => (
                   <option key={model.id} value={model.id}>
                     {model.id}
                   </option>
                 ))}
               </select>
+              {foreignModel && (
+                <p className="hint warn-text" role="note">
+                  {agent.model} is not one of this runtime’s models
+                  {/^(sonnet|opus|haiku|fable|inherit)$/.test(agent.model!)
+                    ? ': it is an alias, which the machine’s settings can point at another model. Pick a full model id.'
+                    : '. Pick one from the list.'}
+                </p>
+              )}
               {agent.id === 'reviewer' && (
                 <p className="hint">
                   Required when auto review is on, and must differ from every reviewed stage's model. A

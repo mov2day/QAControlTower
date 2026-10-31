@@ -10,6 +10,7 @@ import {
   type VerificationReport,
 } from '../../src/types.js'
 import { CAPABILITIES, GUARANTEES, levelOf, requirementProblems } from './capabilities.js'
+import { RUNTIME_LIMITS } from './readiness.js'
 import { versionCheck } from './versions.js'
 
 export interface RuntimeCheckContext {
@@ -78,6 +79,8 @@ export function runtimeView(
     launch,
     version: adapter ? versionCheck(id, version) : null,
     guarantees: { tower: view('tower'), manual: view('manual') },
+    limits: RUNTIME_LIMITS[id] ?? [],
+    readiness: [],
   }
 }
 

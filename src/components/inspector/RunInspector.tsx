@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { RUNTIME_NAMES } from '../../lib/runtimes'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { api } from '../../api'
 import { useRunDetail, useRunEvents } from '../../hooks/useRunInspector'
@@ -200,6 +201,13 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
           <h2>{run.task}</h2>
           <p className="meta">
             {run.id} · started by {actor ?? 'not recorded'} · {new Date(run.startedAt).toLocaleString()}
+          </p>
+          <p className="meta runtime-line">
+            {run.launch
+              ? `${RUNTIME_NAMES[run.launch.runtime]} ${run.launch.version ?? '(version unknown)'} · ${
+                  run.launch.launchPath === 'tower' ? 'Tower-driven' : 'started by a person'
+                } · ${run.launch.platform}/${run.launch.arch}`
+              : 'Runtime not recorded for this run'}
           </p>
         </div>
         <div className="row">

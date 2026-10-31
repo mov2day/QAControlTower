@@ -220,7 +220,7 @@ Acceptance: manual-session tests for order, review, scope and quarantine; a repo
 `disableAllHooks` is flagged; a session with `CLAUDE_CODE_SUBAGENT_MODEL` set is marked "reviewer
 independence not guaranteed".
 
-### 5. Runtime UI (6 to 8 days) — after 3b, 3c and 3d
+### 5. Runtime UI (6 to 8 days) — after 3b, 3c and 3d — done 31 Oct (adapters-scoping.md §19)
 
 See section 7. Every screen reads levels from `RuntimeCapabilities`; no runtime-specific wording is hard-coded
 in components.

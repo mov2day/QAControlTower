@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router'
 import type { Tower } from '../hooks/useTower'
-import type { Repository } from '../types'
+import type { Repository, RuntimeId } from '../types'
+import { GovernDialog } from './runtime/GovernDialog'
 
 const ORDER: Record<string, number> = { published: 0, draft: 1, revoked: 2 }
 
@@ -9,9 +10,12 @@ export function RepositoryList({ tower }: { tower: Tower }) {
   const navigate = useNavigate()
   const { state, repositories, repositoriesLoaded, opening } = tower
   const [query, setQuery] = useState('')
+  // Nothing is created until the person has chosen a runtime and confirmed.
+  const [choosing, setChoosing] = useState<Repository | null>(null)
 
-  const open = async (repository: Repository) => {
-    const created = await tower.openRepository(repository)
+  const open = async (repository: Repository, runtime: RuntimeId) => {
+    setChoosing(null)
+    const created = await tower.openRepository(repository, runtime)
     if (created) navigate(`/bindings/${created.id}`)
   }
 
@@ -51,11 +55,11 @@ export function RepositoryList({ tower }: { tower: Tower }) {
       ) : (
         <button
           type="button"
-          onClick={() => void open(repository)}
+          onClick={() => setChoosing(repository)}
           disabled={Boolean(opening)}
           aria-busy={opening?.path === repository.path}
           className={opening?.path === repository.path ? 'opening' : ''}
-          title="Create a governed binding for this repository"
+          title="Choose how to govern this repository"
         >
           <span className="dot none" aria-hidden="true" />
           <span className="name">{repository.name}</span>
@@ -67,6 +71,13 @@ export function RepositoryList({ tower }: { tower: Tower }) {
 
   return (
     <section className="repositories" aria-labelledby="repositories-heading">
+      {choosing && (
+        <GovernDialog
+          repository={choosing}
+          onClose={() => setChoosing(null)}
+          onConfirm={(runtime) => void open(choosing, runtime)}
+        />
+      )}
       <h2 id="repositories-heading" className="sr-only">
         Repositories
       </h2>

@@ -8,6 +8,8 @@ export const E2E_DATA_FILE = join(E2E_ROOT, 'tower.db')
 export const E2E_REPOSITORIES = join(E2E_ROOT, 'repos')
 export const E2E_REPO = join(E2E_REPOSITORIES, 'governed-shop')
 export const E2E_SKILL = 'cart-domain'
+/** A second repository, governed with Claude Code in the runtime screens test. */
+export const E2E_CLAUDE_REPO = join(E2E_REPOSITORIES, 'claude-shop')
 
 /** Rebuilds a throwaway governed repo and wipes Tower state, before the API starts. */
 export function buildFixture() {
@@ -30,6 +32,10 @@ export function buildFixture() {
   git('config', 'user.name', 'E2E')
   git('add', '-A')
   git('commit', '-qm', 'baseline')
+
+  mkdirSync(join(E2E_CLAUDE_REPO, 'src'), { recursive: true })
+  writeFileSync(join(E2E_CLAUDE_REPO, 'src', 'add.js'), 'export const add = (a, b) => a + b\n')
+  execFileSync('git', ['init', '-q'], { cwd: E2E_CLAUDE_REPO, stdio: 'ignore' })
 }
 
 export const E2E_INSPECTOR_RUN = 'run_e2e_inspector'

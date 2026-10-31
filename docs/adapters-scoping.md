@@ -820,3 +820,30 @@ Not live: the reviewer and rework loop, `/approve`, `/reject` and `/scope` (cove
 
 Levels (manual path, `capabilities.ts`): G3 and G5 **verified** on macOS for 2.1.310. G4, G7, G8, G9, G10 and G11
 **configured**. G1 not available.
+
+## 19. Phase 5 done: the runtime screens (31 October 2026)
+
+Every screen reads levels and readiness from the Tower (`GET /api/runtimes`); no runtime wording is written in
+components except the file list of a publish. Copy rule: only **Verified** is shown as "Enforced".
+
+| Id  | Built                                                                                                                                                                                                                                                                                                                                                           |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A1  | **Govern dialog** (`GovernDialog.tsx`). Clicking a repository that is not governed opens it; nothing is created until a runtime is chosen and confirmed. Each runtime shows its installed version and whether it is tested, its readiness lamps, and how many guarantees it enforces or only configures on each launch path                                     |
+| A2  | **Guarantees panel** on the new Runtime tab: G1 to G11 by Tower-driven and sessions-you-start, each a level badge, with the note and evidence (test or probe, date) under each row, required guarantees marked, and the runtime's limits as sentences (`RUNTIME_LIMITS` in `readiness.ts`)                                                                      |
+| A3  | **Readiness checks** (`runtimeReadiness`): installed, version tested; Claude login by subscription (an API-key login is blocked, with `claude auth login`); the Tower's Codex sign-in with the exact `codex login` command; Execute sandbox available; session observation. Each lamp says what to do, and "Check again" asks again                             |
+| A4  | **Codex trust card** on the Runtime tab of a Codex repository: why trust matters, the two ways to trust (accept in Codex, or the `[projects."<path>"]` entry), and "Check again" (`GET /api/bindings/:id/launch`). Decision 4 as recommended: the Tower shows the step and never writes the person's Codex configuration, so there is no consent flow to record |
+| A5  | **Effective configuration** replaces "Effective permissions": runtime-neutral, labelled as a publish-time snapshot (or as a static check of the files for Claude Code), with its launch context; per key, value and origin for Codex (`VerificationReport.keys`); and "Sessions people started", each observed (with its flags) or not inspectable              |
+| A6  | **Publish dialog**: the files written or merged for the runtime and what of the person's own is kept, required guarantees the runtime does not enforce (the Tower refuses those), and blocked readiness                                                                                                                                                         |
+| A7  | **Agents tab**: models are listed for the binding's runtime (the UI asked for OpenCode's before). A model the runtime does not offer stays visible with why; an alias is named as one                                                                                                                                                                           |
+| A8  | **Run Inspector header**: runtime, version, launch path and platform from the run's launch context                                                                                                                                                                                                                                                              |
+| A9  | **Runs page**: a runtime column and a filter by runtime                                                                                                                                                                                                                                                                                                         |
+
+Found while checking the screens live: `claude auth status` reads the person's settings `env`, which on this
+machine names a proxy token, and reported `oauth_token`. The readiness probe now asks as runs start Claude Code
+(`claude --setting-sources "" auth status`), which reports the subscription (`claude.ai`).
+
+Not done: the model that actually ran per stage and review (A8), the source of each exit code and what enforced
+each event (A8), manual-session usage per runtime on the dashboard and new audit kinds (A9), and Codex hooks
+trust (phase 7). Playwright covers A1, A2 and A6 for Claude Code; the trust card, the effective configuration and
+the guarantees copy rule are covered by component tests. Keyboard: the Govern dialog opens on the chosen runtime,
+arrows change it, Escape closes it.

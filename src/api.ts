@@ -2,6 +2,8 @@ import type { AgentRulesCheck } from './lib/rules'
 import type {
   AgentConfig,
   RuntimesResponse,
+  LaunchContext,
+  RuntimeId,
   ArtifactView,
   AuditFilter,
   FailureListResponse,
@@ -289,6 +291,9 @@ export const api = {
     }),
   cancelReinstatement: (bindingId: string) =>
     call(`/api/bindings/${bindingId}/reinstate`, { method: 'DELETE' }),
+  unresolvedEvents: (bindingId: string) =>
+    call<{ events: TraceEvent[] }>(`/api/bindings/${bindingId}/unresolved-events?limit=200`),
+  launch: (bindingId: string) => call<{ launch: LaunchContext | null }>(`/api/bindings/${bindingId}/launch`),
   policyStatus: (bindingId: string) => call<PolicyFileStatus>(`/api/bindings/${bindingId}/policy-status`),
   instructionHistory: (bindingId: string, agentId: string) =>
     call<InstructionVersion[]>(`/api/bindings/${bindingId}/instructions/${encodeURIComponent(agentId)}`),
@@ -318,17 +323,20 @@ export const api = {
   skills: (repositoryPath: string) =>
     call<SkillRef[]>(`/api/skills?repositoryPath=${encodeURIComponent(repositoryPath)}`),
   runtimes: () => call<RuntimesResponse>('/api/runtimes'),
-  models: (repositoryPath: string) =>
-    call<ProviderModel[]>(`/api/models?repositoryPath=${encodeURIComponent(repositoryPath)}`),
+  models: (repositoryPath: string, runtime: RuntimeId = 'opencode') =>
+    call<ProviderModel[]>(
+      `/api/models?repositoryPath=${encodeURIComponent(repositoryPath)}&runtime=${encodeURIComponent(runtime)}`,
+    ),
   mcp: (repositoryPath: string) =>
     call<McpServerInfo[]>(`/api/mcp?repositoryPath=${encodeURIComponent(repositoryPath)}`),
 
-  createBinding: (repository: Repository) =>
+  createBinding: (repository: Repository, runtime: RuntimeId = 'opencode') =>
     call<Binding>('/api/bindings', {
       method: 'POST',
       body: JSON.stringify({
         repositoryPath: repository.path,
         repositoryName: repository.name,
+        runtime,
       }),
     }),
   saveBinding: (id: string, patch: Partial<Binding>) =>

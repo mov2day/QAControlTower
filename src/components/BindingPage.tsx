@@ -14,7 +14,9 @@ import { PipelinePanel } from './PipelinePanel'
 import { ReviewPolicyPanel } from './ReviewPolicyPanel'
 import { SkillGovernancePanel } from './SkillGovernancePanel'
 import { AgentEditor, type AgentSection } from './AgentEditor'
-import { EffectivePermissions } from './EffectivePermissions'
+import { EffectiveConfiguration } from './runtime/EffectiveConfiguration'
+import { PublishDialog } from './runtime/PublishDialog'
+import { RuntimeTab } from './runtime/RuntimeTab'
 import { McpAccessPanel } from './McpAccessPanel'
 import { RunTimeline } from './RunTimeline'
 import { StatusStrip } from './StatusStrip'
@@ -34,6 +36,7 @@ const TABS: { id: PageTab; label: string }[] = [
   { id: 'agents', label: 'Agents' },
   { id: 'gates', label: 'Gates & budgets' },
   { id: 'skills', label: 'Skills & tools' },
+  { id: 'runtime', label: 'Runtime' },
   { id: 'checks', label: 'Checks' },
 ]
 
@@ -54,6 +57,7 @@ export function BindingPage({
   // Kept while switching agents, so comparing one setting across agents stays on the same section.
   const [agentSection, setAgentSection] = useState<AgentSection>('model')
   const [task, setTask] = useState('')
+  const [publishing, setPublishing] = useState(false)
   const taskInput = useRef<HTMLInputElement>(null)
   const [focusTask, setFocusTask] = useState(0)
   useEffect(() => {
@@ -66,10 +70,10 @@ export function BindingPage({
       .then(setSkills)
       .catch(() => setSkills([]))
     void api
-      .models(binding.repositoryPath)
+      .models(binding.repositoryPath, binding.runtime ?? 'opencode')
       .then(setModels)
       .catch(() => setModels([]))
-  }, [binding.repositoryPath])
+  }, [binding.repositoryPath, binding.runtime])
 
   const patch = (changes: Partial<Binding>) => tower.patchBinding(binding.id, changes)
 
@@ -281,7 +285,7 @@ export function BindingPage({
             type="button"
             className={canRun ? '' : 'primary'}
             disabled={busy !== null || binding.status === 'revoked'}
-            onClick={() => guard('publish', () => api.publish(binding.id))}
+            onClick={() => setPublishing(true)}
           >
             {busy === 'publish' ? 'Publishing…' : 'Publish and enforce'}
           </button>
@@ -299,6 +303,17 @@ export function BindingPage({
           )}
         </div>
       </header>
+
+      {publishing && (
+        <PublishDialog
+          binding={binding}
+          onClose={() => setPublishing(false)}
+          onConfirm={() => {
+            setPublishing(false)
+            void guard('publish', () => api.publish(binding.id))
+          }}
+        />
+      )}
 
       <StatusStrip lamps={lamps} next={next} current={tab} onGo={goTo} />
 
@@ -340,12 +355,13 @@ export function BindingPage({
             />
           </>
         )}
+        {tab === 'runtime' && <RuntimeTab binding={binding} />}
         {tab === 'checks' && (
           <>
             {deployment ? (
-              <EffectivePermissions report={deployment.verification} />
+              <EffectiveConfiguration binding={binding} report={deployment.verification} />
             ) : (
-              <p className="empty">Publish once to see what OpenCode actually resolved for each agent.</p>
+              <p className="empty">Publish once to see what the runtime resolved for each agent.</p>
             )}
             <ProbePanel binding={binding} />
           </>

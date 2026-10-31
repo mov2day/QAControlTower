@@ -348,6 +348,17 @@ export interface VerificationReport {
   warnings?: string[]
   /** The invocation this readback describes; absent on deployments before launch contexts existed. */
   launch?: LaunchContext
+  /** Per configuration key, what the runtime resolved and from which layer (Codex readback). */
+  keys?: ResolvedKey[]
+}
+
+export interface ResolvedKey {
+  key: string
+  /** As the runtime resolved it, rendered as text; null when no layer set it. */
+  value: string | null
+  /** `project`, `user`, `sessionFlags`, `mdm`…; null when none. */
+  origin: string | null
+  status: 'from-project' | 'overridden' | 'missing' | 'not-loaded'
 }
 
 export interface DeploymentResult {
@@ -587,6 +598,17 @@ export interface GuaranteeView {
   capped: string | null
 }
 
+/** One lamp of a runtime's readiness strip; `command` is what to run when it is not ready. */
+export interface ReadinessCheck {
+  id: string
+  label: string
+  state: 'ok' | 'attention' | 'blocked' | 'unknown'
+  detail: string
+  command?: string
+  /** The launch path the check matters for; absent for both. */
+  path?: LaunchPath
+}
+
 export interface RuntimeView {
   id: DescribedRuntime
   /** False for a runtime the capability table describes but no adapter runs yet. */
@@ -594,6 +616,9 @@ export interface RuntimeView {
   launch: LaunchContext | null
   version: RuntimeVersionCheck | null
   guarantees: Record<LaunchPath, GuaranteeView[]>
+  /** What can happen on this runtime, as sentences. */
+  limits: string[]
+  readiness: ReadinessCheck[]
 }
 
 /** `GET /api/runtimes`: what each runtime can back on this machine. */

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, AuthError } from '../api'
-import type { Binding, Repository, TowerState } from '../types'
+import type { Binding, Repository, RuntimeId, TowerState } from '../types'
 
 const EMPTY: TowerState = { bindings: [], runs: [], audit: [], settings: { repositoryRoots: [] } }
 
@@ -84,12 +84,12 @@ export function useTower(onSignOut: (reason?: string) => void) {
 
   /** Creates the binding and adds it to local state, so the caller can navigate straight to a full page. */
   const openRepository = useCallback(
-    async (repository: Repository): Promise<Binding | null> => {
+    async (repository: Repository, runtime: RuntimeId = 'opencode'): Promise<Binding | null> => {
       setOpening(repository)
       setBusy('open')
       setError(null)
       try {
-        const created = await api.createBinding(repository)
+        const created = await api.createBinding(repository, runtime)
         generation.current += 1
         setState((current) =>
           current.bindings.some((entry) => entry.id === created.id)

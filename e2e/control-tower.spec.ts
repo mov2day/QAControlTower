@@ -15,7 +15,23 @@ async function openRepository(page: Page) {
     .locator('.repositories')
     .getByRole('button', { name: /governed-shop/ })
     .click()
-  await expect(page.locator('.binding-header h2')).toHaveText('governed-shop')
+  // The first time, the person chooses a runtime before anything is created.
+  const govern = page.getByRole('dialog', { name: 'Govern governed-shop' })
+  const header = page.locator('.binding-header h2')
+  await expect(govern.or(header)).toBeVisible()
+  if (await govern.isVisible()) {
+    await govern.getByRole('button', { name: 'Govern with OpenCode' }).click()
+  }
+  await expect(header).toHaveText('governed-shop')
+}
+
+/** Publishing goes through a dialog that lists what will be written. */
+async function publish(page: Page) {
+  await page.locator('.header-actions').getByRole('button', { name: 'Publish and enforce' }).click()
+  await page
+    .getByRole('dialog', { name: /^Publish to / })
+    .getByRole('button', { name: /^Publish (and enforce|anyway)$/ })
+    .click()
 }
 
 const strip = (page: Page) => page.locator('.status-strip')
@@ -202,7 +218,7 @@ test('access rules say where each rule comes from, what it matches and what is r
 
 test('refuses to publish until the reviewer has its own model', async ({ page }) => {
   await openRepository(page)
-  await page.getByRole('button', { name: 'Publish and enforce' }).click()
+  await publish(page)
   await expect(page.getByRole('alert')).toContainText('Choose a model for the Reviewer agent', {
     timeout: 30_000,
   })
@@ -218,7 +234,7 @@ test('refuses to publish until the reviewer has its own model', async ({ page })
 
 test('publishes, verifies effective permissions, and writes the runtime bundle', async ({ page }) => {
   await openRepository(page)
-  await page.getByRole('button', { name: 'Publish and enforce' }).click()
+  await publish(page)
 
   await expect(strip(page)).toContainText('Published as v1', { timeout: 90_000 })
   await expect(strip(page)).toContainText('Checked against OpenCode')
@@ -348,7 +364,7 @@ test('organisation policy narrows a repository only once it is published again',
   await page.getByPlaceholder('Describe the task for the pipeline').fill('Write a test for total()')
   await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled()
 
-  await page.getByRole('button', { name: 'Publish and enforce' }).click()
+  await publish(page)
   await expect(stale).toHaveCount(0, { timeout: 90_000 })
   await expect(page.getByRole('button', { name: 'Start run' })).toBeEnabled()
 
@@ -442,7 +458,7 @@ test('reinstates a revoked binding only through request and approval, then needs
   // The repository still enforces "revoked" until it is published again.
   expect(readDeployed<{ revoked: boolean }>('control-tower.policy.json').revoked).toBe(true)
 
-  await page.getByRole('button', { name: 'Publish and enforce' }).click()
+  await publish(page)
   await expect(strip(page)).toContainText('Published as v', { timeout: 90_000 })
   expect(readDeployed<{ revoked: boolean }>('control-tower.policy.json').revoked).toBe(false)
 })
@@ -497,4 +513,35 @@ test.describe('sign-in', () => {
     await page.getByRole('button', { name: 'Sign out' }).click()
     await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
   })
+})
+
+test('governs a repository with Claude Code after choosing it, and shows what that runtime guarantees', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page
+    .locator('.repositories')
+    .getByRole('button', { name: /claude-shop/ })
+    .click()
+  const govern = page.getByRole('dialog', { name: 'Govern claude-shop' })
+  await expect(govern.getByRole('radio')).toHaveCount(3)
+  await govern.getByRole('radio', { name: /Claude Code/ }).check()
+  await govern.getByRole('button', { name: 'Govern with Claude Code' }).click()
+  await expect(page.locator('.binding-header h2')).toHaveText('claude-shop')
+
+  await goTab(page, 'Runtime')
+  const guarantees = page.getByRole('region', { name: 'What Claude Code guarantees here' })
+  await expect(guarantees.getByRole('row')).toHaveCount(12)
+  // Only a verified guarantee is called enforced; G8 is a static check, so it is configured.
+  const g8 = guarantees.getByRole('row').filter({ hasText: 'G8' })
+  await expect(g8).not.toContainText('Enforced')
+  await expect(g8).toContainText('Configured')
+  await expect(guarantees).toContainText('What can still happen')
+
+  await page.locator('.header-actions').getByRole('button', { name: 'Publish and enforce' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Publish to claude-shop' })
+  await expect(dialog).toContainText('.claude/settings.json')
+  await expect(dialog).toContainText('merged')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
 })

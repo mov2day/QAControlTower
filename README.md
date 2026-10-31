@@ -157,6 +157,15 @@ OpenCode's own agents (`build`, `plan`, ...) get a read-only floor. Gate state i
 `.opencode/control-tower/state/` (git-ignored). After upgrading the Tower, republish:
 runs refuse a deployment compiled by an older Tower.
 
+### Choosing a runtime
+
+Clicking a repository that is not governed yet asks which runtime its agents run on:
+OpenCode, Claude Code or Codex. Each shows its installed version, whether the Tower was
+tested on it, whether its sign-in is ready (your own Claude or ChatGPT subscription, never
+an API key) and what it enforces. A repository's **Runtime** tab shows the same in full:
+readiness with the command to fix each lamp, guarantees G1 to G11 for Tower-driven runs and
+for sessions you start, with their evidence, and for Codex whether the project is trusted.
+
 ### Claude Code sessions you start yourself
 
 ```bash

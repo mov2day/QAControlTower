@@ -48,6 +48,7 @@ import { probePolicy } from './probe.js'
 import { TEMPLATES, applyTemplate } from './templates.js'
 import { EMPTY_ORG_POLICY, configHash, narrowForDeploy, orgPolicyHash } from './org-policy.js'
 import { managedSettingsFor } from './runtime/claude-code/managed-settings.js'
+import { runtimeReadiness } from './runtime/readiness.js'
 import { HARD_DENY_BASH, HARD_DENY_EDIT, HARD_DENY_READ } from './catalog.js'
 import { listDirectory, safeDirectory, trackedFiles } from './repo-files.js'
 import { checkRules } from './rules.js'
@@ -649,7 +650,8 @@ const server = createServer(async (req, res) => {
                 .introspection.launchContext(homedir(), 'tower')
                 .catch(() => null)
             : null
-          return runtimeView(id, adapter, launch)
+          const view = runtimeView(id, adapter, launch)
+          return { ...view, readiness: await runtimeReadiness(view, executors) }
         }),
       )
       return send(res, 200, { platform: process.platform, executors, runtimes: views })
@@ -948,6 +950,17 @@ const server = createServer(async (req, res) => {
         bash: check('bash', HARD_DENY_BASH),
         webfetch: check('webfetch', []),
       })
+    }
+
+    // How a session a person starts in this repository would be launched now (Codex trust included).
+    const launchNow = route('GET', /^\/api\/bindings\/([^/]+)\/launch$/, url, method)
+    if (launchNow) {
+      const target = findBinding(launchNow[1])
+      const context = await runtimes
+        .forBinding(target)
+        .introspection.launchContext(target.repositoryPath, 'manual')
+        .catch(() => null)
+      return send(res, 200, { launch: context })
     }
 
     const policyStatus = route('GET', /^\/api\/bindings\/([^/]+)\/policy-status$/, url, method)
