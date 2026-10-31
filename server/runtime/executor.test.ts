@@ -1,5 +1,7 @@
 // @vitest-environment node
+import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
+import { createCodexCommandExecExecutor } from './executor-codex.js'
 import { runExecutorContract } from './executor-contract.js'
 import {
   availableExecutors,
@@ -9,6 +11,7 @@ import {
   globToRegex,
   seatbeltProfile,
 } from './executor.js'
+import { TESTED_VERSIONS } from './versions.js'
 
 const sandbox = {
   writableRoots: ['/repo/tests'],
@@ -118,4 +121,13 @@ runExecutorContract('tower-seatbelt', () =>
 )
 runExecutorContract('tower-bwrap', () =>
   process.platform === 'linux' ? offered('tower-bwrap') : Promise.resolve(null),
+)
+
+/** Codex's own sandbox, through `command/exec`; only on the pinned Codex version, which the suite was run on. */
+const codexInstalled = (() => {
+  const version = spawnSync('codex', ['--version'], { encoding: 'utf8' })
+  return version.status === 0 && version.stdout.trim().endsWith(TESTED_VERSIONS.codex.tested[0])
+})()
+runExecutorContract('codex-command-exec', async () =>
+  codexInstalled ? createCodexCommandExecExecutor() : null,
 )
