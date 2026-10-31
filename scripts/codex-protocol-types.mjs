@@ -17,6 +17,8 @@ const ROOTS = [
   'v2/TurnStartParams',
   'v2/TurnStartResponse',
   'v2/TurnInterruptParams',
+  'v2/TurnSteerParams',
+  'v2/TurnSteerResponse',
   'v2/TurnCompletedNotification',
   'v2/ItemStartedNotification',
   'v2/ItemCompletedNotification',

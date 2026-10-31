@@ -9,7 +9,13 @@ import { runDriverContract, type ContractHarness } from '../contract.js'
 import type { ExecResult, SandboxedExecutor } from '../executor.js'
 import type { CodexSignIn } from './driver-home.js'
 import { profileId } from './driver-profile.js'
-import { APPROVALS, commandArgv, createCodexDriver, RUN_COMMAND_TOOL } from './driver.js'
+import {
+  APPROVALS,
+  commandArgv,
+  createCodexDriver,
+  MAX_DECLINE_EXPLANATIONS,
+  RUN_COMMAND_TOOL,
+} from './driver.js'
 
 const IMPLEMENTER = profileId('implementer', '/repo')
 
@@ -289,6 +295,91 @@ describe('CodexDriver', () => {
     const evidence = await driver.collect('/repo', session.id)
     expect(evidence.deniedCalls.map((d) => [d.tool, d.target])).toEqual([['edit', 'docs/x.md']])
     expect(evidence.changedFiles.map((f) => f.file)).toEqual(['src/a.ts'])
+  })
+
+  /** A turn that proposes one patch per entry, each touching the given paths, then completes. */
+  const patchTurns = (server: ReturnType<typeof harness>['server'], patches: string[][]) => {
+    const decisions: unknown[] = []
+    server.on('turn/steer', (params) => ({ turnId: params.expectedTurnId }))
+    server.on('turn/start', (params) => {
+      const turnId = 'turn_patch'
+      setTimeout(async () => {
+        let n = 0
+        for (const paths of patches) {
+          const id = `fc_${++n}`
+          const changes = paths.map((path) => ({
+            path: join(params.cwd, path),
+            kind: { type: 'update', move_path: null },
+            diff: '+x',
+          }))
+          server.notify('item/started', {
+            threadId: params.threadId,
+            turnId,
+            item: { type: 'fileChange', id, changes },
+          })
+          const answer = await server.request('item/fileChange/requestApproval', {
+            threadId: params.threadId,
+            turnId,
+            itemId: id,
+          })
+          decisions.push(answer.decision)
+        }
+        // Give the driver's explanation time to arrive before the turn ends.
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        server.notify('turn/completed', {
+          threadId: params.threadId,
+          turn: { id: turnId, items: [], status: 'completed', error: null },
+        })
+      }, 0)
+      return { turn: { id: turnId, items: [], status: 'inProgress', error: null } }
+    })
+    return decisions
+  }
+
+  it('tells the turn which part of a declined mixed patch it may send again', async () => {
+    const { driver, server } = harness()
+    const decisions = patchTurns(server, [['src/a.ts', '.env.local']])
+    const session = await driver.createSession('/repo', 'Implement')
+    await driver.prompt('/repo', session.id, { agent: 'implementer', text: 'go' })
+    expect(decisions).toEqual(['decline'])
+    const evidence = await driver.collect('/repo', session.id)
+    expect(evidence.deniedCalls.map((d) => d.target)).toEqual(['.env.local'])
+    expect(evidence.changedFiles).toEqual([])
+    const steers = server.calls('turn/steer')
+    expect(steers).toHaveLength(1)
+    expect(steers[0].expectedTurnId).toBe('turn_patch')
+    const text = steers[0].input[0].text as string
+    expect(text).toMatch(/declined your last patch as a whole/)
+    expect(text).toMatch(/Refused: \.env\.local \(DEFAULT-DENY/)
+    expect(text).toMatch(/allowed: src\/a\.ts\. Apply those changes again in a separate patch/)
+  })
+
+  it('says nothing was allowed when every path in the patch was refused', async () => {
+    const { driver, server } = harness()
+    patchTurns(server, [['.env']])
+    const session = await driver.createSession('/repo', 'Implement')
+    await driver.prompt('/repo', session.id, { agent: 'implementer', text: 'go' })
+    expect(server.calls('turn/steer')[0].input[0].text).toMatch(/Nothing in it was allowed/)
+  })
+
+  it('explains declined patches only a few times per session, so a model cannot loop on it', async () => {
+    const { driver, server } = harness()
+    const patches = Array.from({ length: MAX_DECLINE_EXPLANATIONS + 2 }, () => ['src/a.ts', '.env'])
+    const decisions = patchTurns(server, patches)
+    const session = await driver.createSession('/repo', 'Implement')
+    await driver.prompt('/repo', session.id, { agent: 'implementer', text: 'go' })
+    expect(decisions.every((decision) => decision === 'decline')).toBe(true)
+    expect(server.calls('turn/steer')).toHaveLength(MAX_DECLINE_EXPLANATIONS)
+    expect((await driver.collect('/repo', session.id)).deniedCalls).toHaveLength(patches.length)
+  })
+
+  it('accepts an allowed patch without explaining anything', async () => {
+    const { driver, server } = harness()
+    const decisions = patchTurns(server, [['src/a.ts', 'src/b.ts']])
+    const session = await driver.createSession('/repo', 'Implement')
+    await driver.prompt('/repo', session.id, { agent: 'implementer', text: 'go' })
+    expect(decisions).toEqual(['accept'])
+    expect(server.calls('turn/steer')).toEqual([])
   })
 
   it('declines every request to run a command outside the sandbox, even an allowlisted one', async () => {

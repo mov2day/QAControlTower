@@ -36,6 +36,7 @@ import type { TokenUsageBreakdown } from './protocol/v2/TokenUsageBreakdown.js'
 import type { Turn } from './protocol/v2/Turn.js'
 import type { TurnCompletedNotification } from './protocol/v2/TurnCompletedNotification.js'
 import type { TurnStartParams } from './protocol/v2/TurnStartParams.js'
+import type { TurnSteerParams } from './protocol/v2/TurnSteerParams.js'
 import type { TurnStartResponse } from './protocol/v2/TurnStartResponse.js'
 
 /**
@@ -62,6 +63,13 @@ export const APPROVALS: AskForApproval = {
     mcp_elicitations: true,
   },
 }
+
+/**
+ * How many times one session is told why a patch was declined. Codex approves or declines a patch whole, so a
+ * patch that mixes an allowed path with a refused one loses the allowed part too; the stage is told which part
+ * it may send again. The cap keeps a model that keeps trying refused paths from looping on it.
+ */
+export const MAX_DECLINE_EXPLANATIONS = 3
 
 export interface CodexDriverOptions {
   /** The signed policy deployed in the repository; null means nothing was published, and nothing runs. */
@@ -108,6 +116,8 @@ interface Session {
   denied: DeniedCall[]
   usage: TokenUsageBreakdown | null
   usageReports: number
+  /** Times this session was told why a patch was declined. */
+  explained: number
   launch: LaunchContext | null
   scratch: string | null
 }
@@ -187,6 +197,7 @@ export class CodexDriver implements RuntimeDriver {
       denied: [],
       usage: null,
       usageReports: 0,
+      explained: 0,
       launch: null,
       scratch: null,
     })
@@ -352,6 +363,37 @@ export class CodexDriver implements RuntimeDriver {
     })
   }
 
+  /**
+   * Tells the running turn why its patch was declined and which of its paths it may send again on their own.
+   * Sent after the decline is answered; a turn that already ended simply misses it. Never says more than the
+   * refusal reasons the Tower recorded anyway.
+   */
+  private explainDecline(
+    server: Server,
+    session: Session,
+    refused: { path: string; reason: string }[],
+    permitted: string[],
+  ) {
+    const { threadId, turnId } = session
+    if (!threadId || !turnId || session.explained >= MAX_DECLINE_EXPLANATIONS) return
+    session.explained += 1
+    const text = [
+      'The Tower declined your last patch as a whole, so none of it was applied.',
+      `Refused: ${refused.map((entry) => `${entry.path} (${entry.reason})`).join('; ')}. Do not try these again.`,
+      permitted.length
+        ? `These paths in it are allowed: ${permitted.join(', ')}. Apply those changes again in a separate patch that leaves the refused paths out.`
+        : 'Nothing in it was allowed.',
+    ].join(' ')
+    const params: TurnSteerParams = {
+      threadId,
+      expectedTurnId: turnId,
+      input: [{ type: 'text', text, text_elements: [] }],
+    }
+    setTimeout(() => {
+      server.client.call('turn/steer', params).catch(() => undefined)
+    }, 0)
+  }
+
   private serverClosed(repositoryPath: string, reason: string) {
     this.servers.delete(repositoryPath)
     for (const session of this.sessions.values()) {
@@ -436,22 +478,23 @@ export class CodexDriver implements RuntimeDriver {
           refuse('edit', '(unknown)', 'Codex asked to change files it had not announced; declined.')
           return { decision: 'decline' }
         }
-        let allowed = true
+        const refused: { path: string; reason: string }[] = []
+        const permitted: string[] = []
         for (const path of paths) {
           const decision = decideToolCall(server.policy, session.agent!, session.repositoryPath, {
             tool: 'edit',
             target: path,
           })
-          if (!decision.allowed) {
-            allowed = false
-            refuse(
-              'edit',
-              relative(session.repositoryPath, path) || path,
-              `${decision.ruleId}: ${decision.detail}`,
-            )
+          const shown = relative(session.repositoryPath, path) || path
+          if (decision.allowed) permitted.push(shown)
+          else {
+            refused.push({ path: shown, reason: `${decision.ruleId}: ${decision.detail}` })
+            refuse('edit', shown, `${decision.ruleId}: ${decision.detail}`)
           }
         }
-        return { decision: allowed ? 'accept' : 'decline' }
+        if (refused.length === 0) return { decision: 'accept' }
+        this.explainDecline(server, session, refused, permitted)
+        return { decision: 'decline' }
       }
       case 'item/commandExecution/requestApproval': {
         const request = params as CommandExecutionRequestApprovalParams
