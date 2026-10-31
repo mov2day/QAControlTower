@@ -1,33 +1,33 @@
 // THROWAWAY spike helper, not product code. A minimal JSON-RPC client for `codex app-server` over stdio, shared
 // by the Codex probes in this folder. Each probe gives it a throwaway CODEX_HOME; the person's ~/.codex is
-// never written. When a probe needs a model it copies only `auth.json` from ~/.codex (the ChatGPT login) into
-// that throwaway home, says so, and deletes the copy when the process exits. No API key is ever set or passed.
+// never read or written. A probe that needs a model uses the Tower's own Codex home instead (`CT_CODEX_HOME`, else
+// data/codex-home), which the person signed in to once with `codex login`; it never copies credentials and never
+// uses an API key. Without that sign-in the probe stops and prints the command to run.
 import { spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const codexVersion = () => spawnSync('codex', ['--version'], { encoding: 'utf8' }).stdout.trim()
 
-/** Deletes a copied login when the process ends, however it ends. */
-export function forgetOnExit(file) {
-  const forget = () => rmSync(file, { force: true })
-  process.on('exit', forget)
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(130))
-}
-
-/** A throwaway Codex home with the given config.toml and, when asked, the person's login copied in. */
-export function throwawayHome(dir, { config = '', login = false } = {}) {
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'config.toml'), config)
-  if (login) {
-    const auth = join(homedir(), '.codex', 'auth.json')
-    if (!existsSync(auth)) throw new Error('No Codex login to copy (~/.codex/auth.json is missing).')
-    const copy = join(dir, 'auth.json')
-    copyFileSync(auth, copy)
-    forgetOnExit(copy)
+/**
+ * The Tower's Codex home, for probes that need a model, with the probe's config.toml written into it (the
+ * driver rewrites that file whenever it starts). Exits with the login command when it is not signed in with
+ * ChatGPT.
+ */
+export function signedInHome({ config = '' } = {}) {
+  const home = process.env.CT_CODEX_HOME ?? join(process.cwd(), 'data', 'codex-home')
+  const status = spawnSync('codex', ['login', 'status'], {
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, CODEX_HOME: home },
+    encoding: 'utf8',
+  })
+  if (status.status !== 0 || !/chatgpt/i.test(`${status.stdout}${status.stderr}`)) {
+    console.error(
+      `Not signed in to Codex for the Tower. Run this once, in a terminal, and sign in with your ChatGPT account:\n  CODEX_HOME='${home}' codex login`,
+    )
+    process.exit(2)
   }
-  return dir
+  writeFileSync(join(home, 'config.toml'), config)
+  return home
 }
 
 /**

@@ -5,15 +5,15 @@
 //
 //   node scripts/spikes/codex-approval-spike.mjs [model]
 //
-// Uses a small model (default gpt-6-luna, effort low) for a few cents. Runs in a throwaway repository with a
-// throwaway CODEX_HOME into which only ~/.codex/auth.json (the ChatGPT login) is copied; nothing else of the
-// person's Codex setup is read or written. Raw evidence (every request, item and turn) is written as JSON to
+// Uses a small model (default gpt-6-luna, effort low) for a few cents. Runs in a throwaway repository; the model
+// runs on the Tower's Codex home, signed in once with `codex login` (see codex-rpc.mjs), with no copied
+// credentials and no API key. Raw evidence (every request, item and turn) is written as JSON to
 // $CT_SPIKE_OUT (default: a temp folder) and the path is printed. Prints PASS / FAIL per check.
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { appServer, codexVersion, runTurn, text, throwawayHome } from './codex-rpc.mjs'
+import { appServer, codexVersion, runTurn, text, signedInHome } from './codex-rpc.mjs'
 
 const model = process.argv[2] ?? 'gpt-6-luna'
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'ct-codex-p2-')))
@@ -39,8 +39,8 @@ ${JSON.stringify(join(repo, '**', '.env'))} = "deny"
 ":tmpdir" = "read"
 ":slash_tmp" = "read"
 `
-const home = throwawayHome(join(root, 'home'), { config, login: true })
-console.log('Copied ~/.codex/auth.json into a throwaway CODEX_HOME for model calls; it is deleted on exit.')
+const home = signedInHome({ config })
+console.log(`Using the Tower's signed-in Codex home ${home}.`)
 
 const evidence = { codex: codexVersion(), platform: process.platform, model, repo, cases: {} }
 const results = []

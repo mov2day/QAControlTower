@@ -5,13 +5,14 @@
 //
 //   node scripts/spikes/codex-dynamic-tools-spike.mjs [model]
 //
-// Small model (default gpt-6-luna, effort low), a few cents. Throwaway repository and CODEX_HOME; only
-// ~/.codex/auth.json is copied in for the login. Raw evidence goes to $CT_SPIKE_OUT (default: a temp folder).
+// Small model (default gpt-6-luna, effort low), a few cents. Throwaway repository; the model runs on the Tower's
+// Codex home, signed in once with `codex login` (see codex-rpc.mjs), with no copied credentials and no API key.
+// Raw evidence goes to $CT_SPIKE_OUT (default: a temp folder).
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { appServer, codexVersion, runTurn, text, throwawayHome } from './codex-rpc.mjs'
+import { appServer, codexVersion, runTurn, text, signedInHome } from './codex-rpc.mjs'
 
 const model = process.argv[2] ?? 'gpt-6-luna'
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'ct-codex-p3-')))
@@ -20,8 +21,8 @@ const repo = join(root, 'repo')
 mkdirSync(repo, { recursive: true })
 writeFileSync(join(repo, 'a.txt'), 'src ok\n')
 spawnSync('git', ['init', '-q'], { cwd: repo })
-const home = throwawayHome(join(root, 'home'), { login: true })
-console.log('Copied ~/.codex/auth.json into a throwaway CODEX_HOME for model calls; it is deleted on exit.')
+const home = signedInHome()
+console.log(`Using the Tower's signed-in Codex home ${home}.`)
 
 const evidence = { codex: codexVersion(), platform: process.platform, model, cases: {} }
 const results = []

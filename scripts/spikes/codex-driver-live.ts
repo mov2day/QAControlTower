@@ -5,25 +5,17 @@
 //
 //   ./node_modules/.bin/tsx scripts/spikes/codex-driver-live.ts [model]
 //
-// Throwaway repository and CODEX_HOME; only ~/.codex/auth.json (the ChatGPT login, no API key) is copied in and
-// deleted on exit. Raw evidence goes to
+// Throwaway repository. The driver runs on the Tower's own Codex home (`towerCodexHome()`), which the person signs
+// in to once with `codex login`; no credentials are copied and no API key is used. Without that sign-in the script
+// stops and prints the command to run. Raw evidence goes to
 // $CT_SPIKE_OUT (default: a temp folder). Costs a few cents.
 import { spawnSync } from 'node:child_process'
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-// @ts-expect-error — plain JS spike helper.
-import { forgetOnExit } from './codex-rpc.mjs'
 import { FLOOR, type PluginAgentRules, type PluginPolicy } from '../../server/policy.js'
 import { spawnAppServer } from '../../server/runtime/codex/app-server.js'
+import { codexSignIn, towerCodexHome } from '../../server/runtime/codex/driver-home.js'
 import { createCodexDriver } from '../../server/runtime/codex/driver.js'
 import { childEnvironment } from '../../server/runtime/env.js'
 
@@ -41,11 +33,13 @@ writeFileSync(
 writeFileSync(join(repo, 'test.js'), "console.log('1 test failed: answer should be 42'); process.exit(1)\n")
 spawnSync('git', ['init', '-q'], { cwd: repo })
 
-const home = join(root, 'codex-home')
-mkdirSync(home)
-copyFileSync(join(homedir(), '.codex', 'auth.json'), join(home, 'auth.json'))
-forgetOnExit(join(home, 'auth.json'))
-console.log('Copied ~/.codex/auth.json into a throwaway CODEX_HOME for model calls; it is deleted on exit.')
+const home = towerCodexHome()
+const signIn = codexSignIn(home)
+if (!signIn.signedIn) {
+  console.error(signIn.message)
+  process.exit(2)
+}
+console.log(`Using the Tower's signed-in Codex home ${home}.`)
 
 const rules = (overrides: Partial<PluginAgentRules>): PluginAgentRules => ({
   ...FLOOR,
@@ -74,7 +68,7 @@ const version =
 const wire: string[] = []
 const driver = createCodexDriver({
   policyFor: async () => policy,
-  codexHome: () => home,
+  codexHome: home,
   model,
   version,
   // The default transport, with every protocol line kept as evidence.
