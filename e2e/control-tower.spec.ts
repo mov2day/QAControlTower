@@ -20,7 +20,19 @@ async function openRepository(page: Page) {
 
 const strip = (page: Page) => page.locator('.status-strip')
 const goTab = (page: Page, name: string) => page.getByRole('tab', { name }).click()
-const openAdmin = (page: Page) => page.locator('.admin > summary').click()
+const openAdmin = (page: Page) =>
+  page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Admin' }).click()
+/** The activity feed is a drawer; open it unless it already is. */
+async function activity(page: Page) {
+  const toggle = page.getByRole('button', { name: 'Activity', exact: true })
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+  return page.locator('.audit')
+}
+const agentSection = (page: Page, name: string) =>
+  page
+    .getByRole('tablist', { name: /settings$/ })
+    .getByRole('tab', { name })
+    .click()
 
 const editablePaths = (page: Page) => page.locator('.rules[data-kind="edit"]')
 
@@ -70,10 +82,13 @@ test('configures skills, authority and gates, and persists them', async ({ page 
   await skill.check()
   await expect(skill).toBeChecked()
 
+  await agentSection(page, 'Access rules')
   const edit = editablePaths(page)
   await edit.getByLabel('New editable paths rule').fill('tests/generated/**')
   await edit.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(edit.getByText('tests/generated/**')).toBeVisible()
+  await expect(
+    edit.locator('.rule-row .pattern').getByText('tests/generated/**', { exact: true }),
+  ).toBeVisible()
   await edit.getByRole('button', { name: 'Remove src/**' }).click()
   await expect(edit.locator('.rule-row .pattern').getByText('src/**', { exact: true })).toHaveCount(0)
 
@@ -98,13 +113,17 @@ test('configures skills, authority and gates, and persists them', async ({ page 
   await goTab(page, 'Agents')
   await page.locator('nav.tabs').getByRole('button', { name: 'Implementer', exact: true }).click()
   await expect(page.getByRole('checkbox', { name: new RegExp(E2E_SKILL) })).toBeChecked()
-  await expect(editablePaths(page).getByText('tests/generated/**')).toBeVisible()
+  await agentSection(page, 'Access rules')
+  await expect(
+    editablePaths(page).locator('.rule-row .pattern').getByText('tests/generated/**', { exact: true }),
+  ).toBeVisible()
 })
 
 test('access rules say where each rule comes from, what it matches and what is risky', async ({ page }) => {
   await openRepository(page)
   await goTab(page, 'Agents')
   await page.locator('nav.tabs').getByRole('button', { name: 'Implementer', exact: true }).click()
+  await agentSection(page, 'Access rules')
   const edit = editablePaths(page)
 
   // A plain-language summary and the Tower's own protections, which cannot be edited.
@@ -175,6 +194,7 @@ test('access rules say where each rule comes from, what it matches and what is r
   await expect(baseline.locator('.rule-row').filter({ hasText: 'migrations/**' })).toBeVisible()
   await goTab(page, 'Agents')
   await page.locator('nav.tabs').getByRole('button', { name: 'Planner', exact: true }).click()
+  await agentSection(page, 'Access rules')
   await expect(editablePaths(page).locator('.rule-group.baseline')).toContainText('migrations/**')
   await goTab(page, 'Gates & budgets')
   await page.locator('.baseline').getByRole('button', { name: 'Remove migrations/**' }).click()
@@ -207,7 +227,7 @@ test('publishes, verifies effective permissions, and writes the runtime bundle',
   const verification = page.locator('section.verification')
   await expect(verification.getByText('verified', { exact: true })).toBeVisible()
   await expect(verification.locator('details.agent-report')).toHaveCount(8)
-  await expect(page.locator('.audit').getByText('Policy v1 published to governed-shop')).toBeVisible()
+  await expect((await activity(page)).getByText('Policy v1 published to governed-shop')).toBeVisible()
 
   const config = readDeployed<{
     default_agent: string
@@ -248,6 +268,7 @@ test('versions an instruction edit as a draft and shows its diff', async ({ page
   await openRepository(page)
   await goTab(page, 'Agents')
   await page.locator('nav.tabs').getByRole('button', { name: 'Reviewer', exact: true }).click()
+  await agentSection(page, 'Instruction')
   const prompt = page.getByLabel('System instruction')
   await prompt.fill((await prompt.inputValue()) + '\nAlways cite the line number.')
 
@@ -278,7 +299,7 @@ test('revokes a single skill, republishes, and blocks reselecting it', async ({ 
 
   await expect(strip(page)).toContainText('Published as v2', { timeout: 90_000 })
   await expect(governance.getByText('revoked: Skill content failed security review')).toBeVisible()
-  await expect(page.locator('.audit').getByText(`Skill ${E2E_SKILL} revoked for governed-shop`)).toBeVisible()
+  await expect((await activity(page)).getByText(`Skill ${E2E_SKILL} revoked for governed-shop`)).toBeVisible()
   await goTab(page, 'Checks')
   await expect(page.locator('section.verification').getByText('verified', { exact: true })).toBeVisible()
 
@@ -300,7 +321,7 @@ test('revokes a single skill, republishes, and blocks reselecting it', async ({ 
   page.once('dialog', (dialog) => dialog.accept('Reviewed and re-approved by QA'))
   await governance.getByRole('button', { name: `Restore ${E2E_SKILL}` }).click()
   await expect(
-    page.locator('.audit').getByText(`Skill ${E2E_SKILL} restored for governed-shop`),
+    (await activity(page)).getByText(`Skill ${E2E_SKILL} restored for governed-shop`),
   ).toBeVisible()
   // Restoring does not re-enable anything until it is selected and published again.
   await expect(strip(page)).toContainText('Published as v2')
@@ -318,7 +339,10 @@ test('organisation policy narrows a repository only once it is published again',
   await org.getByLabel('Never editable').fill('infra/**')
   await org.getByLabel('Allowed network hosts').fill('staging.example.test')
   await org.getByRole('button', { name: 'Save organisation policy' }).click()
+  // Saved once the button has nothing left to save; then back to the repository it affects.
+  await expect(org.getByRole('button', { name: 'Save organisation policy' })).toBeDisabled()
 
+  await openRepository(page)
   const stale = strip(page).getByRole('status').filter({ hasText: 'organisation policy changed' })
   await expect(stale).toBeVisible()
   await page.getByPlaceholder('Describe the task for the pipeline').fill('Write a test for total()')
@@ -396,7 +420,7 @@ test('revokes the binding with a reason and flips the in-repo policy', async ({ 
   await expect(page.locator('.banner.warn')).toContainText('Retired by the e2e suite')
   await expect(page.getByRole('button', { name: 'Publish and enforce' })).toBeDisabled()
   await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled()
-  await expect(page.locator('.audit').getByText('Binding revoked for governed-shop')).toBeVisible()
+  await expect((await activity(page)).getByText('Binding revoked for governed-shop')).toBeVisible()
 
   expect(readDeployed<{ revoked: boolean }>('control-tower.policy.json').revoked).toBe(true)
 })
@@ -414,7 +438,7 @@ test('reinstates a revoked binding only through request and approval, then needs
   await panel.getByRole('button', { name: 'Approve reinstatement' }).click()
 
   await expect(strip(page)).toContainText('Not enforced yet')
-  await expect(page.locator('.audit').getByText('Reinstatement approved for governed-shop')).toBeVisible()
+  await expect((await activity(page)).getByText('Reinstatement approved for governed-shop')).toBeVisible()
   // The repository still enforces "revoked" until it is published again.
   expect(readDeployed<{ revoked: boolean }>('control-tower.policy.json').revoked).toBe(true)
 
@@ -468,7 +492,7 @@ test.describe('sign-in', () => {
     await page.getByLabel('API token').fill(E2E_TOKEN)
     await page.getByRole('button', { name: 'Sign in' }).click()
     await expect(page.locator('.whoami')).toContainText('admin')
-    await expect(page.locator('.audit .integrity')).toContainText('Log verified')
+    await expect((await activity(page)).locator('.integrity')).toContainText('Log verified')
 
     await page.getByRole('button', { name: 'Sign out' }).click()
     await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()

@@ -1,12 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import type { Tower } from '../hooks/useTower'
-import type { Principal } from '../types'
-import { AccessPanel } from './AccessPanel'
 import { AuditIntegrity } from './AuditIntegrity'
-import { EmergencyPanel } from './EmergencyPanel'
-import { OrgPolicyPanel } from './OrgPolicyPanel'
-import { WebhooksPanel } from './WebhooksPanel'
 
 const KIND_LABEL: Record<string, string> = {
   deny: 'Blocked',
@@ -19,25 +14,42 @@ const KIND_LABEL: Record<string, string> = {
   budget: 'Budget',
 }
 
-export function AuditFeed({ tower, me }: { tower: Tower; me: Principal }) {
+/** The latest audit events, in a drawer the person opens beside whatever they are working on. */
+export function AuditFeed({
+  tower,
+  onClose,
+  focusOnOpen = false,
+}: {
+  tower: Tower
+  onClose: () => void
+  /** Move focus into the drawer; true when the person just opened it, not when it was left open. */
+  focusOnOpen?: boolean
+}) {
   const { audit, auditTotal } = tower.state
   const [onlyImportant, setOnlyImportant] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    if (focusOnOpen) heading.current?.focus()
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose, focusOnOpen])
   const shown = audit.filter(
     (entry) => !onlyImportant || ['deny', 'alert', 'revocation', 'review', 'error'].includes(entry.kind),
   )
 
   return (
-    <aside className="audit">
-      <details className="admin">
-        <summary>Admin tools</summary>
-        <OrgPolicyPanel me={me} tower={tower} />
-        <AccessPanel me={me} />
-        {me.role === 'admin' && <WebhooksPanel />}
-        {me.role === 'admin' && <EmergencyPanel tower={tower} />}
-      </details>
-
+    <aside className="audit drawer" id="activity" aria-labelledby="activity-heading">
       <header className="audit-head">
-        <h2>Activity</h2>
+        <h2 id="activity-heading" ref={heading} tabIndex={-1}>
+          Activity
+        </h2>
+        <button type="button" className="quiet" aria-label="Close activity" onClick={onClose}>
+          Close
+        </button>
         <label className="inline">
           <input
             type="checkbox"

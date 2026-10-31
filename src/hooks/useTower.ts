@@ -9,15 +9,22 @@ export function useTower(onSignOut: (reason?: string) => void) {
   const [state, setState] = useState<TowerState>(EMPTY)
   const [repositories, setRepositories] = useState<Repository[]>([])
   const [repositoriesLoaded, setRepositoriesLoaded] = useState(false)
+  const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
+  // The repository whose binding is being created, so the click shows at once instead of after the request.
+  const [opening, setOpening] = useState<Repository | null>(null)
   const [error, setError] = useState<string | null>(null)
   const saves = useRef<Promise<unknown>>(Promise.resolve())
   const pendingSaves = useRef(0)
+  // Bumped when a binding is added locally, so a poll that started before it cannot drop it again.
+  const generation = useRef(0)
 
   const refresh = useCallback(async () => {
     try {
+      const started = generation.current
       const next = await api.state()
-      if (pendingSaves.current === 0) setState(next)
+      if (pendingSaves.current === 0 && started === generation.current) setState(next)
+      setLoaded(true)
     } catch (caught) {
       if (caught instanceof AuthError) return onSignOut('Your token is no longer valid. Sign in again.')
       setError(caught instanceof Error ? caught.message : 'Cannot reach the Control Tower API.')
@@ -75,7 +82,46 @@ export function useTower(onSignOut: (reason?: string) => void) {
     [guard],
   )
 
-  return { state, repositories, repositoriesLoaded, busy, error, guard, patchBinding, refresh }
+  /** Creates the binding and adds it to local state, so the caller can navigate straight to a full page. */
+  const openRepository = useCallback(
+    async (repository: Repository): Promise<Binding | null> => {
+      setOpening(repository)
+      setBusy('open')
+      setError(null)
+      try {
+        const created = await api.createBinding(repository)
+        generation.current += 1
+        setState((current) =>
+          current.bindings.some((entry) => entry.id === created.id)
+            ? current
+            : { ...current, bindings: [...current.bindings, created] },
+        )
+        return created
+      } catch (caught) {
+        if (caught instanceof AuthError) onSignOut('Your token is no longer valid. Sign in again.')
+        else setError(caught instanceof Error ? caught.message : 'Request failed.')
+        return null
+      } finally {
+        setOpening(null)
+        setBusy(null)
+      }
+    },
+    [onSignOut],
+  )
+
+  return {
+    state,
+    loaded,
+    repositories,
+    repositoriesLoaded,
+    busy,
+    error,
+    opening,
+    guard,
+    openRepository,
+    patchBinding,
+    refresh,
+  }
 }
 
 export type Tower = ReturnType<typeof useTower>

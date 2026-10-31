@@ -64,7 +64,7 @@ assertion and the run escalates for QA review regardless of the gate setting. Ch
 - **Revoke the binding**: the signed policy in the repository flips to _revoked_; the plugin denies the next
   tool call and active runs are cancelled.
 - **Stop active runs**: _Stop run_ on a run.
-- **Emergency deny** (admin, sidebar): every run stops and every governed repository refuses every tool
+- **Emergency deny** (Admin page): every run stops and every governed repository refuses every tool
   until it is lifted with a reason. The flag is signed into each repository's policy and never expires.
 - **Reinstate**: an owner requests, a _different_ admin approves (a sole admin may approve their own, and
   the audit trail says so). The binding returns to draft and must be published and verified again.
