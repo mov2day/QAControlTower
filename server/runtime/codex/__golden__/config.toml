@@ -1,0 +1,73 @@
+# Keys listed in .codex/control-tower/managed.json are set by the Control Tower and restored on every
+# publish. Everything else here is yours.
+model = "gpt-5.4"
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+web_search = "disabled"
+default_permissions = "control_tower"
+
+[features]
+multi_agent = false
+
+[sandbox_workspace_write]
+network_access = false
+writable_roots = []
+
+[permissions.control_tower]
+extends = ":workspace"
+
+[permissions.control_tower.filesystem]
+"/work/demo/*.env" = "deny"
+"/work/demo/**/.env" = "deny"
+"/work/demo/*.env.*" = "deny"
+"/work/demo/**/.env.*" = "deny"
+"/work/demo/*.pem" = "deny"
+"/work/demo/**/*.pem" = "deny"
+"/work/demo/*.key" = "deny"
+"/work/demo/**/*.key" = "deny"
+"/work/demo/id_rsa*" = "deny"
+"/work/demo/**/id_rsa*" = "deny"
+"/work/demo/.opencode/control-tower/secret.json" = "deny"
+"/work/demo/**/.opencode/control-tower/secret.json" = "deny"
+"/work/demo/.codex/control-tower/secret.json" = "deny"
+"/work/demo/**/.codex/control-tower/secret.json" = "deny"
+"/work/demo/.opencode" = "read"
+"/work/demo/.git" = "read"
+"/work/demo/.github/workflows" = "read"
+"/work/demo/.codex" = "read"
+"/work/demo/AGENTS.md" = "read"
+
+[mcp_servers.docs]
+enabled = false
+
+[agents.orchestrator]
+description = "Default agent: routes a request through the governed pipeline to completion."
+config_file = "agents/orchestrator.toml"
+
+[agents.research]
+description = "Read-only investigation of the codebase to gather facts before planning."
+config_file = "agents/research.toml"
+
+[agents.planner]
+description = "Turns research findings into an explicit, reviewable implementation plan."
+config_file = "agents/planner.toml"
+
+[agents.implementer]
+description = "Applies the approved plan by editing only the paths the policy allows."
+config_file = "agents/implementer.toml"
+
+[agents.executer]
+description = "Runs only the allowlisted verification commands and reports results."
+config_file = "agents/executer.toml"
+
+[agents.verifier]
+description = "Read-only audit of the diff and evidence against the approved plan."
+config_file = "agents/verifier.toml"
+
+[agents.reviewer]
+description = "Independent automated gate: audits each stage on a different model."
+config_file = "agents/reviewer.toml"
+
+[agents.web-reader]
+description = "Quarantined subagent: the only agent that fetches web content. Returns sanitized, structured facts."
+config_file = "agents/web-reader.toml"

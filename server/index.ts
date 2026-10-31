@@ -55,6 +55,7 @@ import { traceBatch, MAX_BATCH_EVENTS } from './trace-events.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
 import { InstancePool } from './opencode-server.js'
 import { createClaudeCodeAdapter } from './runtime/claude-code/adapter.js'
+import { createCodexAdapter } from './runtime/codex/adapter.js'
 import { createOpenCodeAdapter } from './runtime/opencode.js'
 import { availableExecutors } from './runtime/executor.js'
 import { createRuntimes, runtimeOf } from './runtime/registry.js'
@@ -199,7 +200,11 @@ const kit =
         roots: csvPaths(process.env.CT_EVIDENCE_ROOTS),
       }
     : null
-const runtimes = createRuntimes([createOpenCodeAdapter(pool), createClaudeCodeAdapter()])
+const runtimes = createRuntimes([
+  createOpenCodeAdapter(pool),
+  createClaudeCodeAdapter(),
+  createCodexAdapter(),
+])
 const orchestrator = new Orchestrator(store, runtimes, inspector)
 
 const readRaw = (req: IncomingMessage, limit = 5_000_000) =>

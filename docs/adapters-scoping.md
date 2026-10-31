@@ -537,3 +537,34 @@ required-guarantee checks into the verification report (`runtime-checks.ts`), so
 existing "verification must pass" rule; run start re-checks the version for runtimes that refuse untested ones.
 `GET /api/runtimes` serves the levels, versions and executors for the UI. Nothing changes for a binding that
 requires no guarantee. Next: 3b, 3c and 3d.
+
+## 16. Phase 3d done: Codex in-repo files (31 October 2026)
+
+`server/runtime/codex/` writes Codex's own files for manual sessions ([plan](superpowers/plans/2026-10-30-phase-3d-codex-files.md)):
+`.codex/config.toml` with one session-wide policy (model, `approval_policy = "on-request"`, sandbox mode, network
+off, `web_search = "disabled"`, `features.multi_agent = false`, MCP servers off unless granted, and a
+`[permissions.control_tower]` profile made the default, which denies every hard-denied read and the Tower's secret
+and keeps `.git`, `.codex`, `AGENTS.md` and CI workflows read-only), inert `.codex/agents/*.toml` for phase 7,
+skills in `.codex/skills/`, an `AGENTS.md` section between markers, and the signed policy. A small TOML editor
+merges into the person's own `config.toml` line by line (their keys, comments and order survive; an unreadable
+file or a Tower key under an inline value is refused before anything is written); a manifest records each Tower
+key's value hash, so a republish restores edited Tower keys, removes ones no longer wanted, and says so. Revoking
+also rewrites the keys read-only, because a Codex session does not read the signed policy until hooks exist.
+
+Publishing reads back with `config/read` (`cwd`, `includeLayers`) and stores a **publish-time snapshot** in
+`.codex/control-tower/state/snapshot.json`: per Tower key, value, origin layer and layer hash, with the manual
+launch context and trust state. Untrusted (project layer disabled) gives "Not enforced: project not trusted in
+Codex" and no key passes; trusted, a key from any other layer is a problem. The Tower only reads the person's
+Codex home, though `codex app-server` itself keeps state files there as any Codex session does.
+
+Evidence (Codex 0.165.0, macOS, throwaway `CODEX_HOME`, no model): `readback.live.test.ts` (untrusted and
+trusted against a `danger-full-access` user layer) and `materializer.live.test.ts` (with the project trusted,
+`command/exec` with no caller sandbox: write outside refused, network refused, `.env` refused also through a copy,
+`.git`/`.codex`/`AGENTS.md` read-only, source readable). Found on the way: `read` entries accept only an exact
+path or a trailing `/**` (globs only for `deny`), so nested `.git` folders are not read-only; temporary folders
+stay writable under `:workspace`.
+
+Levels: Codex manual G1 and G8 **configured**; G2, G3, G5, G7, G9 (not inspectable until phase 7) and G10 not
+available. P6 (the CLI TUI, `codex exec`, the app and the IDE extension) needs a person:
+`./node_modules/.bin/tsx scripts/spikes/codex-frontends-checklist.ts`. The snapshot reaches the API and UI in
+phase 5 (A5); `GET /api/runtimes` already lists Codex with its adapter.

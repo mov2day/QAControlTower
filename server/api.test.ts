@@ -203,7 +203,7 @@ describe('API security', () => {
     expect(body.runtimes.map((runtime) => [runtime.id, runtime.adapter])).toEqual([
       ['opencode', true],
       ['claude-code', true],
-      ['codex', false],
+      ['codex', true],
     ])
     for (const runtime of body.runtimes) expect(runtime.guarantees.tower).toHaveLength(11)
     if (body.platform === 'darwin') expect(body.executors).toContain('tower-seatbelt')
