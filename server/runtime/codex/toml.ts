@@ -275,7 +275,7 @@ export function parseToml(text: string): { data: TomlTable; statements: Statemen
         continue
       }
       if (!isTable(existing) || frozen.has(keyOf(here))) fail(`"${here.join('.')}" is already a value.`)
-      cursor = existing
+      cursor = existing as TomlTable
     }
     return cursor
   }
