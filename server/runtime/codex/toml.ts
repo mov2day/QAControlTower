@@ -390,10 +390,28 @@ export function editToml(text: string, edit: TomlEdit): string {
       for (let line = statement.start; line < until; line++) drop.add(line)
     }
   })
-  let result = lines.filter((_, index) => !drop.has(index)).join('\n')
+  let result = dropEmptyHeaders(lines.filter((_, index) => !drop.has(index)).join('\n'), edit.remove)
   for (const { path, value } of edit.set) result = insert(result, path, value)
   parseToml(result)
   return result
+}
+
+/** Headers a removal left with nothing in them, on the way to a removed key, go too. */
+function dropEmptyHeaders(text: string, removed: string[][]): string {
+  for (;;) {
+    const { statements } = parseToml(text)
+    const lines = text.split('\n')
+    const empty = statements.find(
+      (statement, index) =>
+        statement.kind === 'header' &&
+        statements[index + 1]?.kind !== 'pair' &&
+        removed.some((target) => startsWith(target, statement.path)),
+    )
+    if (!empty) return text
+    let end = empty.end + 1
+    while (end < lines.length && lines[end].trim() === '') end++
+    text = [...lines.slice(0, empty.start), ...lines.slice(end)].join('\n')
+  }
 }
 
 function insert(text: string, path: string[], value: TomlValue): string {
