@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { towerCodexHome } from './driver-home.js'
 
 const run = promisify(execFile)
 
@@ -10,7 +11,11 @@ export async function codexVersion(
   args: string[] = ['--version'],
 ): Promise<string | null> {
   try {
-    const { stdout } = await run(command, args, { cwd, timeout: 15_000 })
+    const { stdout } = await run(command, args, {
+      cwd,
+      timeout: 15_000,
+      env: { ...process.env, CODEX_HOME: towerCodexHome() },
+    })
     return /\d+\.\d+\.\d+/.exec(stdout)?.[0] ?? null
   } catch {
     return null

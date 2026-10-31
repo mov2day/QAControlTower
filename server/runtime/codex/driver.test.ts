@@ -250,6 +250,44 @@ function harness(signIn: (home: string) => CodexSignIn = signedIn) {
 runDriverContract('CodexDriver', () => harness().contract)
 
 describe('CodexDriver', () => {
+  it('streams observed command and completed edit activity before the turn finishes, without treating denials as edits', async () => {
+    const { driver, contract } = harness()
+    const session = await driver.createSession('/repo', 'Implement')
+    contract.leave({
+      commands: [{ command: 'npm test', exit: 0 }],
+      changed: [{ file: 'src/a.ts', patch: '+ok' }],
+      denied: [{ tool: 'edit', target: '.env' }],
+    })
+    const events: string[] = []
+    let finished = false
+    await driver.prompt('/repo', session.id, {
+      agent: 'implementer',
+      text: 'go',
+      onToolEvent: (event) => {
+        expect(finished).toBe(false)
+        events.push(`${event.tool}:${event.target}:${event.status}`)
+      },
+    })
+    finished = true
+    expect(events).toContain('bash:npm test:completed')
+    expect(events).toContain('edit:src/a.ts:completed')
+    expect(events.some((event) => event.includes('.env'))).toBe(false)
+  })
+
+  it('streams the Tower executor result for an allowed Execute command', async () => {
+    const { driver, contract } = harness()
+    const session = await driver.createSession('/repo', 'Execute')
+    contract.leave({ commands: [{ command: 'npm test', exit: 0 }] })
+    const onToolEvent = vi.fn()
+    await driver.prompt('/repo', session.id, { agent: 'executer', text: 'go', onToolEvent })
+    expect(onToolEvent).toHaveBeenCalledWith({
+      tool: 'bash',
+      target: 'npm test',
+      status: 'completed',
+      exitCode: 0,
+    })
+  })
+
   it('passes the stage profile and granular approvals on every thread and turn', async () => {
     const { driver, server } = harness()
     const session = await driver.createSession('/repo', 'Implement')

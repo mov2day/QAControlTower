@@ -786,6 +786,39 @@ pre.diff {
   margin-top: 16px;
 }
 
+.dashboard .panel-head {
+  align-items: start;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+}
+
+.dashboard .panel-head p,
+.attention-list span {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+}
+
+.attention-list {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+}
+
+.attention-list li {
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 0;
+}
+
+.attention-list a {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
 .tiles {
   display: grid;
   gap: 8px;

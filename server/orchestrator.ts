@@ -744,6 +744,20 @@ export class Orchestrator {
           agent: stageRun.agentId,
           text: context.prompt,
           model: agent?.model ?? binding.defaultModel,
+          onToolEvent: (event) =>
+            this.trace({
+              category: 'tool',
+              status: event.status,
+              tool: event.tool,
+              target: event.target,
+              exitCode: event.exitCode,
+              summary: `${event.tool} ${event.status}`,
+              bindingId: binding.id,
+              runId,
+              attemptId,
+              sessionId: session.id,
+              agentId: stageRun.agentId,
+            }),
         })
         output = reply.text
       } finally {

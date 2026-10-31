@@ -194,8 +194,11 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
                 path="*"
                 element={
                   <>
-                    <p className="empty">Select a repository to configure its governed agents.</p>
-                    <Dashboard />
+                    <Dashboard
+                      runs={tower.state.runs}
+                      bindings={tower.state.bindings}
+                      loaded={tower.loaded}
+                    />
                   </>
                 }
               />

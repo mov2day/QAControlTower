@@ -1,7 +1,11 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Dashboard } from '../components/Dashboard'
-import type { Metrics } from '../types'
+import type { Binding, Metrics, Run } from '../types'
+
+const runtimeState = vi.hoisted(() => ({ data: null as unknown }))
+vi.mock('../hooks/useRuntimes', () => ({ useRuntimes: () => runtimeState }))
 
 const metrics = (overrides: Partial<Metrics> = {}): Metrics => ({
   windowDays: 30,
@@ -44,12 +48,112 @@ const serve = (body: Metrics) =>
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  runtimeState.data = null
 })
 
 describe('Dashboard', () => {
+  it('links waiting runs and unpublished repositories to the right records', () => {
+    serve(metrics())
+    const run = {
+      id: 'run-1',
+      task: 'Review checkout',
+      repositoryName: 'shop',
+      status: 'awaiting_review',
+    } as Run
+    const binding = {
+      id: 'binding-1',
+      repositoryName: 'new-repo',
+      publishedAt: null,
+      status: 'draft',
+    } as Binding
+    render(
+      <MemoryRouter>
+        <Dashboard runs={[run]} bindings={[binding]} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('link', { name: 'Review checkout' })).toHaveAttribute('href', '/runs/run-1')
+    expect(screen.getByRole('link', { name: 'new-repo' })).toHaveAttribute('href', '/bindings/binding-1')
+  })
+
+  it('identifies an untrusted Codex project as a publish-time observation', () => {
+    serve(metrics())
+    const binding = {
+      id: 'codex-binding',
+      repositoryName: 'codex-project',
+      status: 'published',
+      publishedAt: '2026-10-31',
+      lastDeployment: { verification: { launch: { trust: 'untrusted' } } },
+    } as Binding
+    render(
+      <MemoryRouter>
+        <Dashboard bindings={[binding]} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Codex project was untrusted at the last publish check')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'codex-project' })).toHaveAttribute(
+      'href',
+      '/bindings/codex-binding',
+    )
+  })
+
+  it('links changed published skills to the repository skills tab', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async (url: string) =>
+          new Response(
+            JSON.stringify(url.includes('/api/skills?') ? [{ id: 'checkout', hash: 'new' }] : metrics()),
+            {
+              status: 200,
+            },
+          ),
+      ),
+    )
+    const binding = {
+      id: 'shop-binding',
+      repositoryName: 'shop',
+      repositoryPath: '/tmp/shop',
+      status: 'published',
+      publishedAt: '2026-10-31',
+      lastDeployment: { verification: {}, skills: [{ id: 'checkout', hash: 'old' }] },
+    } as Binding
+    render(
+      <MemoryRouter>
+        <Dashboard bindings={[binding]} />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Published skill changed: checkout')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'shop' })).toHaveAttribute(
+      'href',
+      '/bindings/shop-binding?tab=skills',
+    )
+  })
+
+  it('shows an untested runtime for a configured repository', () => {
+    serve(metrics())
+    runtimeState.data = { runtimes: [{ id: 'codex', version: { status: 'untested' } }] }
+    const binding = {
+      id: 'codex-binding',
+      repositoryName: 'codex-project',
+      runtime: 'codex',
+      status: 'published',
+      publishedAt: '2026-10-31',
+    } as Binding
+    render(
+      <MemoryRouter>
+        <Dashboard bindings={[binding]} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Codex version needs attention')).toBeInTheDocument()
+  })
+
   it('shows headline numbers, the rules that blocked work and why humans were needed', async () => {
     serve(metrics())
-    render(<Dashboard />)
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    )
     const tiles = await screen.findByRole('region', { name: 'Dashboard' })
     expect(within(tiles).getByText('Runs', { selector: 'dt' }).nextSibling).toHaveTextContent('12')
     expect(within(tiles).getByText('Mean run time').nextSibling).toHaveTextContent('7.5 min')
@@ -71,15 +175,22 @@ describe('Dashboard', () => {
         repositories: [],
       }),
     )
-    render(<Dashboard />)
-    expect(await screen.findByText('Nothing has been blocked in this window.')).toBeInTheDocument()
-    expect(screen.getByText('No run was escalated.')).toBeInTheDocument()
-    expect(screen.getByText('Mean run time').nextSibling).toHaveTextContent('–')
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/No runs await a decision/)).toBeInTheDocument()
+    expect(screen.queryByText('Mean run time')).not.toBeInTheDocument()
   })
 
   it('shows tokens, the rework share and the rework rounds per stage', async () => {
     serve(metrics())
-    render(<Dashboard />)
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    )
     const usage = await screen.findByTestId('usage-summary')
     expect(within(usage).getByText('Tokens used').nextSibling).toHaveTextContent('1.3M')
     expect(within(usage).getByText('Tokens per run').nextSibling).toHaveTextContent('125.0k')
@@ -105,7 +216,11 @@ describe('Dashboard', () => {
         },
       }),
     )
-    render(<Dashboard />)
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    )
     expect(await screen.findByTestId('usage-none')).toHaveTextContent('spend is unknown')
     expect(screen.queryByText('Tokens used')).not.toBeInTheDocument()
   })
@@ -115,7 +230,11 @@ describe('Dashboard', () => {
     serve(
       metrics({ usage: { ...base.usage, manual: { sessions: 3, messages: 40, tokens: 82_000, cost: 0.4 } } }),
     )
-    render(<Dashboard />)
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    )
     expect(await screen.findByTestId('usage-manual')).toHaveTextContent('82.0k tokens across 3 session(s)')
   })
 })

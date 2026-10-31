@@ -894,3 +894,44 @@ is not checked. Codex G1 for sessions a person starts stays configured until the
 Not done: P6 (the Codex app and IDE, which needs a person at the keyboard), P4, P7, Linux for every runtime
 (including the bwrap executor), the phase 5 leftovers (model per stage, exit-code source, usage per runtime), and
 phase 7.
+
+## 21. Foreground Claude Code tool inventory (P7)
+
+On macOS with Claude Code 2.1.316, a subscription-authenticated foreground `inventory` subagent
+was asked to report its tools. The Agent hook confirmed `run_in_background: false`, and
+`SubagentStop.last_assistant_message` reported `Read`, `Edit`, `Write`, `Bash`, `WebFetch`,
+`WebSearch`, `Agent`, and `Skill`. `Glob`, `Grep`, and `TodoWrite` were requested but not reported.
+The main session's delegation hook named the tool `Agent`.
+
+This is the model's self-reported inventory, not a test that the listed tools actually execute or
+that the absent ones are unavailable. It does not change the verified runtime version or any
+guarantee level.
+
+## 22. Codex subagent sandbox probe attempt (P4)
+
+An exploratory macOS run used a temporary repository, the Tower's signed-in Codex home, a
+workspace-write parent, and a custom agent declaring `sandbox_mode = "read-only"`. An ephemeral
+session's spawn failed because Codex could not load the thread rollout. A subsequent non-ephemeral
+session claimed the agent ran and returned exit 0, but its JSON event stream contained no spawn
+event and the requested file was absent. This is inconclusive: neither the reported exit code nor
+the file's absence establishes which sandbox a subagent would receive. P4 remains open and no
+guarantee level has changed.
+
+## 23. Linux executor attempt
+
+On an arm64 Colima Linux VM, the executor suite in a disposable Debian container reported 16 passed
+and 60 skipped. Bubblewrap's self-test did not offer the executor. Even with the person's approval
+for a privileged container without network or host mounts, a non-root `bwrap --unshare-net` failed
+to initialize loopback with `Operation not permitted`. Running as root is not evidence of isolation:
+root can bypass the unreadable placeholder files used by the self-test. Linux remains unverified;
+the skipped isolation contract must pass in a suitable Linux environment before changing the
+verified platforms.
+
+## 24. Codex stage activity in the Run Inspector
+
+Tower-driven Codex stages now send observed command starts and completions, completed file changes,
+and Tower executor command results to the Inspector as they occur. A denied patch is not reported as
+a completed edit. These events cover activity the Codex protocol or Tower executor reports; they do
+not establish a complete inventory of reads or sandbox refusals. Existing end-of-stage command and
+denial records remain. Manual Codex sessions and Claude Code stage activity are not covered by this
+change.

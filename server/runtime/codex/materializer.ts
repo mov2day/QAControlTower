@@ -23,6 +23,7 @@ import {
 } from '../policy-file.js'
 import type { DeployRequest, RuntimeMaterializer } from '../types.js'
 import { compileCodex, type CodexConfig } from './compile.js'
+import { towerCodexHome } from './driver-home.js'
 import { CODEX_LAYOUT } from './layout.js'
 import { InvalidCodexFileError, mergeAgentsMd, mergeCodexConfig, type CodexManifest } from './merge.js'
 import {
@@ -43,7 +44,7 @@ const AGENTS_MD = 'AGENTS.md'
 const OWNED_GITIGNORE = 'state/\nsecret.json\n'
 
 export interface CodexMaterializerOptions {
-  /** Codex's configuration folder for readback; the person's own when absent. Only ever read. */
+  /** Codex's configuration folder for readback; defaults to the Tower's own home. */
   codexHome?: string
   command?: string
   version?: (cwd: string) => Promise<string | null>
@@ -74,8 +75,7 @@ export const mcpServersOf = (response: ConfigReadResponse | null): string[] =>
 /**
  * Writes Codex's own files (`.codex/config.toml`, `.codex/agents`, `.codex/skills`, an `AGENTS.md` section) plus
  * the signed policy, merging into the person's own files and refusing before the first write when it cannot.
- * Then asks Codex what it resolved and keeps that as a publish-time snapshot. The person's Codex home is
- * only read: trusting the project is the person's step.
+ * Then asks Codex what it resolved using the Tower's home and keeps that as a publish-time snapshot.
  */
 export class CodexMaterializer implements RuntimeMaterializer {
   constructor(private readonly options: CodexMaterializerOptions = {}) {}
@@ -97,7 +97,7 @@ export class CodexMaterializer implements RuntimeMaterializer {
       binary: whichBinary(command),
       launchPath: 'manual',
       cwd: repo,
-      configHome: this.options.codexHome ?? process.env.CODEX_HOME ?? null,
+      configHome: this.options.codexHome ?? towerCodexHome(),
       trust: response ? trustOf(response, repo) : 'unknown',
     })
   }

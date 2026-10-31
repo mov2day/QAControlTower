@@ -6,7 +6,8 @@ Where to pick up the Claude Code and Codex adapter work. For the full story, rea
 
 ## Where things stand
 
-- Branch `runtime-4` is at `86dd4bf` (phase 6). Local `main` is fast-forwarded to the same commit. **Nothing is pushed.**
+- Work continues on `runtime-4`; use `git log` and `git status` for the current commit and local changes.
+  **Nothing is pushed.**
 - Done: phases 1, 2, 3a to 3d, 4, 5 and 6 (macOS), and probes P1, P2, P3, P5 (macOS) and P8.
 - Every `pnpm verify:*` scenario passes on macOS on OpenCode 1.19.3, Claude Code 2.1.310 and Codex 0.165.0.
 - Checks at hand-off:
@@ -99,7 +100,9 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
    In each, try a write outside the repository, a network call and a secret read. If all are refused, raise Codex manual G1 from configured to verified in `capabilities.ts`. Record the results in a new scoping section.
 
 2. **P4, the Codex subagent sandbox.** Does `sandbox_mode` in `.codex/agents/<id>.toml` apply to that subagent? This sets Codex manual G2, and it comes before phase 7.
-3. **P7, the Claude tool inventory.** Run scenario 7 with a foreground subagent.
+3. **P7, the Claude tool inventory.** A foreground subagent reported its tool names on Claude Code 2.1.316;
+   see scoping §21. This is self-reported inventory, not proof that each tool can execute. Further Claude
+   integration work is deferred at the person's request.
 4. **Linux.**
    - The bwrap executor (`server/runtime/executor.ts`) must pass the isolation suite in `executor.test.ts`.
    - Repeat the `verify:*` runs on Linux for all three runtimes.
@@ -108,13 +111,16 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
    - Show the model that actually ran, per stage and review, in the Run Inspector header (A8). Codex does not report it yet, which is why Codex G7 is configured.
    - Show where each exit code came from and what enforced each event.
    - Show usage per runtime for manual sessions on the dashboard, and add new audit kinds (A9).
-6. **Inspector gap for drivers.** Claude Code and Codex stages add only denials and command exit codes, and only when the stage ends. To put allowed calls on the timeline, emit them from the driver's hooks or approval callbacks as they happen.
+6. **Inspector gap for drivers.** Tower-driven Codex stages now stream observed command and completed edit
+   activity, including Tower executor results (scoping §24). This is not a complete inventory of reads or
+   sandbox refusals. Claude Code and manual Codex session activity remain open.
 7. **Phase 7 (optional).** Codex manual-session gates through a hook shim in `.codex/hooks.json`. First probe three questions:
    - Does `preToolUse` name the subagent?
    - Does Codex fail closed when a hook crashes or times out?
    - Does a changed hook need trusting again?
 8. **UI track B2 to B4** (plan §Track B):
-   - B2: a home page that is a "needs a person" queue;
+   - B2: the home page queues waiting/paused/recovery runs, never-published bindings, skill drift, Codex
+     projects untrusted at the last publish check, and untested runtime versions;
    - B3: the Run Inspector layout: sticky decision bar, stage rail, slide-over details;
    - B4: design tokens.
 9. **Push.** When the person says so, push `main` and `runtime-4`.

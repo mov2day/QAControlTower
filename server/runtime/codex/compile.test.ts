@@ -114,7 +114,7 @@ describe('compileCodex', () => {
   it('leaves the model unset and warns for a model Codex cannot run', () => {
     const { compiled, data } = configOf(binding({ defaultModel: 'anthropic/claude-sonnet-5-5' }))
     expect(data.model).toBeUndefined()
-    expect(compiled.warnings[0]).toContain('not a Codex model')
+    expect(compiled.warnings.join(' ')).toContain('not a Codex model')
   })
 
   it('declares an agent file per active agent', () => {
@@ -124,6 +124,12 @@ describe('compileCodex', () => {
       expect(getPath(data, ['agents', agent.id, 'config_file'])).toBe(`agents/${agent.id}.toml`)
       expect(parseToml(agent.content).data.developer_instructions).toBeTruthy()
     }
+  })
+
+  it('warns that a manual Codex session does not provide Tower orchestration', () => {
+    const { compiled } = configOf(binding())
+    expect(compiled.warnings.join(' ')).toContain('do not start the Tower orchestrator')
+    expect(compiled.warnings.join(' ')).toContain('Run from the Tower')
   })
 })
 

@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router'
 import { api } from '../api'
-import type { Metrics } from '../types'
+import { useRuntimes } from '../hooks/useRuntimes'
+import { RUNTIME_NAMES } from '../lib/runtimes'
+import type { Binding, Metrics, Run } from '../types'
 
 const minutes = (value: number | null) => {
   if (value === null) return '–'
@@ -100,9 +103,62 @@ function UsageSummary({ usage }: { usage: Metrics['usage'] }) {
 }
 
 /** How the governed agents have actually behaved: what was blocked, what needed a human, how long it took. */
-export function Dashboard() {
+export function Dashboard({
+  runs: allRuns = [],
+  bindings = [],
+  loaded = true,
+}: {
+  runs?: Run[]
+  bindings?: Binding[]
+  loaded?: boolean
+}) {
   const [days, setDays] = useState(30)
   const [metrics, setMetrics] = useState<Metrics | null>(null)
+  const { data: runtimes } = useRuntimes()
+  const [drift, setDrift] = useState<Array<{ bindingId: string; names: string[]; unavailable: boolean }>>([])
+  const skillChecks = JSON.stringify(
+    bindings
+      .filter((binding) => binding.status !== 'revoked' && (binding.lastDeployment?.skills?.length ?? 0) > 0)
+      .map((binding) => ({
+        id: binding.id,
+        path: binding.repositoryPath,
+        deployed: binding.lastDeployment!.skills!,
+      })),
+  )
+
+  useEffect(() => {
+    let live = true
+    const checks = JSON.parse(skillChecks) as Array<{
+      id: string
+      path: string
+      deployed: Array<{ id: string; hash: string }>
+    }>
+    const load = async () => {
+      const results = await Promise.all(
+        checks.map(async (check) => {
+          try {
+            const skills = await api.skills(check.path)
+            const names = check.deployed
+              .filter(
+                (deployed) =>
+                  !skills.some((skill) => skill.id === deployed.id && skill.hash === deployed.hash),
+              )
+              .map((deployed) => deployed.id)
+            return { bindingId: check.id, names, unavailable: false }
+          } catch {
+            return { bindingId: check.id, names: [], unavailable: true }
+          }
+        }),
+      )
+      if (live) setDrift(results.filter((item) => item.unavailable || item.names.length > 0))
+    }
+    void load()
+    const timer = setInterval(load, 30_000)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [skillChecks])
 
   useEffect(() => {
     let live = true
@@ -119,11 +175,107 @@ export function Dashboard() {
     }
   }, [days])
 
-  if (!metrics) return null
-  const { runs, reviewTurnaround: turnaround } = metrics
+  const attentionRuns = allRuns.filter((run) =>
+    ['awaiting_review', 'paused', 'recovery_required'].includes(run.status),
+  )
+  const unpublished = bindings.filter((binding) => !binding.publishedAt && binding.status !== 'revoked')
+  const untrusted = bindings.filter(
+    (binding) =>
+      binding.status !== 'revoked' && binding.lastDeployment?.verification.launch?.trust === 'untrusted',
+  )
+  const untested = bindings.filter((binding) => {
+    const runtime = (runtimes?.runtimes ?? []).find((item) => item.id === (binding.runtime ?? 'opencode'))
+    return runtime?.version?.status === 'untested' || runtime?.version?.status === 'below-minimum'
+  })
 
   return (
     <section className="dashboard" aria-label="Dashboard">
+      <header className="page-head">
+        <h2>Overview</h2>
+        <p className="meta">See what needs a person and where governance stands.</p>
+      </header>
+      <section className="panel" aria-labelledby="attention-heading">
+        <div className="panel-head">
+          <div>
+            <h3 id="attention-heading">Needs your attention</h3>
+            <p>Review waiting work, unpublished policies, and runtime checks.</p>
+          </div>
+          <Link to="/runs">All runs →</Link>
+        </div>
+        {!loaded ? (
+          <p className="hint">Loading attention items…</p>
+        ) : attentionRuns.length === 0 &&
+          unpublished.length === 0 &&
+          untrusted.length === 0 &&
+          untested.length === 0 &&
+          drift.length === 0 ? (
+          <p className="hint">
+            No runs await a decision, and no repositories are waiting for their first publish or a trust
+            check.
+          </p>
+        ) : (
+          <ul className="attention-list">
+            {attentionRuns.map((run) => (
+              <li key={run.id}>
+                <Link to={`/runs/${run.id}`}>{run.task}</Link>
+                <span>
+                  {run.repositoryName} · {run.status.replace(/_/g, ' ')}
+                </span>
+              </li>
+            ))}
+            {unpublished.map((binding) => (
+              <li key={binding.id}>
+                <Link to={`/bindings/${binding.id}`}>{binding.repositoryName}</Link>
+                <span>Policy has not been published</span>
+              </li>
+            ))}
+            {untrusted.map((binding) => (
+              <li key={`trust-${binding.id}`}>
+                <Link to={`/bindings/${binding.id}`}>{binding.repositoryName}</Link>
+                <span>Codex project was untrusted at the last publish check</span>
+              </li>
+            ))}
+            {untested.map((binding) => (
+              <li key={`version-${binding.id}`}>
+                <Link to={`/bindings/${binding.id}`}>{binding.repositoryName}</Link>
+                <span>{RUNTIME_NAMES[binding.runtime ?? 'opencode']} version needs attention</span>
+              </li>
+            ))}
+            {drift.map((item) => {
+              const binding = bindings.find((candidate) => candidate.id === item.bindingId)
+              return binding ? (
+                <li key={`drift-${binding.id}`}>
+                  <Link to={`/bindings/${binding.id}?tab=skills`}>{binding.repositoryName}</Link>
+                  <span>
+                    {item.unavailable
+                      ? 'Could not check published skills'
+                      : `Published skill changed: ${item.names.join(', ')}`}
+                  </span>
+                </li>
+              ) : null
+            })}
+          </ul>
+        )}
+      </section>
+      {metrics && (metrics.runs.total > 0 || (metrics.usage.manual?.tokens ?? 0) > 0) && (
+        <DashboardMetrics metrics={metrics} days={days} setDays={setDays} />
+      )}
+    </section>
+  )
+}
+
+function DashboardMetrics({
+  metrics,
+  days,
+  setDays,
+}: {
+  metrics: Metrics
+  days: number
+  setDays: (value: number) => void
+}) {
+  const { runs, reviewTurnaround: turnaround } = metrics
+  return (
+    <div>
       <header className="row">
         <h2>Last {metrics.windowDays} days</h2>
         <select
@@ -217,6 +369,6 @@ export function Dashboard() {
           </tbody>
         </table>
       )}
-    </section>
+    </div>
   )
 }

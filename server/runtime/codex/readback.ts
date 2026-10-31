@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
+import { towerCodexHome } from './driver-home.js'
 import type { LaunchContext } from '../../../src/types.js'
 import type { CodexSetting } from './compile.js'
 import { getPath, renderKey, type TomlTable, type TomlValue } from './toml.js'
@@ -16,7 +17,7 @@ export interface RpcReply {
 }
 
 export interface CodexQueryOptions {
-  /** Codex's configuration folder; inherited from the environment (the person's own) when absent. */
+  /** Codex's configuration folder; defaults to the Tower's own home. */
   codexHome?: string
   command?: string
   timeoutMs?: number
@@ -34,7 +35,7 @@ export function queryCodex(
   return new Promise((resolve, reject) => {
     const child = spawn(options.command ?? 'codex', ['app-server'], {
       cwd,
-      env: { ...process.env, ...(options.codexHome ? { CODEX_HOME: options.codexHome } : {}) },
+      env: { ...process.env, CODEX_HOME: options.codexHome ?? towerCodexHome() },
       stdio: ['pipe', 'pipe', 'ignore'],
     })
     const waits = new Map<number, (reply: RpcReply) => void>()

@@ -1,13 +1,22 @@
 // @vitest-environment node
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRuntimes } from '../registry.js'
-import { createCodexAdapter } from './adapter.js'
+import { codexHomeOf, createCodexAdapter } from './adapter.js'
 import { liveCodexSkipReason, makeSandbox } from './testing.js'
 import { codexVersion } from './version.js'
 
 describe('Codex adapter', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('uses the Tower home instead of the personal CODEX_HOME', () => {
+    vi.stubEnv('CODEX_HOME', '/personal/codex')
+    vi.stubEnv('CT_CODEX_HOME', '/tower/codex')
+    expect(codexHomeOf()).toBe('/tower/codex')
+    expect(codexHomeOf({ codexHome: '/test/codex' })).toBe('/test/codex')
+  })
+
   it('runs stages with the Codex driver, refusing a repository with nothing published', async () => {
     const adapter = createCodexAdapter({ command: 'no-such-codex' })
     const session = await adapter.driver.createSession('/nonexistent/repo', 't')
@@ -40,6 +49,16 @@ describe('Codex adapter', () => {
 })
 
 describe('codexVersion', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('runs the version check with the Tower home, not the personal home', async () => {
+    vi.stubEnv('CODEX_HOME', '/personal/9.9.9')
+    vi.stubEnv('CT_CODEX_HOME', '/tower/1.2.3')
+    expect(
+      await codexVersion('.', process.execPath, ['-e', 'process.stdout.write(process.env.CODEX_HOME)']),
+    ).toBe('1.2.3')
+  })
+
   it('reads the version a command prints', async () => {
     expect(await codexVersion('.', 'echo', ['codex-cli 0.165.0'])).toBe('0.165.0')
   })

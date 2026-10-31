@@ -13,6 +13,7 @@ import type {
   ChangedFile,
   DeniedCall,
   PromptRequest,
+  RuntimeToolEvent,
   RuntimeDriver,
   RuntimeSession,
   SessionEvidence,
@@ -120,6 +121,7 @@ interface Session {
   explained: number
   launch: LaunchContext | null
   scratch: string | null
+  onToolEvent?: (event: RuntimeToolEvent) => void
 }
 
 interface Server {
@@ -216,6 +218,7 @@ export class CodexDriver implements RuntimeDriver {
     if (!session.threadId || session.agent !== request.agent) {
       await this.startThread(server, session, request.agent, model)
     }
+    session.onToolEvent = request.onToolEvent
     session.replies = []
     const completed = new Promise<Turn>((resolve, reject) => {
       session.waiter = { turnId: null, resolve, reject }
@@ -235,9 +238,15 @@ export class CodexDriver implements RuntimeDriver {
       if (session.waiter) session.waiter.turnId = started.turn.id
     } catch (error) {
       session.waiter = null
+      session.onToolEvent = undefined
       throw error
     }
-    const turn = await completed
+    let turn: Turn
+    try {
+      turn = await completed
+    } finally {
+      session.onToolEvent = undefined
+    }
     session.turnId = null
     if (turn.status === 'failed') throw new Error(turn.error?.message ?? 'Codex reported a failed turn.')
     if (turn.status === 'interrupted') throw new Error('The Codex turn was interrupted.')
@@ -410,6 +419,9 @@ export class CodexDriver implements RuntimeDriver {
       case 'item/started': {
         const { item, threadId } = params as ItemStartedNotification
         const session = this.byThread.get(threadId)
+        if (session && item.type === 'commandExecution') {
+          session.onToolEvent?.({ tool: 'bash', target: item.command, status: 'started' })
+        }
         if (session && item.type === 'fileChange') {
           session.announced.set(
             item.id,
@@ -422,6 +434,23 @@ export class CodexDriver implements RuntimeDriver {
         const { item, threadId } = params as ItemCompletedNotification
         const session = this.byThread.get(threadId)
         if (!session) return
+        if (item.type === 'commandExecution' && item.status !== 'declined') {
+          session.onToolEvent?.({
+            tool: 'bash',
+            target: item.command,
+            status: item.status === 'completed' && item.exitCode === 0 ? 'completed' : 'failed',
+            exitCode: item.exitCode,
+          })
+        }
+        if (item.type === 'fileChange' && item.status === 'completed') {
+          for (const change of item.changes) {
+            session.onToolEvent?.({
+              tool: 'edit',
+              target: relative(session.repositoryPath, change.path) || change.path,
+              status: 'completed',
+            })
+          }
+        }
         if (item.type === 'agentMessage') session.replies.push(item.text)
         if (item.type === 'commandExecution' && item.status !== 'declined') {
           // The model's own shell never counts for Execute: its verdict comes from the Tower tool only.
@@ -592,6 +621,12 @@ export class CodexDriver implements RuntimeDriver {
     }
     const output = `${result.stdout}${result.stderr}`
     session.commands.push({ command: line, exit: result.exitCode, output })
+    session.onToolEvent?.({
+      tool: 'bash',
+      target: line,
+      status: !result.timedOut && result.exitCode === 0 ? 'completed' : 'failed',
+      exitCode: result.exitCode,
+    })
     const status = result.timedOut ? ' (timed out)' : result.exitCode === null ? ' (did not run)' : ''
     return reply(
       `exit code ${result.exitCode ?? 'none'}${status}${result.truncated ? ', output truncated' : ''}\n${output.slice(-8000)}`,

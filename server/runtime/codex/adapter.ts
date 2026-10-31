@@ -1,24 +1,22 @@
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import type { McpServerInfo } from '../../../src/types.js'
 import { mcpReaderId } from '../../mcp.js'
 import { describeLaunch, whichBinary } from '../launch.js'
 import type { RuntimeAdapter, RuntimeDriver, RuntimeIntrospection, RuntimeModel } from '../types.js'
 import { createCodexDriver } from './driver.js'
+import { towerCodexHome } from './driver-home.js'
 import { CodexMaterializer, mcpServersOf } from './materializer.js'
 import { queryCodex, readCodexConfig, type CodexQueryOptions } from './readback.js'
 import type { TomlTable } from './toml.js'
 import { codexVersion } from './version.js'
 
 export interface CodexAdapterOptions {
-  /** Codex's configuration folder; the person's own (`$CODEX_HOME` or `~/.codex`) when absent. Only ever read. */
+  /** Codex's configuration folder; defaults to the Tower's own home. */
   codexHome?: string
   command?: string
   driver?: RuntimeDriver
 }
 
-export const codexHomeOf = (options: CodexAdapterOptions = {}) =>
-  options.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex')
+export const codexHomeOf = (options: CodexAdapterOptions = {}) => options.codexHome ?? towerCodexHome()
 
 interface CodexModel {
   id: string
@@ -88,8 +86,8 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): RuntimeAd
   const materializer = new CodexMaterializer({ codexHome: options.codexHome, command: options.command })
   return {
     id: 'codex',
-    // Stages run from the Tower's own Codex home (driver-home.ts), never `codexHome` above, which is the
-    // person's and only read. The policy is the one deployed at publish, as for the other runtimes, so the
+    // Stages run from the Tower's own Codex home (driver-home.ts). The policy is the one deployed at publish,
+    // as for the other runtimes, so the
     // organisation narrowing and an emergency deny reach Tower-driven runs the same way.
     driver:
       options.driver ??

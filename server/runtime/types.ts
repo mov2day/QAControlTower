@@ -25,6 +25,15 @@ export interface PromptRequest {
   agent: string
   text: string
   model?: string | null
+  /** Observed runtime activity, delivered while the stage is running. */
+  onToolEvent?: (event: RuntimeToolEvent) => void
+}
+
+export interface RuntimeToolEvent {
+  tool: string
+  target: string
+  status: 'started' | 'completed' | 'failed'
+  exitCode?: number | null
 }
 
 export interface TurnResult {

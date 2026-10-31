@@ -128,6 +128,11 @@ export function compileCodex(source: Binding, options: CodexCompileOptions): Cod
   const ids = activeAgentIds(binding)
   const active = binding.agents.filter((agent) => ids.has(agent.id))
   const warnings: string[] = []
+  if (!revoked) {
+    warnings.push(
+      'Codex manual sessions do not start the Tower orchestrator or automatically route requests to the configured agents. Run from the Tower for governed stage routing and reviews.',
+    )
+  }
   const repo = options.repositoryPath
 
   const orchestrator = active.find((agent) => agent.id === ORCHESTRATOR_ID)
