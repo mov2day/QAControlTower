@@ -69,9 +69,9 @@ describe('required guarantees', () => {
   })
 
   it('names the guarantee, the runtime and its level when one is unmet', () => {
-    const problems = requirementProblems({ runtime: 'claude-code', requiredGuarantees: ['G3'] }, context)
+    const problems = requirementProblems({ runtime: 'claude-code', requiredGuarantees: ['G5'] }, context)
     expect(problems).toHaveLength(1)
-    expect(problems[0]).toMatch(/G3 .* on claude-code it is proposed/)
+    expect(problems[0]).toMatch(/G5 .* on claude-code it is proposed/)
   })
 
   it('refuses a verified guarantee on a version it was not verified on, and says why', () => {

@@ -42,6 +42,7 @@ export interface CapabilityEntry {
 }
 
 const OPENCODE_VERIFIED = ['1.18.23']
+const CLAUDE_CODE_VERIFIED = ['2.1.310']
 const entry = (
   runtime: DescribedRuntime,
   path: LaunchPath,
@@ -159,8 +160,8 @@ export const CAPABILITIES: CapabilityEntry[] = [
   ),
   entry('opencode', 'manual', 'G9', 'not-available', 'A plain session is not inspected.'),
 
-  // Claude Code, Tower-driven: the Agent SDK driver (phase 3b). The model-free readback ran on the bundled
-  // binary; no model-backed run has happened yet, so nothing here is verified.
+  // Claude Code, Tower-driven: the person's `claude` CLI on their own login (phase 3b, revised). Live evidence
+  // from server/runtime/claude-code/live.test.ts on macOS with Claude Code 2.1.310, 31 Oct 2026.
   entry(
     'claude-code',
     'tower',
@@ -179,17 +180,18 @@ export const CAPABILITIES: CapabilityEntry[] = [
     'claude-code',
     'tower',
     'G3',
-    'proposed',
-    'SDK callback hooks over the decision core, failing closed; tested on a scripted SDK only. Hook denial itself was observed with the CLI.',
-    'server/runtime/claude-code/hooks.test.ts; adapters-scoping.md §11.0',
+    'verified',
+    'Command hooks ask the Tower before each call: a write outside the allowlist was refused and recorded, and a hook process that could not run blocked its call (onFailure "block"). Claude Code’s own deny rules from the same compiler run first. Not run on other platforms, which therefore have no entry.',
+    'server/runtime/claude-code/live.test.ts (31 Oct 2026)',
+    { platforms: ['darwin'], versions: CLAUDE_CODE_VERIFIED },
   ),
   entry(
     'claude-code',
     'tower',
     'G4',
-    'proposed',
-    'Hooks see every built-in and MCP tool call; a tool the Tower does not know is refused. What an allowed command does is seen only through the Execute sandbox.',
-    'server/runtime/claude-code/tools.ts',
+    'configured',
+    'Hooks fired for every built-in and MCP call seen live; a tool the Tower does not know is refused. What an allowed command does is seen only through the Execute sandbox. Failing closed rests on Claude Code honouring onFailure "block" (2.1.310 does; 2.1.114 did not).',
+    'server/runtime/claude-code/live.test.ts (31 Oct 2026)',
   ),
   entry(
     'claude-code',
@@ -202,18 +204,18 @@ export const CAPABILITIES: CapabilityEntry[] = [
     'claude-code',
     'tower',
     'G6',
-    'configured',
-    "Claude Code's own init reports the Executer with the Tower's run_command and no Bash; commands run in the seatbelt executor, which passed its isolation suite. No model-backed Execute has run.",
-    'server/runtime/claude-code/live.test.ts (readback, 31 Oct 2026); server/runtime/executor.test.ts',
-    { platforms: ['darwin'] },
+    'verified',
+    'The Executer had only the Tower’s run_command (no Bash); a failing test was recorded with its real exit code from the seatbelt executor.',
+    'server/runtime/claude-code/live.test.ts (31 Oct 2026); server/runtime/executor.test.ts',
+    { platforms: ['darwin'], versions: CLAUDE_CODE_VERIFIED },
   ),
   entry(
     'claude-code',
     'tower',
     'G7',
     'configured',
-    "Claude Code's own init reports the bound full model id despite this machine's alias remaps; a stage whose replies come from another model fails.",
-    'server/runtime/claude-code/live.test.ts (readback, 31 Oct 2026)',
+    'With this machine’s alias remaps in its environment and settings, modelUsage showed the bound full model id on every stage; a stage on another model fails. The reviewer has not run live.',
+    'server/runtime/claude-code/live.test.ts (31 Oct 2026)',
   ),
   entry(
     'claude-code',
@@ -228,16 +230,16 @@ export const CAPABILITIES: CapabilityEntry[] = [
     'tower',
     'G9',
     'configured',
-    "The driver keeps each session's system/init: model, tools, MCP servers and plugins.",
-    'server/runtime/claude-code/live.test.ts (readback, 31 Oct 2026)',
+    "The driver keeps each session's system/init (model, tools, MCP servers, key source) and its hook runs.",
+    'server/runtime/claude-code/live.test.ts (31 Oct 2026)',
   ),
   entry(
     'claude-code',
     'tower',
     'G11',
-    'proposed',
-    'Usage from modelUsage, "unknown" when absent; tested on a scripted SDK only.',
-    'server/runtime/claude-code/driver.test.ts',
+    'configured',
+    'Tokens and cost from each stage’s modelUsage, measured live; "unknown" when absent.',
+    'server/runtime/claude-code/live.test.ts (31 Oct 2026)',
   ),
   entry('claude-code', 'manual', 'G3', 'proposed', 'Hook shim (phase 4).'),
   entry('claude-code', 'manual', 'G5', 'proposed', 'Delegation gate on the Agent tool (phase 4).'),
