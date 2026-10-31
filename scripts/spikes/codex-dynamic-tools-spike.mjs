@@ -21,7 +21,7 @@ mkdirSync(repo, { recursive: true })
 writeFileSync(join(repo, 'a.txt'), 'src ok\n')
 spawnSync('git', ['init', '-q'], { cwd: repo })
 const home = throwawayHome(join(root, 'home'), { login: true })
-console.log('Copied ~/.codex/auth.json into a throwaway CODEX_HOME for model calls.')
+console.log('Copied ~/.codex/auth.json into a throwaway CODEX_HOME for model calls; it is deleted on exit.')
 
 const evidence = { codex: codexVersion(), platform: process.platform, model, cases: {} }
 const results = []

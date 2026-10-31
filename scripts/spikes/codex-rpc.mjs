@@ -1,13 +1,20 @@
 // THROWAWAY spike helper, not product code. A minimal JSON-RPC client for `codex app-server` over stdio, shared
 // by the Codex probes in this folder. Each probe gives it a throwaway CODEX_HOME; the person's ~/.codex is
 // never written. When a probe needs a model it copies only `auth.json` from ~/.codex (the ChatGPT login) into
-// that throwaway home, and says so.
+// that throwaway home, says so, and deletes the copy when the process exits. No API key is ever set or passed.
 import { spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 export const codexVersion = () => spawnSync('codex', ['--version'], { encoding: 'utf8' }).stdout.trim()
+
+/** Deletes a copied login when the process ends, however it ends. */
+export function forgetOnExit(file) {
+  const forget = () => rmSync(file, { force: true })
+  process.on('exit', forget)
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(130))
+}
 
 /** A throwaway Codex home with the given config.toml and, when asked, the person's login copied in. */
 export function throwawayHome(dir, { config = '', login = false } = {}) {
@@ -16,7 +23,9 @@ export function throwawayHome(dir, { config = '', login = false } = {}) {
   if (login) {
     const auth = join(homedir(), '.codex', 'auth.json')
     if (!existsSync(auth)) throw new Error('No Codex login to copy (~/.codex/auth.json is missing).')
-    copyFileSync(auth, join(dir, 'auth.json'))
+    const copy = join(dir, 'auth.json')
+    copyFileSync(auth, copy)
+    forgetOnExit(copy)
   }
   return dir
 }

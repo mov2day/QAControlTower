@@ -5,7 +5,8 @@
 //
 //   ./node_modules/.bin/tsx scripts/spikes/codex-driver-live.ts [model]
 //
-// Throwaway repository and CODEX_HOME; only ~/.codex/auth.json is copied in for the login. Raw evidence goes to
+// Throwaway repository and CODEX_HOME; only ~/.codex/auth.json (the ChatGPT login, no API key) is copied in and
+// deleted on exit. Raw evidence goes to
 // $CT_SPIKE_OUT (default: a temp folder). Costs a few cents.
 import { spawnSync } from 'node:child_process'
 import {
@@ -19,6 +20,8 @@ import {
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+// @ts-expect-error — plain JS spike helper.
+import { forgetOnExit } from './codex-rpc.mjs'
 import { FLOOR, type PluginAgentRules, type PluginPolicy } from '../../server/policy.js'
 import { spawnAppServer } from '../../server/runtime/codex/app-server.js'
 import { createCodexDriver } from '../../server/runtime/codex/driver.js'
@@ -41,7 +44,8 @@ spawnSync('git', ['init', '-q'], { cwd: repo })
 const home = join(root, 'codex-home')
 mkdirSync(home)
 copyFileSync(join(homedir(), '.codex', 'auth.json'), join(home, 'auth.json'))
-console.log('Copied ~/.codex/auth.json into a throwaway CODEX_HOME for model calls.')
+forgetOnExit(join(home, 'auth.json'))
+console.log('Copied ~/.codex/auth.json into a throwaway CODEX_HOME for model calls; it is deleted on exit.')
 
 const rules = (overrides: Partial<PluginAgentRules>): PluginAgentRules => ({
   ...FLOOR,

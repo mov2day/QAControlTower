@@ -40,7 +40,7 @@ ${JSON.stringify(join(repo, '**', '.env'))} = "deny"
 ":slash_tmp" = "read"
 `
 const home = throwawayHome(join(root, 'home'), { config, login: true })
-console.log('Copied ~/.codex/auth.json into a throwaway CODEX_HOME for model calls.')
+console.log('Copied ~/.codex/auth.json into a throwaway CODEX_HOME for model calls; it is deleted on exit.')
 
 const evidence = { codex: codexVersion(), platform: process.platform, model, repo, cases: {} }
 const results = []
