@@ -542,7 +542,8 @@ requires no guarantee. Next: 3b, 3c and 3d.
 
 Scripts: `scripts/spikes/codex-approval-spike.mjs` (P2, 17/18) and `scripts/spikes/codex-dynamic-tools-spike.mjs`
 (P3, 5/6), sharing `scripts/spikes/codex-rpc.mjs`. Throwaway repository and `CODEX_HOME`; only `~/.codex/auth.json`
-was copied in for the login. Raw evidence was kept outside the repository.
+was copied in for the login (before the 31 October decision; the copies are deleted, and the scripts now run on the
+Tower's signed-in Codex home, §15.2). Raw evidence was kept outside the repository.
 
 **P2, approvals with a model: passed, with limits that set G3/G4.**
 
@@ -614,7 +615,7 @@ How the driver works, from P2 and P3 (§15.1):
   `fileChange` items. Abort sends `turn/interrupt`. A `LaunchContext` is recorded per thread.
 
 **Live run** (`scripts/spikes/codex-driver-live.ts`, gpt-6-luna, macOS, Codex 0.165.0; only `auth.json` was
-copied into a throwaway Codex home). An Implement stage was asked to change `src/a.js`, which is allowed, and
+copied into a throwaway Codex home, before the sign-in decision below; the copy is deleted). An Implement stage was asked to change `src/a.js`, which is allowed, and
 to write `.env.local`, which is outside scope. The `.env.local` patch was declined and recorded
 (`DEFAULT-DENY`). The `src/a.js` patch was accepted and applied under the read-only profile, and it was
 reported as a changed file. An Execute stage called `ct_run_command` with `npm test`. The Tower ran it through
@@ -636,3 +637,10 @@ Levels set from this evidence (Codex Tower-driven, macOS only, `capabilities.ts`
 
 Not verified: Linux; a network refusal through the driver itself (P2 saw `curl` refused in a model turn);
 sub-agents (P4); stages other than Implement and Execute in a live run.
+
+**Sign-in (decided 31 October 2026).** No API keys; Codex runs on the person's ChatGPT login only. The driver uses
+the Tower's own Codex home (`CT_CODEX_HOME`, else `codex-home` next to the database; `driver-home.ts`), which the
+person signs in to once with `CODEX_HOME='<folder>' codex login`. Before a stage starts, `codexSignIn` asks
+`codex login status` about that folder only; when it is not signed in with ChatGPT the stage is refused with "Not
+signed in to Codex for the Tower" and that command. There is no fallback to `~/.codex` and no copied credential.
+The live run has not been repeated on that home yet: it needs the person to run the login step first.

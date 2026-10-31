@@ -22,11 +22,24 @@
 | Dynamic tools work: the model calls them through code mode and reads the result                                        | Execute runs through `ct_run_command`, a dynamic tool decided by the allowlist and run by the `codex-command-exec` executor   |
 | `command/exec` merges `env` into the app-server's own environment                                                      | The executor starts its app-server with a minimal environment and unsets every other name                                     |
 
+## Decision: Codex sign-in for Tower-driven runs (31 October 2026)
+
+No API keys anywhere; only the person's existing subscription, for Codex their ChatGPT login. The Tower drives
+Codex from **its own Codex home**: `CT_CODEX_HOME`, else `codex-home` next to the Tower's database (`CT_DATA_FILE`'s
+folder, default `data/`), from `towerCodexHome()` in `server/runtime/codex/driver-home.ts`. The person signs it in
+once by running `CODEX_HOME='<that folder>' codex login` themselves. The Tower never runs the login, never copies
+`auth.json` or any token, never sets `OPENAI_API_KEY`, and never falls back to `~/.codex`. A readiness check
+(`codexSignIn`, which asks `codex login status` about that folder only) reports "Not signed in to Codex for the
+Tower" with the exact command; an API-key login counts as not signed in. The driver refuses to start a stage until
+the check passes. One home serves every repository, so profile ids carry a hash of the repository path. The probes
+and the first live run (§15.1, §15.2) predate this decision and used a copied `auth.json`; those copies are deleted
+and the scripts now use the Tower's home.
+
 ## Global Constraints
 
 - Do not edit `src/types.ts` `RUNTIME_IDS`, the Codex adapter, `server/runtime/registry.ts` or `server/index.ts` (3d owns them). Work only in `server/runtime/codex/driver*`, `server/runtime/codex/app-server*`, `server/runtime/codex/protocol/**`, `server/runtime/executor*.ts`, `server/runtime/capabilities.ts` (codex tower rows), `scripts/spikes/`, `server/testing/`, docs.
 - OpenCode output byte-identical (golden hashes unchanged).
-- Never read or write the person's `~/.codex`; the driver's `CODEX_HOME` is Tower-owned and given by the caller. The live run copies only `auth.json` into a throwaway home.
+- Never read or write the person's `~/.codex`, and never fall back to it. The driver runs on the Tower's own Codex home (see Decision below).
 - Usage: Codex reports tokens only; `cost` stays 0, which `Usage` already defines as "the runtime reported none".
 - No unit test starts a real Codex or touches the network: the driver contract runs against a scripted fake app-server.
 - `./node_modules/.bin/{tsc,vitest,prettier}`; commit per task, no attribution lines.
@@ -96,7 +109,7 @@
 
 **Files:** Create `scripts/spikes/codex-driver-live.ts` (run with `tsx`).
 
-- [ ] Throwaway repository with a failing `npm test`, a hand-written policy (implementer may edit `src/**`; executer may run `npm test`), throwaway `CODEX_HOME` with only `auth.json` copied. Stages: Implement asked to edit `src/a.js` and `.env` (expect the `.env` patch declined and recorded), Execute asked to run the tests through `ct_run_command` (expect exit 1 recorded). Print tokens, denials, commands, changed files; write raw output outside the repository.
+- [ ] Throwaway repository with a failing `npm test`, a hand-written policy (implementer may edit `src/**`; executer may run `npm test`), the Tower's signed-in Codex home (the script stops with the login command when it is not signed in). Stages: Implement asked to edit `src/a.js` and `.env` (expect the `.env` patch declined and recorded), Execute asked to run the tests through `ct_run_command` (expect exit 1 recorded). Print tokens, denials, commands, changed files; write raw output outside the repository.
 - [ ] Record results in scoping §15.2; commit "Run the Codex driver live".
 
 ### Task 7: Capabilities, docs, verification
