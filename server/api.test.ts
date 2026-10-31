@@ -189,7 +189,12 @@ describe('API security', () => {
     const claudeModels = (await (
       await api(`/api/models?repositoryPath=${encodeURIComponent(dataDir)}&runtime=claude-code`)
     ).json()) as { id: string }[]
-    expect(claudeModels.map((model) => model.id)).toEqual(['sonnet', 'opus', 'haiku', 'fable'])
+    expect(claudeModels.map((model) => model.id)).toEqual([
+      'claude-fable-5-1',
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
+    ])
   })
 
   it('describes each runtime on this machine and accepts required guarantees', async () => {

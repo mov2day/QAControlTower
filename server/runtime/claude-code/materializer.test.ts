@@ -269,14 +269,17 @@ describe('Claude Code adapter in the registry', () => {
     expect(runtimes.forBinding({}).id).toBe('opencode')
   })
 
-  it('has no driver until phase 3, and lists the Claude model aliases', async () => {
+  it('has a driver that refuses repositories it does not govern, and lists full model ids', async () => {
     const adapter = runtimes.forId('claude-code')
-    await expect(adapter.driver.createSession('/r', 't')).rejects.toThrow(/phase 3/)
+    const session = await adapter.driver.createSession('/r', 't')
+    await expect(adapter.driver.prompt('/r', session.id, { agent: 'research', text: 'go' })).rejects.toThrow(
+      /No binding governs/,
+    )
     expect((await adapter.introspection.models('/r')).map((model) => model.id)).toEqual([
-      'sonnet',
-      'opus',
-      'haiku',
-      'fable',
+      'claude-fable-5-1',
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
     ])
     expect(await adapter.introspection.mcpServers('/r')).toEqual([])
   })
