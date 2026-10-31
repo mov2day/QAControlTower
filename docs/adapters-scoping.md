@@ -675,3 +675,59 @@ Levels: Codex manual G1 and G8 **configured**; G2, G3, G5, G7, G9 (not inspectab
 available. P6 (the CLI TUI, `codex exec`, the app and the IDE extension) needs a person:
 `./node_modules/.bin/tsx scripts/spikes/codex-frontends-checklist.ts`. The snapshot reaches the API and UI in
 phase 5 (A5); `GET /api/runtimes` already lists Codex with its adapter.
+
+## 17. Phase 3b done: the Claude Code driver on the person's login (31 October 2026)
+
+Decision 1 was revised on 31 October: no API keys. Tower-driven Claude Code runs use the person's own `claude`
+CLI and their Claude subscription login. A first version on the Agent SDK with an API key was built and then
+replaced, and the SDK dependency was removed.
+
+Each stage prompt runs as one `claude -p --output-format stream-json --verbose --include-hook-events` process in
+its own process group (`server/runtime/claude-code/cli-driver.ts`). Its flags are `--session-id`, or `--resume`
+for a later prompt, `--setting-sources ""`, and `--settings` with the compiled allow and deny rules plus Tower
+hooks. The agents come from the same compiler as `.claude/**` (`--agents`, `--agent`), and the run gets
+`--model <full id>`, `--tools`, `--permission-mode dontAsk`, `--strict-mcp-config` and `--mcp-config`
+(`launch-plan.ts`).
+
+The environment is the base allowlist only. API keys, auth tokens, base URLs and model overrides never pass.
+`claude` reads the login from the person's keychain and `~/.claude` with nothing more than `PATH, HOME, USER,
+LOGNAME, SHELL, LANG, TMPDIR` (checked; `apiKeySource: none`), so no extra variable is allowed. No setting source
+is loaded, so the person's settings, plugins, hooks and alias remaps stay out even though the login is read.
+
+`PreToolUse`, `PostToolUse` and `PostToolUseFailure` command hooks with `onFailure: "block"` run
+`assets/tower-hook.mjs`. That script forwards each call over a per-session Unix socket to the driver
+(`tower-socket.ts`), which applies `decideToolCall` in the Tower process and records denials. The Executer has
+no Bash. Its one tool is `run_command` from `assets/tower-mcp.mjs` (stdio MCP), which runs
+`runAllowlistedCommand` in the sandboxed executor through the same socket. With no executor, Execute is refused.
+
+Evidence comes from several places. Changed files come from a git tree baseline per session. Usage and the
+models that ran come from the result's `modelUsage`; none reported reads as unknown. A main-thread model other
+than the bound one, or any non-Claude model, fails the stage. Denials come from the hooks and from
+`permission_denials`, de-duplicated by `tool_use_id`. Hook runs and failed hook responses are kept per session.
+Abort sends SIGINT and then SIGTERM to the process group. The driver passes `runDriverContract` on a scripted
+CLI stream (`server/testing/fake-claude-cli.ts`) that runs the real hook and MCP scripts.
+
+| Check (live, macOS 26.5, Claude Code 2.1.310, the person's login, `claude-haiku-5-5`) | Result                                                                                                                                                                                                                                                                                                | Evidence                    |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| Login with the allowlisted environment                                                | **Passed.** `apiKeySource: none`, and every stage answered                                                                                                                                                                                                                                            | `live.test.ts`              |
+| Research → Plan → Implement → Execute                                                 | **Passed.** Every stage reported tokens and cost from `modelUsage` (for example, research: 4 input, about 400 output, about 10,900 cache-read tokens, about $0.0007)                                                                                                                                  | `live.test.ts`              |
+| Model that ran, despite this machine's remaps                                         | **Passed.** The Tower's environment and `~/.claude/settings.json` remap every alias to a local proxy and set `CLAUDE_CODE_SUBAGENT_MODEL`. Still, `system/init` and `modelUsage` named only `claude-haiku-5-5` on every stage                                                                         | `live.test.ts`              |
+| Denied writes                                                                         | **Passed.** A write to `notes/todo.txt` was refused by the Tower hook (rule `DEFAULT-DENY`) and recorded. A write to `.env` was refused by Claude Code's own deny rule from the same compiler, which runs before hooks; the file was unchanged and the refusal was recorded from `permission_denials` | `live.test.ts`              |
+| Execute decided by exit code                                                          | **Passed.** The Executer's tools were `Read, Glob, Grep, mcp__tower__run_command` (no Bash). `node test.js` ran in the seatbelt executor and was recorded with exit code 3                                                                                                                            | `live.test.ts`              |
+| A hook process that cannot run                                                        | **Passed.** With the hook's Node binary missing (exit 127), Claude Code refused the `Read` ("blocking because onFailure"). The failed hook response and the refusal were both recorded                                                                                                                | `live.test.ts`, second case |
+| Repository path under a symlink                                                       | **Found and fixed.** Claude Code reports `/private/var/...` for a repository under `/var/...`, and in-repository reads were refused as external. Paths are now compared after resolving links                                                                                                         | `tower-socket.test.ts`      |
+
+`npm test` was replaced by `node test.js` in the live run because npm writes its cache outside the sandbox's
+writable roots. That is a limit of the stage sandbox for npm, not of the driver.
+
+Compared with SDK callbacks, the hooks are a process per call (about 28 ms each, §11 Q5). Failing closed rests on
+Claude Code honouring `onFailure: "block"`, which 2.1.310 does and 2.1.114 did not, so G3 and G6 are verified
+for 2.1.310 on macOS only. A repository cannot switch the hooks off, because no project settings are loaded.
+
+Levels (Tower-driven, `capabilities.ts`): G3 and G6 are **verified** on macOS for 2.1.310. G4, G7, G9 and G11 are
+**configured**. G5 stays **proposed**: Tower orchestration has not been run on Claude Code. The reviewer has not
+run live, so G7 stays configured. G1 and G2 are not available.
+
+Not covered: the binding's own MCP servers (not connected, so their tools stay refused); project skills and
+`CLAUDE.md` (not loaded with no setting sources); the policy file's signature (read without being checked);
+Linux. Tower-driven runs count against the person's subscription.

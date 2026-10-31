@@ -144,14 +144,25 @@ on a platform without an executor is refused at publish with a clear reason.
 
 ### 3b. Claude Code driver, Tower-driven (5 to 6 days) — after 3a
 
-Agent SDK, `settingSources: []`, allowlisted environment, SDK callback hooks wired to the decision core with
-`onFailure: "block"`, Execute through an SDK MCP tool backed by the Tower executor (the Executer has no Bash),
-usage from `modelUsage`, changed files from checkpointing plus a per-run git baseline, abort by interrupt,
-effective-model check against the binding (full model ids only).
+The person's own `claude` CLI, headless, on their Claude subscription login (decision 1, revised 31 October:
+no API keys): `claude -p --output-format stream-json --verbose --include-hook-events`, `--session-id`,
+`--setting-sources ""`, `--settings` with the Tower's permission rules and hooks, `--agents` and `--agent` from
+the existing compiler, `--model <full id>`, an allowlisted environment that carries no API key or auth token.
+Enforcement is file-based: `PreToolUse`, `PostToolUse` and `PostToolUseFailure` command hooks with
+`onFailure: "block"` run a Tower hook script that asks the driver (over a per-session local socket) to apply
+the decision core. Execute through a Tower stdio MCP server (`--mcp-config`, `--strict-mcp-config`) whose one
+tool runs allowlisted commands in the Tower executor (the Executer has no Bash). Usage and the effective model
+from the result's `modelUsage`, denials from `permission_denials` and the hooks, changed files from a per-run
+git baseline, abort by SIGINT then SIGTERM of the process group, effective-model check against the binding
+(full model ids only).
 
-Acceptance: driver contract suite; a live Research → Plan → Implement → Execute run with measured tokens, a
-denied write recorded as a denial, an Execute failure decided by exit code; a forced model alias in the
-environment does not change the model that ran.
+Compared with SDK callbacks, command hooks are a separate process per tool call (about 28 ms, §11 Q5) and
+can fail: `onFailure: "block"` makes a crashed or timed-out hook refuse the call, but this rests on Claude
+Code honouring that setting (observed on 2.1.310, not on 2.1.114), so G3 depends on the pinned version.
+
+Acceptance: driver contract suite; a live Research → Plan → Implement → Execute run on the person's login
+with measured tokens, a denied write recorded as a denial, an Execute failure decided by exit code; this
+machine's alias remaps do not change the model that ran.
 
 ### 3c. Codex driver, Tower-driven (7 to 9 days) — after 3a, P1, P2 (P3 decides the Execute shape)
 
@@ -254,9 +265,9 @@ review; B1 should land before Track A's screens so they are built once, in the n
 
 | Id  | Screen                                                            | What it shows and does                                                                                                                                                                                                                                                                                                                                                                           |
 | --- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A1  | **Govern a repository** (replaces the silent click-to-create)     | Choose the runtime: OpenCode, Claude Code, Codex. For each: installed version and whether it is tested, sign-in or API-key state, the two launch paths with a short summary of their levels. Nothing is created until the person confirms                                                                                                                                                        |
+| A1  | **Govern a repository** (replaces the silent click-to-create)     | Choose the runtime: OpenCode, Claude Code, Codex. For each: installed version and whether it is tested, sign-in or login state, the two launch paths with a short summary of their levels. Nothing is created until the person confirms                                                                                                                                                          |
 | A2  | **Guarantees panel** on the repository page                       | Rows G1 to G11, columns Tower-driven and Manual; each cell a level badge (Verified, Configured, Proposed, Not available) with the evidence on hover (test or probe, date, version, platform). Limits written as sentences under the table ("Codex: commands it treats as safe reads run without asking", "a person can launch Codex with full access unless an administrator sets requirements") |
-| A3  | **Readiness strip** per runtime                                   | New lamps: runtime version tested; sandbox executor available on this machine (Execute); Claude API key configured (Tower-driven); Codex project trusted; Codex hooks trusted (phase 7); session observation available. Each lamp says what to do next                                                                                                                                           |
+| A3  | **Readiness strip** per runtime                                   | New lamps: runtime version tested; sandbox executor available on this machine (Execute); Claude login present (Tower-driven); Codex project trusted; Codex hooks trusted (phase 7); session observation available. Each lamp says what to do next                                                                                                                                                |
 | A4  | **Codex trust card**                                              | Explains why trust is needed, shows the exact entry and the command or app step, a "check again" button that reruns readback; offers to write the entry only with explicit consent, and records that consent in the audit log                                                                                                                                                                    |
 | A5  | **Effective configuration** (replaces "Checked against OpenCode") | Runtime-neutral title; a publish-time snapshot labelled with its launch context and time; per key, value and origin (project, user, flags, managed); a separate "Sessions" list showing, for each observed session, whether its configuration was observed or not inspectable                                                                                                                    |
 | A6  | **Publish dialog**                                                | Files to be written or merged (`.codex/`, `.claude/`, `.opencode/`), which of the person's own entries are kept, guarantees that drop below what the binding requires, and refusal with reasons                                                                                                                                                                                                  |
@@ -273,8 +284,8 @@ model mismatch (A8), and a guarantee shown as Configured until its verification 
 
 ## 8. Decisions needed
 
-1. Tower-driven Claude Code runs need an API key (or Bedrock or Vertex) for the Tower. Accept for the first
-   release (recommended), or add a `claude -p` driver on the person's login with weaker controls?
+1. **Decided (31 October, revised):** Tower-driven Claude Code runs use the person's Claude subscription
+   login through the `claude` CLI; no API keys.
 2. Build 3b, 3c and 3d in parallel after 3a (recommended), or one after another?
 3. Pin one Codex version per Tower release and refuse untested versions (recommended), or follow the latest?
 4. Codex trust: show it as a step for the person (recommended), or also offer to write the trust entry with

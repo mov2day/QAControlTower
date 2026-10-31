@@ -54,7 +54,7 @@ import { buildEvidence, evidenceMarkdown } from './evidence.js'
 import { traceBatch, MAX_BATCH_EVENTS } from './trace-events.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
 import { InstancePool } from './opencode-server.js'
-import { createClaudeCodeAdapter } from './runtime/claude-code/adapter.js'
+import { claudeBindingFor, createClaudeCodeAdapter } from './runtime/claude-code/adapter.js'
 import { createCodexAdapter } from './runtime/codex/adapter.js'
 import { createOpenCodeAdapter } from './runtime/opencode.js'
 import { availableExecutors } from './runtime/executor.js'
@@ -202,7 +202,9 @@ const kit =
     : null
 const runtimes = createRuntimes([
   createOpenCodeAdapter(pool),
-  createClaudeCodeAdapter(),
+  createClaudeCodeAdapter({
+    driver: { binding: (path) => claudeBindingFor(store.get().bindings, path) },
+  }),
   createCodexAdapter(),
 ])
 const orchestrator = new Orchestrator(store, runtimes, inspector)
