@@ -1,0 +1,136 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import type { Binding } from '../../../src/types.js'
+import { cloneBuiltInAgents, DEFAULT_PIPELINE, HARD_DENY_READ } from '../../catalog.js'
+import { absoluteEntry, codexModel, compileCodex, CODEX_PROFILE, renderCodexConfig } from './compile.js'
+import { getPath, parseToml } from './toml.js'
+
+const REPO = '/work/demo'
+
+const binding = (overrides: Partial<Binding> = {}): Binding =>
+  ({
+    id: 'bnd_cx',
+    repositoryName: 'demo',
+    repositoryPath: REPO,
+    runtime: 'codex',
+    status: 'published',
+    policyVersion: 1,
+    defaultModel: 'openai/gpt-5.4',
+    agents: cloneBuiltInAgents(),
+    pipeline: structuredClone(DEFAULT_PIPELINE),
+    budgets: { maxRunMinutes: 10, maxRepairAttempts: 2, maxReviewRounds: 2 },
+    reviewPolicy: { assertionChanges: true, sensitivePaths: [] },
+    revokedSkills: [],
+    createdAt: '',
+    updatedAt: '',
+    publishedAt: null,
+    revocation: null,
+    lastDeployment: null,
+    ...overrides,
+  }) as Binding
+
+const configOf = (source: Binding, mcpServers?: string[]) => {
+  const compiled = compileCodex(source, { repositoryPath: REPO, mcpServers })
+  return { compiled, data: parseToml(renderCodexConfig(compiled.settings)).data }
+}
+const filesystem = (data: ReturnType<typeof configOf>['data']) =>
+  getPath(data, ['permissions', CODEX_PROFILE, 'filesystem']) as Record<string, string>
+
+describe('compileCodex', () => {
+  it('matches the golden files for the built-in binding', async () => {
+    const { compiled } = configOf(binding(), ['docs'])
+    await expect(renderCodexConfig(compiled.settings)).toMatchFileSnapshot('__golden__/config.toml')
+    await expect(compiled.agentsMd).toMatchFileSnapshot('__golden__/AGENTS.section.md')
+    await expect(compiled.agents.find((agent) => agent.id === 'implementer')!.content).toMatchFileSnapshot(
+      '__golden__/implementer.toml',
+    )
+  })
+
+  it('sets one session-wide policy Codex 0.165 accepts', () => {
+    const { data } = configOf(binding())
+    expect(data).toMatchObject({
+      model: 'gpt-5.4',
+      approval_policy: 'on-request',
+      sandbox_mode: 'workspace-write',
+      web_search: 'disabled',
+      default_permissions: CODEX_PROFILE,
+      features: { multi_agent: false },
+      sandbox_workspace_write: { network_access: false, writable_roots: [] },
+    })
+    expect(getPath(data, ['permissions', CODEX_PROFILE, 'extends'])).toBe(':workspace')
+  })
+
+  it('denies every hard-denied read and the Tower secret, and keeps .git, .codex and workflows read-only', () => {
+    const entries = filesystem(configOf(binding()).data)
+    for (const pattern of HARD_DENY_READ) expect(entries[absoluteEntry(REPO, pattern)]).toBe('deny')
+    expect(entries[`${REPO}/.codex/control-tower/secret.json`]).toBe('deny')
+    expect(entries[`${REPO}/.git`]).toBe('read')
+    expect(entries[`${REPO}/**/.git/**`]).toBe('read')
+    expect(entries[`${REPO}/.codex`]).toBe('read')
+    expect(entries[`${REPO}/.github/workflows`]).toBe('read')
+    expect(entries[`${REPO}/AGENTS.md`]).toBe('read')
+    // A path denied for reading is not also listed as readable.
+    expect(entries[`${REPO}/*.env`]).toBe('deny')
+  })
+
+  it("adds the baseline's denials", () => {
+    const entries = filesystem(
+      configOf(binding({ baseline: { denyRead: ['secrets/**'], denyEdit: ['infra/**'], denyCommands: [] } }))
+        .data,
+    )
+    expect(entries[`${REPO}/secrets`]).toBe('deny')
+    expect(entries[`${REPO}/infra`]).toBe('read')
+  })
+
+  it('is read-only when no active agent may edit', () => {
+    const source = binding()
+    for (const agent of source.agents) agent.authority.edit = { default: 'deny', allow: [], deny: [] }
+    const { data } = configOf(source)
+    expect(data.sandbox_mode).toBe('read-only')
+    expect(getPath(data, ['permissions', CODEX_PROFILE, 'extends'])).toBe(':read-only')
+  })
+
+  it('compiles a revoked binding read-only, with no agents and the same denials', () => {
+    const { compiled, data } = configOf(binding({ status: 'revoked' }), ['docs'])
+    expect(data.sandbox_mode).toBe('read-only')
+    expect(compiled.agents).toEqual([])
+    expect(data.agents).toBeUndefined()
+    expect(filesystem(data)[`${REPO}/**/.env`]).toBe('deny')
+    expect(compiled.agentsMd).toContain('revoked')
+    expect(getPath(data, ['mcp_servers', 'docs', 'enabled'])).toBe(false)
+  })
+
+  it('switches MCP servers off unless granted, and limits a granted one to its tools', () => {
+    const source = binding({
+      mcpAccess: [{ server: 'docs', tools: [{ name: 'search', write: false }], stages: ['research'] }],
+    })
+    const { compiled, data } = configOf(source, ['docs', 'github'])
+    expect(getPath(data, ['mcp_servers', 'github', 'enabled'])).toBe(false)
+    expect(getPath(data, ['mcp_servers', 'docs', 'enabled_tools'])).toEqual(['search'])
+    expect(compiled.warnings.join(' ')).toContain('not in a quarantined reader')
+  })
+
+  it('leaves the model unset and warns for a model Codex cannot run', () => {
+    const { compiled, data } = configOf(binding({ defaultModel: 'anthropic/claude-sonnet-5-5' }))
+    expect(data.model).toBeUndefined()
+    expect(compiled.warnings[0]).toContain('not a Codex model')
+  })
+
+  it('declares an agent file per active agent', () => {
+    const { compiled, data } = configOf(binding())
+    expect(compiled.agents.length).toBeGreaterThan(0)
+    for (const agent of compiled.agents) {
+      expect(getPath(data, ['agents', agent.id, 'config_file'])).toBe(`agents/${agent.id}.toml`)
+      expect(parseToml(agent.content).data.developer_instructions).toBeTruthy()
+    }
+  })
+})
+
+describe('codexModel', () => {
+  it.each([
+    ['gpt-5.4', 'gpt-5.4'],
+    ['openai/gpt-5.4', 'gpt-5.4'],
+    ['anthropic/claude', null],
+    [null, null],
+  ])('%s → %s', (input, expected) => expect(codexModel(input).model).toBe(expected))
+})
