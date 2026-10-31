@@ -42,6 +42,7 @@ export interface CapabilityEntry {
 }
 
 const OPENCODE_VERIFIED = ['1.18.23']
+const CODEX_VERIFIED = ['0.165.0']
 const entry = (
   runtime: DescribedRuntime,
   path: LaunchPath,
@@ -192,20 +193,62 @@ export const CAPABILITIES: CapabilityEntry[] = [
   entry('claude-code', 'manual', 'G5', 'proposed', 'Delegation gate on the Agent tool (phase 4).'),
   entry('claude-code', 'manual', 'G9', 'proposed', 'SessionStart observation (P8).'),
 
-  // Codex: no adapter yet (phases 3c and 3d).
+  // Codex, Tower-driven: the app-server driver (phase 3c). Evidence from Codex 0.165.0 on macOS only.
   entry(
     'codex',
     'tower',
     'G1',
-    'proposed',
-    'Sandbox and permission profile per turn; observed for command/exec only.',
-    'adapters-scoping.md §14.6, §14.7',
+    'configured',
+    'A read-only permission profile with the secrets denied is passed on every turn; in a model turn it refused secret reads and writes, but Codex does not report those refusals, so the Tower cannot record them.',
+    'scripts/spikes/codex-approval-spike.mjs (P2 D, E), adapters-scoping.md §15.1',
+    { platforms: ['darwin'] },
   ),
-  entry('codex', 'tower', 'G2', 'proposed', 'One thread and sandbox per stage.'),
-  entry('codex', 'tower', 'G3', 'proposed', 'The Tower answers approval requests (P2).'),
-  entry('codex', 'tower', 'G4', 'proposed', 'Commands Codex treats as safe reads run without asking.'),
-  entry('codex', 'tower', 'G6', 'proposed', 'Execute through command/exec under the stage profile.'),
+  entry(
+    'codex',
+    'tower',
+    'G2',
+    'configured',
+    "One thread per stage, each turn under its own agent's profile. Sub-agent tools stay offered on gpt-6 models; whether they inherit the profile is untested (P4).",
+    'server/runtime/codex/driver.test.ts, adapters-scoping.md §15.1',
+    { platforms: ['darwin'] },
+  ),
+  entry(
+    'codex',
+    'tower',
+    'G3',
+    'verified',
+    'Every file edit asks; the Tower decides each path and records refusals. Commands ask only to leave the sandbox, and are always declined.',
+    'scripts/spikes/codex-driver-live.ts (I3), server/runtime/codex/driver.test.ts',
+    { platforms: ['darwin'], versions: CODEX_VERIFIED },
+  ),
+  entry(
+    'codex',
+    'tower',
+    'G4',
+    'configured',
+    'Commands the sandbox permits run without asking, and commands it refuses are not reported. Read rules therefore come from the sandbox, not from approvals.',
+    'scripts/spikes/codex-approval-spike.mjs (P2), adapters-scoping.md §15.1',
+    { platforms: ['darwin'] },
+  ),
+  entry(
+    'codex',
+    'tower',
+    'G6',
+    'verified',
+    "Execute runs allowlisted commands through a Tower tool in Codex's sandbox (command/exec); the model's own shell never decides it.",
+    'server/runtime/executor.test.ts (codex-command-exec), scripts/spikes/codex-driver-live.ts (E1)',
+    { platforms: ['darwin'], versions: CODEX_VERIFIED },
+  ),
   entry('codex', 'tower', 'G8', 'proposed', 'config/read with origins, as a publish-time snapshot.'),
+  entry(
+    'codex',
+    'tower',
+    'G11',
+    'configured',
+    'Thread, turn and item ids and token counts from the driver; cost is not reported.',
+    'scripts/spikes/codex-driver-live.ts',
+    { platforms: ['darwin'] },
+  ),
   entry(
     'codex',
     'manual',
