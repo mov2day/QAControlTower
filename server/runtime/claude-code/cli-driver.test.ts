@@ -7,19 +7,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Binding } from '../../../src/types.js'
 import { compilePluginPolicy } from '../../policy.js'
 import { claudeBinding } from '../../testing/claude-binding.js'
-import { FakeClaudeSdk, type FakeToolCall } from '../../testing/fake-claude-sdk.js'
+import { FakeClaudeCli, type FakeToolCall } from '../../testing/fake-claude-cli.js'
 import { runDriverContract, type ContractHarness } from '../contract.js'
 import { MODEL_OVERRIDE_VARIABLES } from '../env.js'
 import type { ExecResult, SandboxedExecutor } from '../executor.js'
 import type { ChangedFile } from '../types.js'
 import type { ChangeTracker } from './baseline.js'
-import { ClaudeCodeDriver, NO_EXECUTOR, type ClaudeCodeDriverOptions } from './driver.js'
+import { ClaudeCliDriver, NO_EXECUTOR, type ClaudeCliDriverOptions } from './cli-driver.js'
 import { RUN_COMMAND_TOOL } from './tools.js'
 
 const ENV: NodeJS.ProcessEnv = {
-  PATH: '/usr/bin:/bin',
+  PATH: process.env.PATH,
   HOME: '/Users/person',
-  ANTHROPIC_API_KEY: 'sk-ant-test',
+  ANTHROPIC_API_KEY: 'sk-ant-person',
+  ANTHROPIC_AUTH_TOKEN: 'person-token',
   ANTHROPIC_DEFAULT_SONNET_MODEL: 'other-vendor-model',
   ANTHROPIC_BASE_URL: 'http://127.0.0.1:4000',
   CLAUDE_CODE_SUBAGENT_MODEL: 'other-vendor-model',
@@ -36,8 +37,8 @@ const execResult = (exitCode: number): ExecResult => ({
   executor: 'tower-seatbelt',
 })
 
-function setup(overrides: Partial<ClaudeCodeDriverOptions> = {}, exits: Record<string, number> = {}) {
-  const fake = new FakeClaudeSdk()
+function setup(overrides: Partial<ClaudeCliDriverOptions> = {}, exits: Record<string, number> = {}) {
+  const cli = new FakeClaudeCli()
   const executor: SandboxedExecutor = {
     id: 'tower-seatbelt',
     run: vi.fn(async (request) => execResult(exits[request.argv.join(' ')] ?? 0)),
@@ -58,17 +59,18 @@ function setup(overrides: Partial<ClaudeCodeDriverOptions> = {}, exits: Record<s
     }
     return bindings.get(root)!
   }
-  const driver = new ClaudeCodeDriver({
+  const driver = new ClaudeCliDriver({
     binding: bindingOf,
     policy: async (root) => compilePluginPolicy(bindingOf(root), 'http://127.0.0.1:9'),
-    sdk: fake.sdk,
+    launch: cli.launch,
+    binary: '/opt/claude',
+    version: async () => '2.1.310',
     executors: async () => [executor],
     changes,
     env: ENV,
-    tempRoot: tmpdir(),
+    graceSeconds: 0.05,
     ...overrides,
   })
-  // The scripted tracker reports what the next prompted session is meant to have changed.
   const prompt = driver.prompt.bind(driver)
   driver.prompt = async (root, sessionId, request) => {
     changed.set(sessionId, pendingChanges)
@@ -76,10 +78,9 @@ function setup(overrides: Partial<ClaudeCodeDriverOptions> = {}, exits: Record<s
     return prompt(root, sessionId, request)
   }
   return {
-    fake,
+    cli,
     driver,
     executor,
-    bindings,
     setChanges: (files: ChangedFile[]) => {
       pendingChanges = files
     },
@@ -87,7 +88,7 @@ function setup(overrides: Partial<ClaudeCodeDriverOptions> = {}, exits: Record<s
 }
 
 function harness(): ContractHarness {
-  const { fake, driver, setChanges } = setup({}, { 'npm test': 1, 'npm run lint': 0 })
+  const { cli, driver, setChanges } = setup({}, { 'npm test': 1, 'npm run lint': 0 })
   let reply = 'finished'
   let failure: string | null = null
   let left: Parameters<ContractHarness['leave']>[0] | null = null
@@ -103,7 +104,7 @@ function harness(): ContractHarness {
       ...(evidence.denied ?? []).map((d) => ({ tool: 'Write', input: { file_path: `${root}/${d.target}` } })),
     ]
     setChanges((evidence.changed ?? []).map((c) => ({ ...c })))
-    fake.next({
+    cli.next({
       text: reply,
       calls,
       ...(evidence.tokens ? { usage: { 'claude-sonnet-5-5': evidence.tokens } } : {}),
@@ -126,31 +127,33 @@ function harness(): ContractHarness {
   }
 }
 
-runDriverContract('ClaudeCodeDriver', harness)
+runDriverContract('ClaudeCliDriver', harness)
 
 const folders: string[] = []
 afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
 
-describe('ClaudeCodeDriver', () => {
-  it("starts Claude Code without the person's settings, model remaps or login", async () => {
-    const { fake, driver } = setup()
+describe('ClaudeCliDriver', () => {
+  it("starts claude on the person's login, with no credential, setting source or model remap", async () => {
+    const { cli, driver } = setup()
     const session = await driver.createSession('/repo', 'Research')
     await driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })
-    const { options } = fake.calls[0]
-    expect(options.settingSources).toEqual([])
-    expect(options.model).toBe('claude-sonnet-5-5')
-    expect(options.sessionId).toBe(session.id)
-    for (const name of MODEL_OVERRIDE_VARIABLES) expect(options.env).not.toHaveProperty(name)
-    expect(options.env?.CLAUDE_CONFIG_DIR).not.toContain('/Users/person')
-    expect(driver.observed(session.id)?.model).toBe('claude-sonnet-5-5')
+    const [launch] = cli.launches
+    expect(launch.binary).toBe('/opt/claude')
+    expect(launch.prompt).toBe('go')
+    expect(launch.args[launch.args.indexOf('--setting-sources') + 1]).toBe('')
+    expect(launch.args[launch.args.indexOf('--model') + 1]).toBe('claude-sonnet-5-5')
+    for (const name of [...MODEL_OVERRIDE_VARIABLES, 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) {
+      expect(launch.env).not.toHaveProperty(name)
+    }
+    expect(driver.observed(session.id)).toMatchObject({ model: 'claude-sonnet-5-5', apiKeySource: 'none' })
     await driver.stopAll()
   })
 
   it('records a denied write once, with the Tower rule, though Claude Code lists it too', async () => {
-    const { fake, driver } = setup()
-    fake.next({ calls: [{ tool: 'Edit', input: { file_path: '/repo/.env' } }] })
+    const { cli, driver } = setup()
+    cli.next({ calls: [{ tool: 'Edit', input: { file_path: '/repo/.env' } }] })
     const session = await driver.createSession('/repo', 'Implement')
     await driver.prompt('/repo', session.id, { agent: 'implementer', text: 'go' })
     const { deniedCalls } = await driver.collect('/repo', session.id)
@@ -159,35 +162,9 @@ describe('ClaudeCodeDriver', () => {
     expect(deniedCalls[0].detail).toMatch(/rule /)
   })
 
-  it('lists refusals Claude Code made on its own rules, translated', async () => {
-    const { fake, driver } = setup()
-    const session = await driver.createSession('/repo', 'Implement')
-    const prompt = fake.sdk.query
-    fake.sdk.query = ((params: Parameters<typeof prompt>[0]) => {
-      const query = prompt(params)
-      const next = query.next.bind(query)
-      query.next = async () => {
-        const step = await next()
-        if (!step.done && step.value.type === 'result') {
-          step.value.permission_denials.push({
-            tool_name: 'Bash',
-            tool_use_id: 'tu_rule',
-            tool_input: { command: 'rm -rf /' },
-          })
-        }
-        return step
-      }
-      return query
-    }) as typeof prompt
-    await driver.prompt('/repo', session.id, { agent: 'implementer', text: 'go' })
-    expect((await driver.collect('/repo', session.id)).deniedCalls).toEqual([
-      expect.objectContaining({ tool: 'bash', target: 'rm -rf /' }),
-    ])
-  })
-
-  it('decides Execute by the exit code the executor returned', async () => {
-    const { fake, driver, executor } = setup({}, { 'npm test': 3 })
-    fake.next({
+  it('decides Execute by the exit code the executor returned, not by the reply', async () => {
+    const { cli, driver, executor } = setup({}, { 'npm test': 3 })
+    cli.next({
       text: 'all good, tests passed',
       calls: [{ tool: RUN_COMMAND_TOOL, input: { argv: ['npm', 'test'] } }],
     })
@@ -199,27 +176,27 @@ describe('ClaudeCodeDriver', () => {
     expect(executor.run).toHaveBeenCalledTimes(1)
   })
 
-  it('refuses Execute without a sandboxed executor and never starts Claude Code', async () => {
-    const { fake, driver } = setup({ executors: async () => [] })
+  it('refuses Execute without a sandboxed executor and never starts claude', async () => {
+    const { cli, driver } = setup({ executors: async () => [] })
     const session = await driver.createSession('/repo', 'Execute')
     await expect(driver.prompt('/repo', session.id, { agent: 'executer', text: 'go' })).rejects.toThrow(
       NO_EXECUTOR,
     )
-    expect(fake.calls).toEqual([])
+    expect(cli.launches).toEqual([])
   })
 
-  it('refuses without an API key, with an alias model, or without a policy', async () => {
-    const { ANTHROPIC_API_KEY: _key, ...noKey } = ENV
-    const keyless = setup({ env: noKey })
-    let session = await keyless.driver.createSession('/repo', 'Research')
-    await expect(
-      keyless.driver.prompt('/repo', session.id, { agent: 'research', text: 'go' }),
-    ).rejects.toThrow(/ANTHROPIC_API_KEY/)
-    const { driver } = setup()
+  it('refuses an untested Claude Code, an alias model, or a missing policy', async () => {
+    const old = setup({ version: async () => '2.1.114' })
+    let session = await old.driver.createSession('/repo', 'Research')
+    await expect(old.driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })).rejects.toThrow(
+      /2\.1\.114/,
+    )
+    const { driver, cli } = setup()
     session = await driver.createSession('/repo', 'Research')
     await expect(
       driver.prompt('/repo', session.id, { agent: 'research', text: 'go', model: 'sonnet' }),
     ).rejects.toThrow(/not a full Claude model id/)
+    expect(cli.launches).toEqual([])
     const unpublished = setup({ policy: async () => null })
     session = await unpublished.driver.createSession('/repo', 'Research')
     await expect(
@@ -227,49 +204,65 @@ describe('ClaudeCodeDriver', () => {
     ).rejects.toThrow(/No published policy/)
   })
 
-  it('fails the stage when the main thread ran on another model', async () => {
-    const { fake, driver } = setup()
-    fake.next({ model: 'other-vendor-model', usage: { 'other-vendor-model': 10 } })
-    const session = await driver.createSession('/repo', 'Research')
+  it('fails the stage when the main thread or modelUsage shows another model', async () => {
+    const { cli, driver } = setup()
+    cli.next({ model: 'other-vendor-model', usage: { 'other-vendor-model': 10 } })
+    let session = await driver.createSession('/repo', 'Research')
     await expect(driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })).rejects.toThrow(
       'The stage was bound to claude-sonnet-5-5 but ran on other-vendor-model.',
     )
     expect((await driver.usage('/repo', session.id)).input).toBe(10)
+    cli.next({ usage: { 'claude-sonnet-5-5': 5, 'gpt-x': 5 } })
+    session = await driver.createSession('/repo', 'Research')
+    await expect(driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })).rejects.toThrow(
+      /ran on gpt-x/,
+    )
   })
 
-  it('sums usage across models, subagents included', async () => {
-    const { fake, driver } = setup()
-    fake.next({ usage: { 'claude-sonnet-5-5': 100, 'claude-haiku-5-5': 20 } })
+  it('sums usage across Claude models, subagents included', async () => {
+    const { cli, driver } = setup()
+    cli.next({ usage: { 'claude-sonnet-5-5': 100, 'claude-haiku-5-5': 20 } })
     const session = await driver.createSession('/repo', 'Research')
     await driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })
     const usage = await driver.usage('/repo', session.id)
     expect(usage.input).toBe(120)
     expect(usage.reportedMessages).toBe(1)
+    expect(driver.observed(session.id)?.models).toEqual(['claude-sonnet-5-5', 'claude-haiku-5-5'])
   })
 
-  it('interrupts a running stage on abort, and answers false when nothing runs', async () => {
-    const { fake, driver } = setup()
-    fake.next({ hang: true })
+  it('says why when claude exits without a result', async () => {
+    const { cli, driver } = setup()
+    cli.next({ crash: 'Not logged in · Please run /login' })
+    const session = await driver.createSession('/repo', 'Research')
+    await expect(driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })).rejects.toThrow(
+      /Not logged in/,
+    )
+  })
+
+  it('aborts with SIGINT, then SIGTERM, and answers false when nothing runs', async () => {
+    const { cli, driver } = setup()
+    cli.next({ hang: true })
     const session = await driver.createSession('/repo', 'Research')
     expect(await driver.abort('/repo', session.id)).toBe(false)
     const running = driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })
-    await vi.waitFor(() => expect(fake.calls).toHaveLength(1))
+    await vi.waitFor(() => expect(cli.launches).toHaveLength(1))
+    await vi.waitFor(async () => expect(driver.observed(session.id)).not.toBeNull())
     expect(await driver.abort('/repo', session.id)).toBe(true)
-    await running
-    expect(fake.interrupted).toEqual([1])
+    await expect(running).rejects.toThrow(/aborted/)
+    expect(cli.launches[0].signals[0]).toBe('SIGINT')
   })
 
   it('resumes the same Claude Code session on a second prompt', async () => {
-    const { fake, driver } = setup()
+    const { cli, driver } = setup()
     const session = await driver.createSession('/repo', 'Plan')
     await driver.prompt('/repo', session.id, { agent: 'planner', text: 'one' })
     await driver.prompt('/repo', session.id, { agent: 'planner', text: 'two' })
-    expect(fake.calls[1].options.resume).toBe(session.id)
-    expect(fake.calls[1].options.sessionId).toBeUndefined()
+    expect(cli.launches[1].args).toContain('--resume')
+    expect(cli.launches[1].args).not.toContain('--session-id')
   })
 
   it('reports files changed in a real repository through the git baseline', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'ct-claude-driver-'))
+    const root = mkdtempSync(join(tmpdir(), 'ct-claude-cli-'))
     folders.push(root)
     const git = (...args: string[]) =>
       execFileSync('git', args, { cwd: root, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
@@ -277,11 +270,13 @@ describe('ClaudeCodeDriver', () => {
     writeFileSync(join(root, 'a.ts'), 'one\n')
     git('add', '-A')
     git('-c', 'user.email=t@e', '-c', 'user.name=T', 'commit', '-qm', 'base')
-    const fake = new FakeClaudeSdk()
-    const driver = new ClaudeCodeDriver({
+    const cli = new FakeClaudeCli()
+    const driver = new ClaudeCliDriver({
       binding: (path) => claudeBinding(path),
       policy: async (path) => compilePluginPolicy(claudeBinding(path), 'http://127.0.0.1:9'),
-      sdk: fake.sdk,
+      launch: cli.launch,
+      binary: '/opt/claude',
+      version: async () => '2.1.310',
       env: ENV,
     })
     const session = await driver.createSession(root, 'Implement')
