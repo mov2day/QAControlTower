@@ -47,6 +47,7 @@ import { computeMetrics } from './metrics.js'
 import { probePolicy } from './probe.js'
 import { TEMPLATES, applyTemplate } from './templates.js'
 import { EMPTY_ORG_POLICY, configHash, narrowForDeploy, orgPolicyHash } from './org-policy.js'
+import { managedSettingsFor } from './runtime/claude-code/managed-settings.js'
 import { HARD_DENY_BASH, HARD_DENY_EDIT, HARD_DENY_READ } from './catalog.js'
 import { listDirectory, safeDirectory, trackedFiles } from './repo-files.js'
 import { checkRules } from './rules.js'
@@ -1226,6 +1227,11 @@ const server = createServer(async (req, res) => {
     // --- organisation policy ---------------------------------------------------
     if (route('GET', /^\/api\/org-policy$/, url, method)) {
       return send(res, 200, store.get().settings.orgPolicy ?? EMPTY_ORG_POLICY)
+    }
+
+    // Claude Code managed settings carrying the organisation's denies, for administrators to install.
+    if (route('GET', /^\/api\/org-policy\/claude-managed-settings$/, url, method)) {
+      return send(res, 200, managedSettingsFor(store.get().settings.orgPolicy))
     }
 
     if (route('PUT', /^\/api\/org-policy$/, url, method)) {

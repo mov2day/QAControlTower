@@ -36,7 +36,7 @@ export function verifyClaudeCode(
   binding: Binding,
   config: ClaudeCodeConfig,
   installed: string | null,
-  enforcer: { installed: boolean },
+  enforcer: { installed: boolean; hooksOff?: boolean },
 ): VerificationReport {
   const global: string[] = []
   const warnings: string[] = []
@@ -60,6 +60,11 @@ export function verifyClaudeCode(
   }
   if (!enforcer.installed) {
     global.push('The enforcement hook is not installed yet, so this binding cannot run.')
+  }
+  if (enforcer.hooksOff) {
+    global.push(
+      '.claude/settings.local.json sets disableAllHooks, which switches the Tower hook off in sessions started in this checkout. The Tower does not change that file; remove the setting.',
+    )
   }
 
   const unconfirmed = new Set<string>()

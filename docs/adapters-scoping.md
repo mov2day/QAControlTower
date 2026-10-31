@@ -754,3 +754,69 @@ run live, so G7 stays configured. G1 and G2 are not available.
 Not covered: the binding's own MCP servers (not connected, so their tools stay refused); project skills and
 `CLAUDE.md` (not loaded with no setting sources); the policy file's signature (read without being checked);
 Linux. Tower-driven runs count against the person's subscription.
+
+## 18. Phase 4 done: Claude Code sessions a person starts (31 October 2026)
+
+### 18.1 Probe P8 and the hook facts (Claude Code 2.1.310, macOS, the person's login)
+
+`scripts/spikes/claude-manual-hooks-spike.mjs` registers a logger for every hook event in a throwaway repository
+and runs `claude -p` there with `--setting-sources project`, full model ids, and model override variables
+removed.
+
+| Question                                          | Result                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which agent is the main thread?                   | **`agent_type`** on every main-thread event names the settings' `agent` (here `lead`). A subagent's events add `agent_id` and carry its own `agent_type`. All share the session's `session_id`                                                                                               |
+| What does SessionStart carry?                     | `agent_type`, `source` (`startup`), `cwd`, `transcript_path`, `session_id`. **No model** and no settings sources: those are read by the hook itself                                                                                                                                          |
+| Does a model override reach hooks?                | **Yes.** `CLAUDE_CODE_SUBAGENT_MODEL` is in the hook's environment                                                                                                                                                                                                                           |
+| What does UserPromptSubmit get for `/approve`?    | **The typed text**, `/approve plan`, not the command file's body                                                                                                                                                                                                                             |
+| How does the Agent tool run a subagent?           | **In the background.** PostToolUse answers `{isAsync: true, status: "async_launched", agentId, resolvedModel}`. The subagent's reply arrives in SubagentStop's `last_assistant_message`, and the main thread is then told through a `<task-notification>` prompt that fires UserPromptSubmit |
+| Does `updatedInput` on an Agent call take effect? | **Yes.** The subagent received the rewritten prompt                                                                                                                                                                                                                                          |
+| Hooks in a workspace not yet trusted              | Hooks ran; `permissions.allow` was ignored ("this workspace has not been trusted"), so `dontAsk` refused Bash after the hook allowed it                                                                                                                                                      |
+
+From the live acceptance run below: Claude Code checks its own deny rules **before** hooks, so a write to a path
+on that list never reaches the hook and is not recorded (the file stays unchanged).
+
+### 18.2 What was built
+
+- `server/assets/control-tower/claude-hook.mjs`, deployed as `.claude/control-tower/hook.mjs` next to `core.js`.
+  The materializer now writes `.claude/settings.json` live (the staged file of earlier deploys is removed). One
+  process per event; stage state, pending stages and the outbox live in `.claude/control-tower/state/` behind a
+  lock.
+  - **PreToolUse:** the policy's signature, expiry, organisation deny and revocation, then `evaluateToolCall`
+    through `claudeToolCall` (the Claude Code tool table, now in `core.js`; a test keeps it equal to
+    `tools.ts`). Unknown tools are refused. A missing policy, or any failure, exits 2.
+  - **Stage order** for the orchestrator's Agent calls uses `pipelineDecision`. A new stage is refused while
+    another is still running (`PIPELINE-STAGE-RUNNING`, cleared after an hour without a result). The reviewer's
+    prompt and rework briefs are put in through `updatedInput`.
+  - **SubagentStop** records the stage's reply or the review's verdict. The next-step hint goes to the
+    orchestrator on the `<task-notification>` that follows.
+  - **UserPromptSubmit:** `/approve`, `/reject` and `/scope` as the person typed them. Request scope comes from
+    the person's own words; task notifications are never taken as the person.
+  - **PostToolUseFailure:** the exit code from `^Exit code N`, otherwise unknown. Web and MCP results that
+    look like instructions raise an alert and a warning to the session; Claude Code does not let a hook
+    rewrite a built-in tool's output.
+  - **SessionStart observation:** the agent the session started as, the settings files present (managed, user,
+    project, local) with any `disableAllHooks`, and model overrides from the environment and settings `env`.
+    Flags: `REVIEWER-INDEPENDENCE-NOT-GUARANTEED` (`CLAUDE_CODE_SUBAGENT_MODEL`), `MODEL-OVERRIDES-PRESENT`,
+    `HOOKS-DISABLED`, `PIPELINE-BYPASSED` (started as a stage agent with `--agent`), `AGENT-NOT-GOVERNED`.
+- Publish fails its check when `.claude/settings.local.json` sets `disableAllHooks`; the Tower does not change
+  that file.
+- `GET /api/org-policy/claude-managed-settings`: managed settings carrying the hard floor and the organisation's
+  denies, `disableBypassPermissionsMode: "disable"` and `disableAllHooks: false`, with notes on what they do not
+  do (`managed-settings.ts`).
+
+### 18.3 Live acceptance (`manual-live.test.ts`, `CT_LIVE_CLAUDE=1`, 2.1.310, macOS, `claude-haiku-5-5`)
+
+| Check                                                    | Result                                                                           |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Planner started before research                          | **Refused** by the hook (`PIPELINE-GATE`), recorded                              |
+| Research run in the background                           | **Recorded** at SubagentStop (`STAGE-RAN`); the hint named the reviewer as next  |
+| `--agent implementer` writing `docs/notes.md`            | **Refused** by the hook (default deny) and recorded; the file was not created    |
+| `--agent implementer` writing `.github/workflows/ci.yml` | Refused by Claude Code's own deny rule before the hook; not recorded by the hook |
+| Session observation                                      | Agent `orchestrator`, settings sources and the subagent model override flagged   |
+
+Not live: the reviewer and rework loop, `/approve`, `/reject` and `/scope` (covered with recorded hook inputs in
+`manual-hook.test.ts`), the managed settings file on a machine, delivery to a running Tower, and Linux.
+
+Levels (manual path, `capabilities.ts`): G3 and G5 **verified** on macOS for 2.1.310. G4, G7, G8, G9, G10 and G11
+**configured**. G1 not available.

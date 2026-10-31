@@ -46,9 +46,9 @@ const binding = (repositoryPath: string, overrides: Partial<Binding> = {}): Bind
   } as Binding
 }
 
-/** Phase 4 turns this on once the hook exists; until then settings are only staged. */
-const live = new ClaudeCodeMaterializer({ version: async () => '2.1.310', enforcerInstalled: true })
-const materializer = new ClaudeCodeMaterializer({ version: async () => '2.1.310' })
+/** The hook ships with every deploy; switching it off stages the settings instead (kept for that case). */
+const live = new ClaudeCodeMaterializer({ version: async () => '2.1.310' })
+const materializer = new ClaudeCodeMaterializer({ version: async () => '2.1.310', enforcerInstalled: false })
 const request = (b: Binding, skills: SkillRef[] = []) => ({
   binding: b,
   skills,
@@ -165,7 +165,40 @@ describe('ClaudeCodeMaterializer.deploy', () => {
   })
 })
 
-describe('before the enforcement hook exists', () => {
+describe('the enforcement hook', () => {
+  it('ships the hook and the decision core next to the policy, so the live settings point at real files', async () => {
+    const repo = await repoWithGit()
+    const result = await live.deploy(request(binding(repo)))
+    for (const file of ['.claude/control-tower/hook.mjs', '.claude/control-tower/core.js']) {
+      expect(result.files).toContain(file)
+      expect(existsSync(join(repo, file))).toBe(true)
+    }
+    const settings = JSON.parse(await read(repo, '.claude/settings.json'))
+    expect(settings.hooks.PreToolUse[0].hooks[0].command).toContain('.claude/control-tower/hook.mjs')
+    expect(result.verification.problems.join(' ')).not.toMatch(/not installed/)
+  })
+
+  it('removes settings staged by an earlier deploy once they are live', async () => {
+    const repo = await repoWithGit()
+    await materializer.deploy(request(binding(repo)))
+    expect(existsSync(join(repo, '.claude/control-tower/settings.staged.json'))).toBe(true)
+    await live.deploy(request(binding(repo)))
+    expect(existsSync(join(repo, '.claude/control-tower/settings.staged.json'))).toBe(false)
+  })
+
+  it('reports disableAllHooks in the local settings, which it does not change', async () => {
+    const repo = await repoWithGit()
+    await mkdir(join(repo, '.claude'), { recursive: true })
+    const mine = JSON.stringify({ disableAllHooks: true })
+    await writeFile(join(repo, '.claude', 'settings.local.json'), mine)
+    const result = await live.deploy(request(binding(repo)))
+    expect(result.verification.ok).toBe(false)
+    expect(result.verification.problems.join(' ')).toMatch(/settings\.local\.json sets disableAllHooks/)
+    expect(await read(repo, '.claude/settings.local.json')).toBe(mine)
+  })
+})
+
+describe('with the hook switched off', () => {
   it('stages the settings instead of making them live, so no fail-closed hook points at a missing file', async () => {
     const repo = await repoWithGit()
     await mkdir(join(repo, '.claude'), { recursive: true })

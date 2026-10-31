@@ -1,6 +1,7 @@
 import { constants } from 'node:fs'
 import { access, chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Binding, DeploymentResult } from '../../../src/types.js'
 import { sha256 } from '../../hash.js'
 import {
@@ -29,7 +30,15 @@ import { claudeCodeVersion, verifyClaudeCode } from './verify.js'
 const MANIFEST = '.claude/control-tower/managed.json'
 const STAGED = '.claude/control-tower/settings.staged.json'
 const SETTINGS = '.claude/settings.json'
+const LOCAL_SETTINGS = '.claude/settings.local.json'
 const OWNED_GITIGNORE = 'state/\nsecret.json\n'
+
+const assets = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'assets', 'control-tower')
+/** The hook `HOOK_COMMAND` runs, and the decision core it imports, copied verbatim. */
+export const HOOK_FILES: ReadonlyArray<readonly [string, string]> = [
+  ['.claude/control-tower/hook.mjs', join(assets, 'claude-hook.mjs')],
+  ['.claude/control-tower/core.js', join(assets, 'core.js')],
+]
 
 async function readJson(path: string): Promise<{ present: boolean; value: unknown }> {
   let text: string
@@ -59,8 +68,8 @@ const write = async (repo: string, relative: string, content: string, mode?: num
  */
 export class ClaudeCodeMaterializer implements RuntimeMaterializer {
   /**
-   * `enforcerInstalled` is false until the hook ships (phase 4). Until then the settings, whose hooks fail
-   * closed and would block every call if the hook file is missing, are staged rather than made live.
+   * `enforcerInstalled: false` stages the settings instead of making them live: their hooks fail closed, so
+   * without the hook file every call would be blocked. The hook ships with the deploy, so this is for tests.
    */
   constructor(
     private readonly options: {
@@ -122,6 +131,10 @@ export class ClaudeCodeMaterializer implements RuntimeMaterializer {
     )
     await put('.claude/control-tower/secret.json', `${JSON.stringify({ secret: pluginSecret })}\n`, 0o600)
     await put('.claude/control-tower/.gitignore', OWNED_GITIGNORE)
+    const live = this.options.enforcerInstalled !== false
+    if (live) {
+      for (const [target, source] of HOOK_FILES) await put(target, await readFile(source, 'utf8'))
+    }
     for (const agent of Object.values(config.agents)) {
       await put(`.claude/agents/${agent.id}.md`, renderAgentFile(agent))
     }
@@ -146,10 +159,10 @@ export class ClaudeCodeMaterializer implements RuntimeMaterializer {
     }
 
     // Settings go last: a failure earlier leaves no half-installed hook configuration behind.
-    const live = this.options.enforcerInstalled === true
     const notes = [...merged.warnings]
     if (live) {
       await put(SETTINGS, `${JSON.stringify(merged.settings, null, 2)}\n`)
+      await rm(join(repo, STAGED), { force: true })
     } else {
       await put(STAGED, `${JSON.stringify(config.settings, null, 2)}\n`)
       notes.push(
@@ -166,7 +179,13 @@ export class ClaudeCodeMaterializer implements RuntimeMaterializer {
     await put(MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`)
 
     const installedVersion = await (this.options.version ?? claudeCodeVersion)(repo)
-    const verification = verifyClaudeCode(binding, config, installedVersion, { installed: live })
+    // A person's own local settings are theirs to change, so a switch that turns the hooks off is reported.
+    const local = await readJson(join(repo, LOCAL_SETTINGS)).catch(() => ({ present: true, value: null }))
+    const hooksOff =
+      local.value !== null &&
+      typeof local.value === 'object' &&
+      (local.value as Record<string, unknown>).disableAllHooks === true
+    const verification = verifyClaudeCode(binding, config, installedVersion, { installed: live, hooksOff })
     if (notes.length > 0) verification.warnings = [...(verification.warnings ?? []), ...notes]
     return {
       repositoryPath: repo,

@@ -935,3 +935,58 @@ export class Outbox {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// Claude Code tool names, for the in-repo hook of manual sessions. Mirrors
+// server/runtime/claude-code/tools.ts (a test keeps the two in step). A tool this
+// table does not know is refused, so a new built-in tool cannot slip past the policy.
+// ---------------------------------------------------------------------------
+
+const CLAUDE_FREE_TOOLS = new Set(["TodoWrite"])
+const CLAUDE_READ_TOOLS = new Set(["Read", "Glob", "Grep", "LS"])
+const CLAUDE_EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"])
+const CLAUDE_DELEGATION_TOOLS = new Set(["Agent", "Task"])
+const mcpKeyPart = (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, "_")
+
+/**
+ * A Claude Code tool call in the core's vocabulary: { kind: "decide", tool, args, target },
+ * { kind: "free" } for tools that touch nothing outside the session, or { kind: "unknown" }.
+ */
+export function claudeToolCall(toolName, input) {
+  const args = input && typeof input === "object" ? input : {}
+  const text = (value) => (typeof value === "string" ? value : "")
+  const decide = (tool, coreArgs, target) => ({ kind: "decide", tool, args: coreArgs, target })
+  if (CLAUDE_FREE_TOOLS.has(toolName)) return { kind: "free" }
+  if (CLAUDE_READ_TOOLS.has(toolName)) {
+    const target = text(args.file_path) || text(args.path) || "."
+    return decide("read", { filePath: target }, target)
+  }
+  if (CLAUDE_EDIT_TOOLS.has(toolName)) {
+    const target = text(args.file_path) || text(args.notebook_path)
+    return decide("edit", { filePath: target }, target)
+  }
+  if (toolName === "Bash") return decide("bash", { command: text(args.command) }, text(args.command))
+  if (toolName === "WebFetch") return decide("webfetch", { url: text(args.url) }, text(args.url))
+  if (toolName === "WebSearch") return decide("websearch", { query: text(args.query) }, text(args.query))
+  if (CLAUDE_DELEGATION_TOOLS.has(toolName)) {
+    // No subagent type means Claude Code's general-purpose agent, which no policy allows.
+    const child = text(args.subagent_type) || "general-purpose"
+    return decide("task", { subagent_type: child }, child)
+  }
+  if (toolName === "Skill") {
+    const name = text(args.skill) || text(args.name) || text(args.command)
+    return decide("skill", { name }, name)
+  }
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(toolName)
+  if (mcp) {
+    const key = mcpKeyPart(mcp[1]) + "_" + mcpKeyPart(mcp[2])
+    return decide(key, {}, key)
+  }
+  return { kind: "unknown" }
+}
+
+/** A failing Bash call's exit code, from PostToolUseFailure's error text; null when it does not say. */
+export function claudeExitCode(error) {
+  const match = /^Exit code (\d+)\b/.exec(String(error || ""))
+  return match ? Number(match[1]) : null
+}

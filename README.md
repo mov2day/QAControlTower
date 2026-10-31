@@ -157,6 +157,32 @@ OpenCode's own agents (`build`, `plan`, ...) get a read-only floor. Gate state i
 `.opencode/control-tower/state/` (git-ignored). After upgrading the Tower, republish:
 runs refuse a deployment compiled by an older Tower.
 
+### Claude Code sessions you start yourself
+
+```bash
+cd <repo>
+claude                   # starts as the Orchestrator, the settings' default agent
+```
+
+Publishing a Claude Code binding writes `.claude/settings.json` with a hook,
+`.claude/control-tower/hook.mjs`, that runs on every tool call, prompt and subagent
+event. It decides with the same core as the OpenCode plugin: each agent's rules, stage
+order and reviews on the Agent tool, and `/approve`, `/reject` and `/scope` as you type
+them. It also records the session's settings and model overrides. Differences from
+OpenCode:
+
+- `claude --agent implementer` starts that stage agent directly. Its own rules still
+  hold, but stage order does not, and the session is flagged.
+- Claude Code's own deny rules (compiled from the same policy) run before the hook, so
+  those refusals hold but are not recorded.
+- `CLAUDE_CODE_SUBAGENT_MODEL` moves every subagent, the Reviewer included, to one
+  model; such sessions are flagged "reviewer independence not guaranteed".
+- Open the repository in Claude Code once and accept the trust prompt; until then Claude
+  Code ignores the allow rules.
+
+Administrators can install the organisation's denies machine-wide from
+`GET /api/org-policy/claude-managed-settings` (Claude Code's managed settings).
+
 ## Review gates
 
 Gates sit **between stages**, never inside a session. A stage runs to completion, the
@@ -282,7 +308,8 @@ server/
   stage-review.ts        independent automated review of a stage
   policy.ts              runtime-neutral policy: pipeline, plugin policy, signing
   runtime/               runtime adapter interfaces (driver, materializer, introspection), the registry, the OpenCode adapter
-  runtime/claude-code/   Claude Code compiler, safe settings merge, static verification and materializer
+  runtime/claude-code/   Claude Code compiler, safe settings merge, static verification, materializer,
+                         CLI driver and managed-settings export
   runtime/codex/         Codex in-repo files: compiler, TOML merge, config/read snapshot, materializer (driver in 3c)
   runtime/capabilities.ts guarantee levels (G1-G11) per runtime and launch path, with their evidence
   runtime/executor.ts    sandboxed command executor (macOS seatbelt, Linux bwrap) and its isolation contract
@@ -303,6 +330,7 @@ server/
   assets/
     plugins/control-tower.js  deployed verbatim; exports only the plugin
     control-tower/core.js     plugin helpers (OpenCode calls every plugin export)
+    control-tower/claude-hook.mjs  Claude Code hook for sessions a person starts
 src/                     React Control Tower UI (routes in App.tsx, polling in hooks/useTower.ts)
 scripts/verify.ts        live verification scenarios (cross-platform, `pnpm verify:*`)
 data/catalog/skills/     Tower-owned skills that can be pushed into a repo

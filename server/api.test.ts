@@ -584,6 +584,11 @@ describe('access rules', () => {
       edit: { findings: { code: string }[]; rows: { layer: string; pattern: string }[] }
       read: { summary: string }
     }
+    // The same denies, as Claude Code managed settings for administrators to install.
+    const managed = (await (await api('/api/org-policy/claude-managed-settings')).json()) as {
+      settings: { permissions: { deny: string[] } }
+    }
+    expect(managed.settings.permissions.deny).toContain('Edit(/infra/**)')
     const codes = checked.edit.findings.map((f) => f.code)
     expect(codes).toEqual(expect.arrayContaining(['catch-all-allow', 'single-star']))
     // The organisation policy denies infra/**, so the agent's allow of it is cancelled.
