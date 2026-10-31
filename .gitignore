@@ -8,3 +8,4 @@ test-results/
 .binding-id
 *.log
 .DS_Store
+.karate-test-management/
