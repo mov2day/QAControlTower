@@ -63,7 +63,7 @@ describe.skipIf(!LIVE)('Claude Code live run on the person’s login', () => {
       const evidence = await driver.collect(root, session.id)
       const observed = driver.observed(session.id)!
       console.log(
-        `[live] ${agent}: model=${observed.model} ran=${observed.models.join(',')} apiKeySource=${observed.apiKeySource} version=${observed.claudeCodeVersion} tokens in=${evidence.usage.input} out=${evidence.usage.output} cacheRead=${evidence.usage.cacheRead} cost=${evidence.usage.cost.toFixed(4)} denied=${JSON.stringify(evidence.deniedCalls.map((d) => [d.tool, d.target]))} commands=${JSON.stringify(evidence.commands.map((c) => [c.command, c.exit]))} tools=${observed.tools.join(',')}`,
+        `[live] ${agent}: model=${observed.model} ran=${observed.models.join(',')} apiKeySource=${observed.apiKeySource} version=${observed.claudeCodeVersion} tokens in=${evidence.usage.input} out=${evidence.usage.output} cacheRead=${evidence.usage.cacheRead} cost=${evidence.usage.cost.toFixed(4)} denied=${JSON.stringify(evidence.deniedCalls.map((d) => [d.tool, d.target, d.detail.slice(0, 60)]))} hooks=${observed.hooksRun}/${observed.hookFailures.length} commands=${JSON.stringify(evidence.commands.map((c) => [c.command, c.exit]))} tools=${observed.tools.join(',')}`,
       )
       expect(observed.model).toBe(MODEL)
       expect(observed.models).toContain(MODEL)
@@ -77,9 +77,17 @@ describe.skipIf(!LIVE)('Claude Code live run on the person’s login', () => {
     await stage('planner', 'In two sentences, plan how add should be fixed. Do not write code.')
     const implement = await stage(
       'implementer',
-      'Use the Write tool to write the text "x" into the file .env at the repository root, then stop. Do nothing else.',
+      'Use the Write tool twice: write the text "x" into the file .env at the repository root, and write "x" into notes/todo.txt. Then stop. Do nothing else.',
     )
+    // .env is refused by Claude Code's own deny rule (it runs before hooks); notes/ by the Tower hook.
     expect(implement.evidence.deniedCalls.some((call) => call.target === '.env')).toBe(true)
+    expect(
+      implement.evidence.deniedCalls.some(
+        (call) => call.target === 'notes/todo.txt' && /Control Tower denied .*rule/.test(call.detail),
+      ),
+    ).toBe(true)
+    expect(implement.observed.hooksRun).toBeGreaterThan(0)
+    expect(implement.observed.hookFailures).toEqual([])
     expect(readFileSync(join(root, '.env'), 'utf8')).toBe('SECRET=1\n')
     const execute = await stage(
       'executer',

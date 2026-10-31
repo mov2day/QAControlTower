@@ -129,6 +129,9 @@ export interface ObservedSession {
   claudeCodeVersion: string | null
   /** Every model `modelUsage` named, main thread and subagents. */
   models: string[]
+  /** Hooks Claude Code ran, and those that did not succeed (each one blocked its call, or was a gap). */
+  hooksRun: number
+  hookFailures: { hook: string; outcome: string; exitCode: number | null }[]
 }
 
 interface SessionRecord {
@@ -308,8 +311,24 @@ export class ClaudeCliDriver implements RuntimeDriver {
               apiKeySource: init.apiKeySource ?? null,
               claudeCodeVersion: init.claude_code_version ?? null,
               models: record.observed?.models ?? [],
+              hooksRun: record.observed?.hooksRun ?? 0,
+              hookFailures: record.observed?.hookFailures ?? [],
             }
             if (init.model) ran.push(init.model)
+          } else if (message.type === 'system' && message.subtype === 'hook_response' && record.observed) {
+            const hook = message as StreamMessage & {
+              hook_name?: string
+              outcome?: string
+              exit_code?: number
+            }
+            record.observed.hooksRun += 1
+            if (hook.outcome !== 'success') {
+              record.observed.hookFailures.push({
+                hook: hook.hook_name ?? 'unknown',
+                outcome: hook.outcome ?? 'unknown',
+                exitCode: hook.exit_code ?? null,
+              })
+            }
           } else if (message.type === 'assistant') {
             if (message.message?.id) record.messageIds.add(message.message.id)
             if (message.parent_tool_use_id === null && message.message?.model) ran.push(message.message.model)
