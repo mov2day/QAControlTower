@@ -4,25 +4,11 @@ import type { McpServerInfo } from '../../../src/types.js'
 import { mcpReaderId } from '../../mcp.js'
 import { describeLaunch, whichBinary } from '../launch.js'
 import type { RuntimeAdapter, RuntimeDriver, RuntimeIntrospection, RuntimeModel } from '../types.js'
+import { createCodexDriver } from './driver.js'
 import { CodexMaterializer, mcpServersOf } from './materializer.js'
 import { queryCodex, readCodexConfig, type CodexQueryOptions } from './readback.js'
 import type { TomlTable } from './toml.js'
 import { codexVersion } from './version.js'
-
-const later = async (): Promise<never> => {
-  throw new Error('The Codex driver arrives in phase 3c.')
-}
-
-/** Codex cannot run stages yet: only its in-repository files can be written and read back. */
-export const codexDriverStub: RuntimeDriver = {
-  createSession: later,
-  prompt: later,
-  collect: later,
-  usage: later,
-  abort: later,
-  release: async () => undefined,
-  stopAll: async () => undefined,
-}
 
 export interface CodexAdapterOptions {
   /** Codex's configuration folder; the person's own (`$CODEX_HOME` or `~/.codex`) when absent. Only ever read. */
@@ -99,10 +85,16 @@ export function createCodexIntrospection(options: CodexAdapterOptions = {}): Run
 }
 
 export function createCodexAdapter(options: CodexAdapterOptions = {}): RuntimeAdapter {
+  const materializer = new CodexMaterializer({ codexHome: options.codexHome, command: options.command })
   return {
     id: 'codex',
-    driver: options.driver ?? codexDriverStub,
-    materializer: new CodexMaterializer({ codexHome: options.codexHome, command: options.command }),
+    // Stages run from the Tower's own Codex home (driver-home.ts), never `codexHome` above, which is the
+    // person's and only read. The policy is the one deployed at publish, as for the other runtimes, so the
+    // organisation narrowing and an emergency deny reach Tower-driven runs the same way.
+    driver:
+      options.driver ??
+      createCodexDriver({ policyFor: (repositoryPath) => materializer.readPolicy(repositoryPath) }),
+    materializer,
     introspection: createCodexIntrospection(options),
   }
 }

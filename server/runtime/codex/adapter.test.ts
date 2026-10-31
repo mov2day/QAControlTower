@@ -8,11 +8,12 @@ import { liveCodexSkipReason, makeSandbox } from './testing.js'
 import { codexVersion } from './version.js'
 
 describe('Codex adapter', () => {
-  it('has a driver stub until phase 3c', async () => {
-    const adapter = createCodexAdapter()
-    await expect(adapter.driver.createSession('/repo', 't')).rejects.toThrow(
-      'The Codex driver arrives in phase 3c.',
-    )
+  it('runs stages with the Codex driver, refusing a repository with nothing published', async () => {
+    const adapter = createCodexAdapter({ command: 'no-such-codex' })
+    const session = await adapter.driver.createSession('/nonexistent/repo', 't')
+    await expect(
+      adapter.driver.prompt('/nonexistent/repo', session.id, { agent: 'research', text: 'go' }),
+    ).rejects.toThrow(/No policy is deployed/)
     await expect(adapter.driver.release('/repo')).resolves.toBeUndefined()
     await expect(adapter.driver.stopAll()).resolves.toBeUndefined()
   })
