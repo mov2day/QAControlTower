@@ -192,7 +192,7 @@ export const CAPABILITIES: CapabilityEntry[] = [
   entry('claude-code', 'manual', 'G5', 'proposed', 'Delegation gate on the Agent tool (phase 4).'),
   entry('claude-code', 'manual', 'G9', 'proposed', 'SessionStart observation (P8).'),
 
-  // Codex: no adapter yet (phases 3c and 3d).
+  // Codex Tower-driven runs: the driver arrives in phase 3c.
   entry(
     'codex',
     'tower',
@@ -206,23 +206,46 @@ export const CAPABILITIES: CapabilityEntry[] = [
   entry('codex', 'tower', 'G4', 'proposed', 'Commands Codex treats as safe reads run without asking.'),
   entry('codex', 'tower', 'G6', 'proposed', 'Execute through command/exec under the stage profile.'),
   entry('codex', 'tower', 'G8', 'proposed', 'config/read with origins, as a publish-time snapshot.'),
+  // Codex manual sessions: files from phase 3d. Nothing here was tested in a Codex front end yet (P6).
   entry(
     'codex',
     'manual',
     'G1',
     'configured',
-    'From .codex/ files, once the person trusts the project; not tested in any front end (P6).',
-    'adapters-scoping.md §14.5, §14.7',
+    'From .codex/ files once the person trusts the project. Under the repository profile Codex refused a write outside the repository, the network and secret reads (command/exec, 0.165.0, macOS); no CLI, app or IDE session tested yet (P6). Temporary folders stay writable, and a person can launch with other flags.',
+    'server/runtime/codex/materializer.live.test.ts',
   ),
   entry('codex', 'manual', 'G2', 'not-available', 'One sandbox per session; hooks do not change it.'),
+  entry(
+    'codex',
+    'manual',
+    'G3',
+    'not-available',
+    'Approval requests go to the person, not the Tower; hooks would come in phase 7.',
+  ),
   entry('codex', 'manual', 'G5', 'not-available', 'Needs hooks (phase 7).'),
+  entry('codex', 'manual', 'G7', 'not-available', 'One session; no independent reviewer runs.'),
   entry(
     'codex',
     'manual',
     'G8',
     'configured',
-    'Publish-time snapshot; a later session may differ.',
-    'adapters-scoping.md §14.5',
+    "Publish-time snapshot from config/read with each key's origin and layer hash; a later session may differ, and an untrusted project reads as not enforced.",
+    'server/runtime/codex/readback.live.test.ts',
+  ),
+  entry(
+    'codex',
+    'manual',
+    'G9',
+    'not-available',
+    'Not inspectable until a session-start hook is trusted (phase 7).',
+  ),
+  entry(
+    'codex',
+    'manual',
+    'G10',
+    'not-available',
+    'Web search and the network are off; there is no quarantined reader in a Codex session.',
   ),
 ]
 
