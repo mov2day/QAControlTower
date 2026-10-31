@@ -27,7 +27,7 @@
 No API keys anywhere; only the person's existing subscription, for Codex their ChatGPT login. The Tower drives
 Codex from **its own Codex home**: `CT_CODEX_HOME`, else `codex-home` next to the Tower's database (`CT_DATA_FILE`'s
 folder, default `data/`), from `towerCodexHome()` in `server/runtime/codex/driver-home.ts`. The person signs it in
-once by running `CODEX_HOME='<that folder>' codex login` themselves. The Tower never runs the login, never copies
+once by running `mkdir -p '<that folder>' && CODEX_HOME='<that folder>' codex login` themselves. The Tower never runs the login, never copies
 `auth.json` or any token, never sets `OPENAI_API_KEY`, and never falls back to `~/.codex`. A readiness check
 (`codexSignIn`, which asks `codex login status` about that folder only) reports "Not signed in to Codex for the
 Tower" with the exact command; an API-key login counts as not signed in. The driver refuses to start a stage until

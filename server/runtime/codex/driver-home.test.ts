@@ -10,7 +10,9 @@ describe('the Tower Codex home', () => {
   })
 
   it('gives the exact login command, quoted for a shell', () => {
-    expect(loginCommand("/a b/it's")).toBe(`CODEX_HOME='/a b/it'\\''s' codex login`)
+    expect(loginCommand("/a b/it's")).toBe(
+      `mkdir -p '/a b/it'\\''s' && CODEX_HOME='/a b/it'\\''s' codex login`,
+    )
   })
 })
 
@@ -21,7 +23,7 @@ describe('sign-in readiness', () => {
     expect(codexSignIn('/h', status(0, 'Logged in using ChatGPT'))).toEqual({
       signedIn: true,
       message: null,
-      command: "CODEX_HOME='/h' codex login",
+      command: "mkdir -p '/h' && CODEX_HOME='/h' codex login",
     })
   })
 
@@ -29,7 +31,7 @@ describe('sign-in readiness', () => {
     const result = codexSignIn('/h', status(1, 'Not logged in'))
     expect(result.signedIn).toBe(false)
     expect(result.message).toBe(
-      "Not signed in to Codex for the Tower. Run this once, in a terminal, and sign in with your ChatGPT account: CODEX_HOME='/h' codex login",
+      "Not signed in to Codex for the Tower. Run this once, in a terminal, and sign in with your ChatGPT account: mkdir -p '/h' && CODEX_HOME='/h' codex login",
     )
   })
 

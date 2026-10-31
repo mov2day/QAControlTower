@@ -640,7 +640,7 @@ sub-agents (P4); stages other than Implement and Execute in a live run.
 
 **Sign-in (decided 31 October 2026).** No API keys; Codex runs on the person's ChatGPT login only. The driver uses
 the Tower's own Codex home (`CT_CODEX_HOME`, else `codex-home` next to the database; `driver-home.ts`), which the
-person signs in to once with `CODEX_HOME='<folder>' codex login`. Before a stage starts, `codexSignIn` asks
+person signs in to once with `mkdir -p '<folder>' && CODEX_HOME='<folder>' codex login` (Codex refuses a home that does not exist). Before a stage starts, `codexSignIn` asks
 `codex login status` about that folder only; when it is not signed in with ChatGPT the stage is refused with "Not
 signed in to Codex for the Tower" and that command. There is no fallback to `~/.codex` and no copied credential.
 The live run has not been repeated on that home yet: it needs the person to run the login step first.

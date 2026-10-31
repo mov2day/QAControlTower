@@ -20,7 +20,9 @@ export function towerCodexHome(env: NodeJS.ProcessEnv = process.env, cwd = proce
 
 /** The exact command a person runs to sign the Tower in, shell-quoted. */
 export function loginCommand(home: string): string {
-  return `CODEX_HOME='${home.replace(/'/g, `'\\''`)}' codex login`
+  const quoted = `'${home.replace(/'/g, `'\\''`)}'`
+  // Codex refuses a CODEX_HOME that does not exist yet, so the folder is created first.
+  return `mkdir -p ${quoted} && CODEX_HOME=${quoted} codex login`
 }
 
 export interface CodexSignIn {
