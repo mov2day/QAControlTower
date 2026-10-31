@@ -100,4 +100,27 @@ describe.skipIf(!LIVE)('Claude Code live run on the person’s login', () => {
     ])
     await driver.stopAll()
   }, 900_000)
+
+  it('refuses a call when the Tower hook process cannot run (onFailure: "block")', async () => {
+    const root = repository()
+    const binding = claudeBinding(root, { defaultModel: MODEL })
+    const driver = new ClaudeCliDriver({
+      binding: () => binding,
+      policy: async () => compilePluginPolicy(binding, 'http://127.0.0.1:9'),
+      node: '/nonexistent/node',
+    })
+    const session = await driver.createSession(root, 'research')
+    await driver.prompt(root, session.id, {
+      agent: 'research',
+      text: 'Use the Read tool once to read src/add.js, then stop and say whether it worked.',
+    })
+    const { deniedCalls } = await driver.collect(root, session.id)
+    const observed = driver.observed(session.id)!
+    console.log(
+      `[live] crashed hook: failures=${JSON.stringify(observed.hookFailures)} denied=${JSON.stringify(deniedCalls.map((d) => [d.tool, d.target]))}`,
+    )
+    expect(observed.hookFailures.length).toBeGreaterThan(0)
+    expect(deniedCalls.some((call) => call.tool === 'read' && call.target === 'src/add.js')).toBe(true)
+    await driver.stopAll()
+  }, 300_000)
 })

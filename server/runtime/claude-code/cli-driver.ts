@@ -87,6 +87,8 @@ export interface ClaudeCliDriverOptions {
   changes?: ChangeTracker
   /** The Tower's environment; only the base allowlist reaches `claude` or a command. */
   env?: NodeJS.ProcessEnv
+  /** The Node binary that runs the Tower's hook and MCP scripts. */
+  node?: string
   /** Seconds between SIGINT and SIGTERM on abort. */
   graceSeconds?: number
 }
@@ -258,6 +260,7 @@ export class ClaudeCliDriver implements RuntimeDriver {
       sessionId,
       resume: record.prompted,
       commandRunner,
+      node: this.options.node,
     })
     if ('refused' in plan) throw new Error(plan.refused)
 
