@@ -537,3 +537,33 @@ required-guarantee checks into the verification report (`runtime-checks.ts`), so
 existing "verification must pass" rule; run start re-checks the version for runtimes that refuse untested ones.
 `GET /api/runtimes` serves the levels, versions and executors for the UI. Nothing changes for a binding that
 requires no guarantee. Next: 3b, 3c and 3d.
+
+## 16. Phase 3b done: the Claude Code driver (31 October 2026)
+
+Tower-driven Claude Code runs go through the Agent SDK, pinned at `@anthropic-ai/claude-agent-sdk@0.3.310`,
+which bundles Claude Code 2.1.310 (`server/runtime/claude-code/`). Each stage is one `query` with the stage agent
+on the main thread. Agents, tools and permission rules come from `compileClaudeCode`, the function that writes
+`.claude/**`, and the driver only narrows them. It starts with `settingSources: []`, `strictMcpConfig`, an
+allowlisted environment (model overrides, base URLs and login tokens never pass) and a Tower-owned
+`CLAUDE_CONFIG_DIR`. It needs `ANTHROPIC_API_KEY` and refuses without it. SDK callback hooks put every tool call
+through `decideToolCall`: an unknown tool, an agent the policy does not name, or an exception denies. The
+Executer has no Bash; its only tool is the Tower's `run_command`, which checks the allowlist and runs in the
+sandboxed executor. Without an executor, Execute is refused with the reason. Changed files come from a git tree
+baseline per session (written through a temporary index; the person's index is untouched; ignored files are
+not seen). Usage comes from `modelUsage` (none reported reads as unknown). Abort interrupts the query. Models
+must be full ids, and a stage whose main-thread replies come from another model fails. The driver passes
+`runDriverContract` on a scripted SDK (`server/testing/fake-claude-sdk.ts`).
+
+| Check                                                    | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Evidence                                                              |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Readback on the bundled binary, no model (31 Oct, macOS) | **Passed.** This machine's environment and `~/.claude/settings.json` both remap every alias and set `ANTHROPIC_BASE_URL` to a local proxy and `CLAUDE_CODE_SUBAGENT_MODEL`. Started through the driver with a placeholder key: `system/init` reported version 2.1.310, the bound `claude-haiku-5-5`, `apiKeySource: ANTHROPIC_API_KEY`, and only plugins built into the binary. The first request was refused by Anthropic's API as an invalid key, so it did not reach the proxy. The Executer's tools were `Read, Glob, Grep, mcp__tower__run_command`, with no Bash, and its only MCP server was `tower`. Research's delegation tool is listed as `Task` | `CT_LIVE_CLAUDE=1 vitest run server/runtime/claude-code/live.test.ts` |
+| Live Research → Plan → Implement → Execute               | **Open.** No `ANTHROPIC_API_KEY` on this machine, and a login token is never used. The test is written and skipped until a key is set                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | same file, second case                                                |
+
+Levels moved (Tower-driven, `capabilities.ts`): G6 (macOS only) and G7 reach **configured** from the readback;
+G9 is **configured** (the driver keeps each session's `system/init`). G3, G4, G5 and G11 stay **proposed**: the
+hooks, the stage order and usage have only been tested on the scripted SDK. Nothing is **verified** until the
+live run passes.
+
+Not covered: the binding's own MCP servers are not connected in Tower-driven Claude runs, so MCP tools stay
+refused. Project skills and `CLAUDE.md` are not loaded with `settingSources: []`. The policy is read from the
+published file without checking its signature. Checkpoint-based rewind is not used. There is no Linux executor.
