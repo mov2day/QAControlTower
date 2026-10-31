@@ -1,10 +1,12 @@
 /**
- * Live verification scenarios against a running Tower and a real OpenCode install.
+ * Live verification scenarios against a running Tower and a real runtime install.
  * Cross-platform replacement for the old PowerShell scripts.
  *
  *   pnpm exec tsx scripts/verify.ts <scenario>
+ *   CT_RUNTIME=claude-code pnpm exec tsx scripts/verify.ts <scenario>
  *
- * Env: CT_PORT (8799), CT_MODEL, CT_REVIEW_MODEL, CT_PROBE_DIR (<tmp>/ct-demo), CT_TOKEN.
+ * Env: CT_RUNTIME (opencode | claude-code | codex), CT_PORT (8799), CT_MODEL, CT_REVIEW_MODEL,
+ * CT_PROBE_DIR (<tmp>/ct-demo), CT_TOKEN. Every runtime runs on the person's own subscription login.
  */
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,8 +17,18 @@ type Json = any
 
 const BASE = `http://127.0.0.1:${process.env.CT_PORT ?? '8799'}`
 const REPO = process.env.CT_PROBE_DIR ?? join(tmpdir(), 'ct-demo')
-const MODEL = process.env.CT_MODEL ?? 'github-copilot/gpt-5.4-mini'
-const REVIEW_MODEL = process.env.CT_REVIEW_MODEL ?? 'github-copilot/claude-haiku-4.5'
+const RUNTIME = process.env.CT_RUNTIME ?? 'opencode'
+/** Full model ids per runtime; the reviewer is always on another model than the stages it reviews. */
+const DEFAULT_MODELS: Record<string, [string, string]> = {
+  opencode: ['openai/gpt-6-luna', 'openai/gpt-5.6-luna'],
+  'claude-code': ['claude-haiku-5-5', 'claude-sonnet-5-5'],
+  codex: ['gpt-6-luna', 'gpt-5.6-luna'],
+}
+if (!DEFAULT_MODELS[RUNTIME]) throw new Error(`Unknown CT_RUNTIME "${RUNTIME}".`)
+const MODEL = process.env.CT_MODEL ?? DEFAULT_MODELS[RUNTIME][0]
+const REVIEW_MODEL = process.env.CT_REVIEW_MODEL ?? DEFAULT_MODELS[RUNTIME][1]
+const newBinding = () =>
+  post('/api/bindings', { repositoryPath: REPO, repositoryName: 'ct-demo', runtime: RUNTIME })
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
 async function call(method: string, path: string, body?: unknown): Promise<Json> {
@@ -76,13 +88,16 @@ async function publishNarrow(opts: {
   budgets?: Json
   extra?: Json
 }) {
-  const binding = await post('/api/bindings', { repositoryPath: REPO, repositoryName: 'ct-demo' })
+  const binding = await newBinding()
   for (const gate of binding.pipeline) {
     gate.enabled = opts.stages.includes(gate.stage)
     gate.review = opts.review?.[gate.stage] ?? 'off'
     gate.autoReview = opts.autoReview ?? false
   }
-  for (const agent of binding.agents) opts.agents?.(agent)
+  for (const agent of binding.agents) {
+    if (agent.id === 'reviewer') agent.model = REVIEW_MODEL
+    opts.agents?.(agent)
+  }
   let updated = await put(`/api/bindings/${binding.id}`, {
     pipeline: binding.pipeline,
     agents: binding.agents,
@@ -91,7 +106,11 @@ async function publishNarrow(opts: {
     ...opts.extra,
   })
   updated = await post(`/api/bindings/${updated.id}/publish`)
-  console.log(`published v${updated.policyVersion} verified=${updated.lastDeployment.verification.ok}`)
+  const verification = updated.lastDeployment.verification
+  console.log(
+    `${RUNTIME} ${verification.launch?.version ?? '?'}: published v${updated.policyVersion} verified=${verification.ok}`,
+  )
+  for (const problem of verification.problems ?? []) console.log(`  problem: ${problem}`)
   return updated
 }
 
@@ -120,7 +139,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     console.log('--- skills discovered ---')
     for (const s of await get(`/api/skills?repositoryPath=${encodeURIComponent(REPO)}`))
       console.log(`  ${s.id} (${s.source})`)
-    const binding = await post('/api/bindings', { repositoryPath: REPO, repositoryName: 'ct-demo' })
+    const binding = await newBinding()
     for (const a of binding.agents) {
       if (a.id === 'verifier') a.skills = ['test-evidence']
       if (a.id === 'reviewer') a.model = REVIEW_MODEL
@@ -337,7 +356,8 @@ const scenarios: Record<string, () => Promise<void>> = {
         if (a.id === 'planner') a.authority.edit.allow = ['nowhere/**']
         if (a.id === 'reviewer') a.model = REVIEW_MODEL
       },
-      budgets: { maxRepairAttempts: 0, maxReviewRounds: 1 },
+      // Without a human gate a stage out of rounds closes with its findings open; ask a person instead.
+      budgets: { maxRepairAttempts: 0, maxReviewRounds: 1, onRoundsExhausted: 'ask' },
     })
     const started = await post('/api/runs', {
       bindingId: binding.id,

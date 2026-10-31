@@ -60,10 +60,14 @@ const budgets = z.object({
     .optional(),
 })
 
+/** `provider/model` for OpenCode, a plain model id for Claude Code and Codex; each runtime checks its own ids. */
 const model = z
   .string()
   .max(200)
-  .regex(/^[^\s/]+\/\S+$/, 'Models are written provider/model.')
+  .regex(
+    /^[^\s/]+(\/\S+)?$/,
+    'Models are written provider/model, or as a model id such as claude-sonnet-5-5.',
+  )
   .nullable()
 
 export const bindingPatch = z.object({

@@ -81,7 +81,7 @@ describe('rule conversion', () => {
   })
 
   it('roots repository paths at the project and leaves any-depth patterns alone', () => {
-    expect(pathRule('Edit', 'src/**')).toBe('Edit(/src/**)')
+    expect(pathRule('Edit', 'src/**')).toBe('Edit(./src/**)')
     expect(pathRule('Read', '**/.env')).toBe('Read(**/.env)')
     expect(pathRule('Read', '*.pem')).toBe('Read(*.pem)')
   })
@@ -103,9 +103,9 @@ describe('compileClaudeCode', () => {
     for (const pattern of HARD_DENY_EDIT) expect(deny).toContain(pathRule('Edit', pattern))
     expect(deny).toEqual(
       expect.arrayContaining([
-        'Edit(/.claude/**)',
+        'Edit(./.claude/**)',
         'Edit(CLAUDE.md)',
-        'Read(/.claude/control-tower/secret.json)',
+        'Read(./.claude/control-tower/secret.json)',
         'Read(**/.claude/control-tower/secret.json)',
         'Bash(git push:*)',
       ]),

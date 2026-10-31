@@ -12,6 +12,7 @@ import { createInspector } from './inspector.js'
 import { SessionLinks } from './session-links.js'
 import { SqliteTowerStore } from './sqlite-store.js'
 import { StorageError } from './store.js'
+import { FakeRuntimeDriver } from './testing/fake-runtime.js'
 
 const seed = (): TowerState => ({ bindings: [], runs: [], audit: [], settings: { repositoryRoots: [] } })
 
@@ -187,6 +188,53 @@ describe('persisted session links', () => {
 })
 
 describe('lifecycle trace', () => {
+  it('records a Tower-driven Claude Code stage’s denials and exit codes, which no plugin reports', async () => {
+    const store = new SqliteTowerStore(':memory:', seed)
+    await store.load()
+    const inspector = createInspector(store.database)
+    const driver = new FakeRuntimeDriver({
+      denied: () => [
+        {
+          tool: 'edit',
+          target: 'src/cart.js',
+          detail: "Control Tower denied edit on 'src/cart.js' (rule DEFAULT-DENY): not allowed.",
+        },
+        { tool: 'read', target: '.env', detail: 'Claude Code refused Read under its permission rules.' },
+        {
+          tool: 'shell',
+          target: 'rm -rf x',
+          detail: "DEFAULT-DENY: Command is not on the agent's allowlist.",
+        },
+      ],
+      commands: () => [{ command: 'node test.js', exit: 3, output: 'add is wrong' }],
+    })
+    const b = { ...binding(), runtime: 'claude-code' } as Binding
+    await store.update((state) => void state.bindings.push(b))
+    const run = await new Orchestrator(store, staticRuntimes(driver, 'claude-code'), inspector).startRun(
+      b,
+      'task',
+    )
+    const settled = await settle(store, run.id)
+
+    expect(settled.stages[0].denials.map((denial) => denial.ruleId)).toEqual([
+      'DEFAULT-DENY',
+      'CLAUDE-CODE-PERMISSION',
+      'DEFAULT-DENY',
+    ])
+    const events = inspector.trace.forRun(run.id, {}, 0, 200).events
+    expect(
+      events.filter((event) => event.category === 'policy').map((event) => `${event.target}:${event.ruleId}`),
+    ).toEqual(['src/cart.js:DEFAULT-DENY', '.env:CLAUDE-CODE-PERMISSION', 'rm -rf x:DEFAULT-DENY'])
+    const command = events.find((event) => event.category === 'command')!
+    expect(command).toMatchObject({
+      status: 'failed',
+      exitCode: 3,
+      target: 'node test.js',
+      attemptId: expect.stringMatching(/^att_/),
+    })
+    store.close()
+  })
+
   it('records run, attempt, session and completion events with causal ids, once each', async () => {
     const store = new SqliteTowerStore(':memory:', seed)
     await store.load()

@@ -84,7 +84,7 @@ describe('ClaudeCodeMaterializer.deploy', () => {
     expect(statSync(join(repo, '.claude/control-tower/secret.json')).mode & 0o777).toBe(0o600)
     expect(await read(repo, '.claude/control-tower/.gitignore')).toContain('secret.json')
     const settings = JSON.parse(await read(repo, '.claude/settings.json'))
-    expect(settings.permissions.deny).toContain('Read(/.claude/control-tower/secret.json)')
+    expect(settings.permissions.deny).toContain('Read(./.claude/control-tower/secret.json)')
     expect(settings.agent).toBe('orchestrator')
     expect(result.verification.mode).toBe('static')
     expect(result.compilerVersion).toBeGreaterThan(0)

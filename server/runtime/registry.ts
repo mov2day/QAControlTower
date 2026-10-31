@@ -31,10 +31,10 @@ const unavailable = (what: string) => async (): Promise<never> => {
 }
 
 /** A registry around one driver, for tests of code that only runs stages. */
-export function staticRuntimes(driver: RuntimeDriver): Runtimes {
+export function staticRuntimes(driver: RuntimeDriver, id: RuntimeId = DEFAULT_RUNTIME): Runtimes {
   return createRuntimes([
     {
-      id: DEFAULT_RUNTIME,
+      id,
       driver,
       materializer: {
         deploy: unavailable('Deploy'),

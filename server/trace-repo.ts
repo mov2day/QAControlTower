@@ -80,6 +80,8 @@ export interface TowerTraceInput {
   tool?: string | null
   target?: string | null
   ruleId?: string | null
+  /** A command's exit code; null when it is not known. */
+  exitCode?: number | null
   parentEventId?: string | null
   source?: TraceSource
   payload?: Record<string, unknown>
@@ -271,7 +273,7 @@ export class TraceRepository {
         input.agentId ?? null,
         input.ruleId ?? null,
         null,
-        null,
+        input.exitCode ?? null,
         summary.value,
         payload ? JSON.stringify(payload.value) : null,
         JSON.stringify({ applied: markers > 0, markers, policy: REDACTION_POLICY_VERSION }),

@@ -337,12 +337,14 @@ export class CodexDriver implements RuntimeDriver {
 
   private async startThread(server: Server, session: Session, agent: string, model: string | null) {
     const execute = this.executeAgents.has(agent)
+    const instructions = editInstructions(server.policy.agents[agent]?.edit)
     const params: ThreadStartParams = {
       cwd: session.repositoryPath,
       approvalPolicy: APPROVALS,
       permissions: profileId(agent, session.repositoryPath),
       ephemeral: true,
       config: { features: { multi_agent: false } },
+      ...(instructions ? { developerInstructions: instructions } : {}),
       ...(model ? { model } : {}),
       ...(execute ? { dynamicTools: [runCommandTool(server.policy.agents[agent].bash.allow)] } : {}),
     }
@@ -600,4 +602,18 @@ export class CodexDriver implements RuntimeDriver {
 
 export function createCodexDriver(options: CodexDriverOptions): CodexDriver {
   return new CodexDriver(options)
+}
+
+/**
+ * The stage's sandbox is read-only on purpose, so that every edit becomes a patch the Tower approves per path.
+ * Told nothing, a model seeing a read-only sandbox concludes it cannot edit and does not try (live, 31 October).
+ */
+export function editInstructions(edit: { default: string; allow: string[] } | undefined): string | null {
+  if (!edit || (edit.default !== 'allow' && edit.allow.length === 0)) return null
+  const where = edit.default === 'allow' ? 'any path not denied to you' : edit.allow.join(', ')
+  return [
+    'The Control Tower governs this session. The sandbox is read-only on purpose: it does not mean you cannot edit.',
+    `Make file changes with apply_patch. Each patch goes to the Control Tower, which approves changes to ${where} and declines the rest.`,
+    'Do not use the shell to write files. Keep changes to paths you may edit in their own patches.',
+  ].join(' ')
 }

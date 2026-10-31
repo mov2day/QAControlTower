@@ -764,6 +764,7 @@ export class Orchestrator {
 
       const { usage, commands, deniedCalls: transcriptDenials } = evidence
 
+      const recorded: Run['stages'][number]['denials'] = []
       await this.tx(false, (state) => {
         const target = state.runs.find((entry) => entry.id === runId)
         const current = target?.stages.find((entry) => entry.stage === stage)
@@ -781,13 +782,20 @@ export class Orchestrator {
             fromPlugin ||
             current.denials.some((denial) => denial.tool === failure.tool && denial.target === failure.target)
           if (alreadyRecorded) continue
-          current.denials.push({
+          const denial = {
             at: new Date().toISOString(),
             tool: failure.tool,
-            ruleId: 'OPENCODE-PERMISSION',
+            // The Tower's own refusal names its rule ("(rule X)" from a hook, "X: ..." from a Codex approval);
+            // otherwise the runtime's own permission rules refused it.
+            ruleId:
+              (/\(rule ([A-Z0-9-]+)\)/.exec(failure.detail) ??
+                /^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+): /.exec(failure.detail))?.[1] ??
+              `${(binding.runtime ?? 'opencode').toUpperCase()}-PERMISSION`,
             target: failure.target,
             detail: failure.detail,
-          })
+          }
+          current.denials.push(denial)
+          recorded.push(denial)
         }
         current.status = 'passed'
         current.context = context.stats
@@ -833,6 +841,39 @@ export class Orchestrator {
           },
         )
       })
+      // OpenCode's plugin posts each call to the Run Inspector itself; the other drivers report only at the end
+      // of the stage, so their denials and command exit codes are recorded here.
+      if ((binding.runtime ?? 'opencode') !== 'opencode') {
+        const common = {
+          bindingId: binding.id,
+          runId,
+          attemptId,
+          sessionId: session.id,
+          agentId: stageRun.agentId,
+        }
+        for (const denial of recorded) {
+          this.trace({
+            ...common,
+            category: 'policy',
+            status: 'denied',
+            tool: denial.tool,
+            target: denial.target,
+            ruleId: denial.ruleId,
+            summary: `${denial.tool} denied by ${denial.ruleId}`,
+          })
+        }
+        for (const command of commands) {
+          this.trace({
+            ...common,
+            category: 'command',
+            status: command.exit === 0 ? 'completed' : 'failed',
+            tool: 'bash',
+            target: command.command,
+            exitCode: command.exit,
+            summary: `${command.command} exited ${command.exit ?? 'with an unknown code'}`,
+          })
+        }
+      }
       return true
     } catch (error) {
       await this.failStage(runId, stage, binding, error)

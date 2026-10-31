@@ -25,7 +25,7 @@ export interface VersionPolicy {
 }
 
 export const TESTED_VERSIONS: Record<DescribedRuntime, VersionPolicy> = {
-  opencode: { tested: ['1.18.23'], onUntested: 'warn' },
+  opencode: { tested: ['1.18.23', '1.19.3'], onUntested: 'warn' },
   'claude-code': { tested: ['2.1.310'], minimum: '2.1.310', onUntested: 'refuse' },
   codex: { tested: ['0.165.0'], onUntested: 'refuse' },
 }

@@ -41,7 +41,7 @@ export interface CapabilityEntry {
   evidence: string | null
 }
 
-const OPENCODE_VERIFIED = ['1.18.23']
+const OPENCODE_VERIFIED = ['1.18.23', '1.19.3']
 const CODEX_VERIFIED = ['0.165.0']
 const CLAUDE_CODE_VERIFIED = ['2.1.310']
 const entry = (
@@ -198,8 +198,10 @@ export const CAPABILITIES: CapabilityEntry[] = [
     'claude-code',
     'tower',
     'G5',
-    'proposed',
-    'Tower orchestration, as for OpenCode; not yet run on Claude Code.',
+    'verified',
+    'Tower orchestration: a run stopped at the blocking plan gate until a person approved it; an assertion change paused a run with the gate off; a stage out of review rounds stopped for a person.',
+    'CT_RUNTIME=claude-code pnpm verify:gate, verify:review, verify:autoreview (31 Oct 2026)',
+    { platforms: ['darwin'], versions: CLAUDE_CODE_VERIFIED },
   ),
   entry(
     'claude-code',
@@ -215,8 +217,8 @@ export const CAPABILITIES: CapabilityEntry[] = [
     'tower',
     'G7',
     'configured',
-    'With this machine’s alias remaps in its environment and settings, modelUsage showed the bound full model id on every stage; a stage on another model fails. The reviewer has not run live.',
-    'server/runtime/claude-code/live.test.ts (31 Oct 2026)',
+    'With this machine’s alias remaps in its environment and settings, modelUsage showed the bound full model id on every stage; a stage on another model fails. The reviewer ran live on its own model (claude-sonnet-5-5 reviewing claude-haiku-5-5); no stage was caught on another model live.',
+    'server/runtime/claude-code/live.test.ts; CT_RUNTIME=claude-code pnpm verify:autoreview (31 Oct 2026)',
   ),
   entry(
     'claude-code',
@@ -239,8 +241,8 @@ export const CAPABILITIES: CapabilityEntry[] = [
     'tower',
     'G11',
     'configured',
-    'Tokens and cost from each stage’s modelUsage, measured live; "unknown" when absent.',
-    'server/runtime/claude-code/live.test.ts (31 Oct 2026)',
+    'Tokens and cost from each stage’s modelUsage, measured live; "unknown" when absent. Denials and command exit codes reach the Run Inspector at the end of each stage; calls that were allowed are not on its timeline.',
+    'server/runtime/claude-code/live.test.ts; CT_RUNTIME=claude-code pnpm verify:inspector (31 Oct 2026)',
   ),
   // Claude Code, manual sessions: the in-repo hook (phase 4). Live evidence from
   // server/runtime/claude-code/manual-live.test.ts on macOS with Claude Code 2.1.310, 31 Oct 2026.
@@ -369,6 +371,23 @@ export const CAPABILITIES: CapabilityEntry[] = [
   entry(
     'codex',
     'tower',
+    'G5',
+    'verified',
+    'Tower orchestration: a run stopped at the blocking plan gate until a person approved it; an assertion change paused a run with the gate off; a stage out of review rounds stopped for a person.',
+    'CT_RUNTIME=codex pnpm verify:gate, verify:review, verify:autoreview (31 Oct 2026)',
+    { platforms: ['darwin'], versions: CODEX_VERIFIED },
+  ),
+  entry(
+    'codex',
+    'tower',
+    'G7',
+    'configured',
+    'The reviewer ran live on its own model (gpt-5.6-luna reviewing gpt-6-luna). The model each turn ran on is not checked.',
+    'CT_RUNTIME=codex pnpm verify:autoreview (31 Oct 2026)',
+  ),
+  entry(
+    'codex',
+    'tower',
     'G11',
     'configured',
     'Thread, turn and item ids and token counts from the driver; cost is not reported.',
@@ -380,8 +399,8 @@ export const CAPABILITIES: CapabilityEntry[] = [
     'manual',
     'G1',
     'configured',
-    'From .codex/ files once the person trusts the project. Under the repository profile Codex refused a write outside the repository, the network and secret reads (command/exec, 0.165.0, macOS); no CLI, app or IDE session tested yet (P6). Temporary folders stay writable, and a person can launch with other flags.',
-    'server/runtime/codex/materializer.live.test.ts',
+    'From .codex/ files once the person trusts the project. In a `codex exec` session in a trusted project, Codex refused the secret read and a write outside the repository, and the network was off; untrusted, the secret was readable (0.165.0, macOS). The Codex app and IDE are not tested yet (P6), so this stays configured. Temporary folders stay writable, and a person can launch with other flags.',
+    'scripts/spikes/codex-manual-trust.ts (31 Oct 2026); server/runtime/codex/materializer.live.test.ts',
   ),
   entry('codex', 'manual', 'G2', 'not-available', 'One sandbox per session; hooks do not change it.'),
   entry(

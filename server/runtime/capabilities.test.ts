@@ -31,9 +31,9 @@ describe('guarantee levels', () => {
 
   it('holds verified only on the versions its evidence covered', () => {
     expect(levelOf('opencode', 'tower', 'G3', { version: '1.18.23' }).level).toBe('verified')
-    const other = levelOf('opencode', 'tower', 'G3', { version: '1.19.3' })
+    const other = levelOf('opencode', 'tower', 'G3', { version: '1.20.0' })
     expect(other.level).toBe('configured')
-    expect(other.capped).toMatch(/1\.18\.23 only; this is 1\.19\.3/)
+    expect(other.capped).toMatch(/1\.18\.23, 1\.19\.3 only; this is 1\.20\.0/)
     expect(levelOf('opencode', 'tower', 'G3', { version: null }).level).toBe('configured')
   })
 
@@ -69,14 +69,14 @@ describe('required guarantees', () => {
   })
 
   it('names the guarantee, the runtime and its level when one is unmet', () => {
-    const problems = requirementProblems({ runtime: 'claude-code', requiredGuarantees: ['G5'] }, context)
+    const problems = requirementProblems({ runtime: 'claude-code', requiredGuarantees: ['G8'] }, context)
     expect(problems).toHaveLength(1)
-    expect(problems[0]).toMatch(/G5 .* on claude-code it is proposed/)
+    expect(problems[0]).toMatch(/G8 .* on claude-code it is configured/)
   })
 
   it('refuses a verified guarantee on a version it was not verified on, and says why', () => {
-    const [problem] = requirementProblems({ requiredGuarantees: ['G3'] }, { ...context, version: '1.19.3' })
-    expect(problem).toMatch(/configured\. Verified on 1\.18\.23 only/)
+    const [problem] = requirementProblems({ requiredGuarantees: ['G3'] }, { ...context, version: '1.20.0' })
+    expect(problem).toMatch(/configured\. Verified on 1\.18\.23, 1\.19\.3 only/)
   })
 
   it('refuses G6 on a machine without a sandboxed executor', () => {

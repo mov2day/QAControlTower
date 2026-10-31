@@ -8,12 +8,12 @@ did). This document fixes scope, order, acceptance tests, and **what may be clai
 
 **Status, 31 October 2026:**
 
-| Done | Phases and probes                                                                    |
-| ---- | ------------------------------------------------------------------------------------ |
-| Yes  | P1, P2, P3, P5 (macOS), P8                                                           |
-| Yes  | 3a, 3b, 3c, 3d, 4 (adapters-scoping.md sections 15 to 18)                            |
-| No   | P4, P6, P7, P5 on Linux                                                              |
-| No   | 5 (runtime UI), 6 (live verification on every path), 7 (optional); UI track B2 to B4 |
+| Done | Phases and probes                                                             |
+| ---- | ----------------------------------------------------------------------------- |
+| Yes  | P1, P2, P3, P5 (macOS), P8                                                    |
+| Yes  | 3a, 3b, 3c, 3d, 4, 5, 6 on macOS (adapters-scoping.md sections 15 to 20)      |
+| No   | P4, P6, P7, P5 on Linux                                                       |
+| No   | 6 on Linux and in the Codex app and IDE (P6), 7 (optional); UI track B2 to B4 |
 
 ## 1. Goal
 

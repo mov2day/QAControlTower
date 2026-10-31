@@ -27,9 +27,9 @@ describe('runtime checks at publish', () => {
   })
 
   it('only warns for an untested OpenCode', () => {
-    const report = applyRuntimeChecks(clean, { binding: {}, launch: launch('opencode', '1.19.3'), ...here })
+    const report = applyRuntimeChecks(clean, { binding: {}, launch: launch('opencode', '1.20.0'), ...here })
     expect(report.ok).toBe(true)
-    expect(report.warnings?.[0]).toMatch(/OpenCode 1\.19\.3 has not been tested/)
+    expect(report.warnings?.[0]).toMatch(/OpenCode 1\.20\.0 has not been tested/)
   })
 
   it('fails an untested or unreadable Claude Code version', () => {
@@ -69,12 +69,12 @@ describe('runtime view', () => {
   })
 
   it('lists every guarantee on both paths, capped on an unverified version', () => {
-    const view = runtimeView('opencode', true, launch('opencode', '1.19.3'), 'darwin')
+    const view = runtimeView('opencode', true, launch('opencode', '1.20.0'), 'darwin')
     expect(view.guarantees.tower).toHaveLength(11)
     expect(view.guarantees.manual).toHaveLength(11)
     const g3 = view.guarantees.tower.find((entry) => entry.id === 'G3')!
     expect(g3).toMatchObject({ level: 'configured', evidence: 'pnpm verify:run' })
-    expect(g3.capped).toMatch(/1\.18\.23 only/)
+    expect(g3.capped).toMatch(/1\.18\.23, 1\.19\.3 only/)
     expect(view.version?.status).toBe('untested')
   })
 

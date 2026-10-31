@@ -21,7 +21,7 @@ describe('version pinning', () => {
   })
 
   it('only warns for an untested OpenCode version, so existing installations keep running', () => {
-    const check = versionCheck('opencode', '1.19.3')
+    const check = versionCheck('opencode', '1.20.0')
     expect(check).toMatchObject({ status: 'untested', action: 'warn' })
     expect(check.message).toMatch(/read as configured/)
   })

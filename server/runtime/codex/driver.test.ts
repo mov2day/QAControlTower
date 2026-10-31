@@ -550,3 +550,13 @@ describe('command lines for the Tower tool', () => {
     expect(commandArgv(line)).toEqual(argv)
   })
 })
+
+describe('editInstructions', () => {
+  it('tells a stage that may edit to use apply_patch and where, and says nothing to one that may not', async () => {
+    const { editInstructions } = await import('./driver.js')
+    expect(editInstructions({ default: 'deny', allow: ['src/**', 'tests/**'] })).toMatch(
+      /read-only on purpose.*apply_patch.*src\/\*\*, tests\/\*\*/,
+    )
+    expect(editInstructions({ default: 'deny', allow: [] })).toBeNull()
+  })
+})

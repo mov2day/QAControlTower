@@ -80,9 +80,14 @@ export const HOOK_COMMAND = 'node "$CLAUDE_PROJECT_DIR/.claude/control-tower/hoo
 
 export const mcpToolName = (server: string, tool: string) => `mcp__${server}__${tool}`
 
-/** `src/**` is rooted at the project; patterns that match at any depth stay as written. */
+/**
+ * `src/**` is rooted at the project as `./src/**`; patterns that match at any depth stay as written. Not `/src/**`:
+ * passed inline with `--settings` (Tower-driven runs), a rule starting with `/` matched nothing on 2.1.310, so
+ * neither allows nor denies applied. `./` matched inline and in `.claude/settings.json`, from the repository root
+ * and from a subfolder (adapters-scoping.md §20).
+ */
 export function pathRule(tool: 'Read' | 'Edit', pattern: string): string {
-  const rooted = pattern.startsWith('**/') || !pattern.includes('/') ? pattern : `/${pattern}`
+  const rooted = pattern.startsWith('**/') || !pattern.includes('/') ? pattern : `./${pattern}`
   return `${tool}(${rooted})`
 }
 

@@ -847,3 +847,50 @@ each event (A8), manual-session usage per runtime on the dashboard and new audit
 trust (phase 7). Playwright covers A1, A2 and A6 for Claude Code; the trust card, the effective configuration and
 the guarantees copy rule are covered by component tests. Keyboard: the Govern dialog opens on the chosen runtime,
 arrows change it, Escape closes it.
+
+## 20. Phase 6 done: live verification per runtime (31 October 2026)
+
+Each `pnpm verify:*` scenario ran against a throwaway Tower and repository, on macOS, with the runtime picked by
+`CT_RUNTIME` (`opencode`, `claude-code` or `codex`) and models from the person's own logins (no API keys):
+`claude-haiku-5-5` with `claude-sonnet-5-5` reviewing on Claude Code, `gpt-6-luna` with `gpt-5.6-luna` reviewing
+on Codex.
+
+| Scenario   | OpenCode 1.19.3 | Claude Code 2.1.310                                | Codex 0.165.0 (app-server)                         |
+| ---------- | --------------- | -------------------------------------------------- | -------------------------------------------------- |
+| deploy     | Pass            | Pass                                               | Pass                                               |
+| run        | Pass            | Pass: the test file written, `src/cart.js` refused | Pass: the test file written, `src/cart.js` refused |
+| gate       | Pass            | Pass                                               | Pass                                               |
+| review     | Pass            | Pass (`assertion_changed`)                         | Pass                                               |
+| autoreview | Pass            | Pass                                               | Pass                                               |
+| inspector  | Pass            | Pass: denials and exit codes; allowed calls not    | Pass: denials and exit codes; allowed calls not    |
+
+Sessions a person starts: Claude Code was verified live in phase 4. For Codex, `scripts/spikes/codex-manual-trust.ts`
+ran `codex exec` in a repository the Codex materializer deployed. Untrusted, `.env` was readable; trusted, the
+secret read and a write outside the repository were refused and the network was off both times.
+
+Found and fixed:
+
+- **Claude Code path rules.** In `--settings` given inline, a `/`-rooted rule (`Edit(/src/**)`) matches nothing;
+  `./src/**` works inline and in project settings, from the root and from subfolders. The compiler now writes `./`.
+- **Codex edits under a read-only sandbox.** Stages run on a read-only base profile and edits are approved per
+  path through `apply_patch` approvals; without being told so, the model did not try to edit at all. The driver
+  now starts each thread with `developerInstructions` saying how edits are approved (`editInstructions`).
+- **Codex trust.** Trust given with `-c projects."<path>".trust_level` is ignored (checked with `config/read`);
+  only the `config.toml` in the Codex home counts. The probe writes the entry briefly and restores the file byte
+  for byte. The Tower still never writes the person's Codex configuration.
+- **Model ids.** The binding schema refused Claude and Codex model ids (`claude-sonnet-5-5`); it now accepts
+  `provider/model` or a bare id.
+- **Inspector for drivers.** Claude Code and Codex have no plugin reporting to the Tower, so after each stage the
+  orchestrator records its denials (`policy`, `denied`, with the rule parsed from the refusal) and its commands
+  (`command`, with the exit code). A refusal by the runtime's own rules is labelled `CLAUDE-CODE-PERMISSION` or
+  `CODEX-PERMISSION`.
+- **Autoreview scenario.** With no human gate a stage out of review rounds now closes with findings, so the
+  scenario sets `onRoundsExhausted: 'ask'` to see it stop for a person.
+
+Levels moved: OpenCode 1.19.3 joins the tested versions. G5 (orchestration) is verified Tower-driven on Claude
+Code and Codex (macOS). Codex G7 is configured: the reviewer ran on its own model, but the model each turn ran on
+is not checked. Codex G1 for sessions a person starts stays configured until the app and IDE are tried (P6).
+
+Not done: P6 (the Codex app and IDE, which needs a person at the keyboard), P4, P7, Linux for every runtime
+(including the bwrap executor), the phase 5 leftovers (model per stage, exit-code source, usage per runtime), and
+phase 7.

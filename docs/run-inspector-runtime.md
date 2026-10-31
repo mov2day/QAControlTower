@@ -42,6 +42,14 @@ unverified. Everything else is exercised by the unit and API tests with a script
   does not delegate), a command that completes with no reported exit code, plugin restart, and abort
   acknowledgement. These stay on the scripted-runtime evidence only.
 
+## Claude Code and Codex, Tower-driven
+
+These runtimes have no plugin reporting to the Tower. At the end of each stage the orchestrator records the
+stage's denials (`policy`, `denied`, with the rule parsed from the refusal, or `CLAUDE-CODE-PERMISSION` /
+`CODEX-PERMISSION` when the runtime's own rules refused) and its commands (`command`, with the exit code).
+Checked live on macOS with `pnpm verify:inspector` (31 October 2026). Calls that were allowed are not on the
+timeline, and events arrive when the stage ends, not as they happen.
+
 ## Fallback semantics
 
 - **Unknown is a value.** `exitCode: null` renders as "unknown", never as pass or fail.
