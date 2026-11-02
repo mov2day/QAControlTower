@@ -668,6 +668,8 @@ export class Orchestrator {
     if (!run) return false
     const stageRun = run.stages.find((entry) => entry.stage === stage)
     if (!stageRun) return false
+    const agent = binding.agents.find((entry) => entry.id === stageRun.agentId)
+    const requestedModel = agent?.model ?? binding.defaultModel
 
     const attemptId = `att_${randomUUID().slice(0, 10)}`
     try {
@@ -678,6 +680,8 @@ export class Orchestrator {
           current.status = 'running'
           current.attemptId = attemptId
           current.startedAt = new Date().toISOString()
+          current.requestedModel = requestedModel
+          current.observedModel = null
         }
       })
     } catch (error) {
@@ -723,7 +727,6 @@ export class Orchestrator {
         if (current) current.sessionId = session.id
       })
 
-      const agent = binding.agents.find((entry) => entry.id === stageRun.agentId)
       const budgetMs = Math.max(1, binding.budgets.maxRunMinutes) * 60_000
 
       let timedOut = false
@@ -744,7 +747,7 @@ export class Orchestrator {
         const reply = await driver.prompt(binding.repositoryPath, session.id, {
           agent: stageRun.agentId,
           text: context.prompt,
-          model: agent?.model ?? binding.defaultModel,
+          model: requestedModel,
           onToolEvent: (event) =>
             this.trace({
               category: 'tool',
@@ -817,7 +820,7 @@ export class Orchestrator {
           recorded.push(denial)
         }
         current.status = 'passed'
-        current.requestedModel = agent?.model ?? binding.defaultModel
+        current.requestedModel = requestedModel
         current.observedModel = observedModel
         current.context = context.stats
         current.usage = usage

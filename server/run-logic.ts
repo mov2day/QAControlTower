@@ -184,6 +184,8 @@ export const freshStage = (stage: StageRun): StageRun => ({
   status: 'pending',
   sessionId: null,
   attemptId: null,
+  requestedModel: null,
+  observedModel: null,
   startedAt: null,
   endedAt: null,
   output: '',

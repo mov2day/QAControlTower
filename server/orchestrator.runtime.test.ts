@@ -75,6 +75,24 @@ const revise = JSON.stringify({
 })
 
 describe('a pipeline on a runtime that is not OpenCode', () => {
+  it('records the requested model as soon as a stage starts, even if the runtime fails', async () => {
+    const driver = new FakeRuntimeDriver()
+    driver.prompt = async () => {
+      throw new Error('runtime unavailable')
+    }
+    const binding = bindingFor(['research'])
+    await store.update((state) => {
+      state.bindings.push(binding)
+    })
+    const run = await new Orchestrator(store, staticRuntimes(driver)).startRun(binding, 'explain the cart')
+    const done = await settle(run.id)
+    expect(done.stages[0]).toMatchObject({
+      requestedModel: 'prov/model',
+      observedModel: null,
+      status: 'failed',
+    })
+  })
+
   it('records requested and reported models for stages and independent reviews', async () => {
     const driver = new FakeRuntimeDriver({ reply: (agent) => (agent === 'reviewer' ? pass : 'draft') })
     const prompt = driver.prompt.bind(driver)
