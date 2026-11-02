@@ -34,6 +34,8 @@ export interface RuntimeToolEvent {
   target: string
   status: 'started' | 'completed' | 'failed'
   exitCode?: number | null
+  exitSource?: 'runtime' | 'tower-executor' | 'unknown'
+  enforcement?: 'runtime-sandbox' | 'tower-executor' | 'unknown'
 }
 
 export interface TurnResult {

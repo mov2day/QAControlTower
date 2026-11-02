@@ -402,6 +402,25 @@ describe('Run Inspector', () => {
     expect(within(d2).getByText(/no structured test evidence/)).toBeInTheDocument()
   })
 
+  it('shows recorded command provenance and leaves older event provenance unreported', async () => {
+    const user = userEvent.setup()
+    world.events = world.events.map((entry) =>
+      entry.eventId === 'ev2'
+        ? { ...entry, payload: { exitSource: 'tower-executor', enforcement: 'tower-executor' } }
+        : entry,
+    )
+    open()
+    await user.click(await screen.findByRole('option', { name: /bash completed \(exit 1\)/ }))
+    const details = await screen.findByRole('region', { name: 'Event details' })
+    expect(within(details).getByText('Tower executor')).toBeInTheDocument()
+    expect(within(details).getByText('Tower executor and sandbox')).toBeInTheDocument()
+    await user.click(screen.getByRole('option', { name: /edit denied by PATH-DENIED/ }))
+    expect(
+      within(await screen.findByRole('region', { name: 'Event details' })).getAllByText('not reported')
+        .length,
+    ).toBeGreaterThan(0)
+  })
+
   it('explains an incomplete call instead of implying success, and an unknown exit', async () => {
     const user = userEvent.setup()
     open()

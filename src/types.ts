@@ -463,6 +463,10 @@ export interface CommandRecord {
   /** Null when OpenCode did not report an exit code; treated as a failure. */
   exit: number | null
   output: string
+  /** Evidence source for the exit code; absent on older records. */
+  exitSource?: 'runtime' | 'tower-executor' | 'unknown'
+  /** How the command was confined; absent when it was not reported. */
+  enforcement?: 'runtime-sandbox' | 'tower-executor' | 'unknown'
 }
 
 export interface RepairRecord {

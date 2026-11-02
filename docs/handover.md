@@ -109,7 +109,9 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
    - Then add `linux` to the verified platforms.
 5. **Phase 5 leftovers.**
    - Show the model that actually ran, per stage and review, in the Run Inspector header (A8). Codex does not report it yet, which is why Codex G7 is configured.
-   - Show where each exit code came from and what enforced each event.
+   - Codex command events now record their exit-code source and whether the runtime sandbox or Tower
+     executor confined them. Older events and other event types say when this information was not reported;
+     complete attribution for the other runtimes and remaining event types is still open.
    - Show usage per runtime for manual sessions on the dashboard, and add new audit kinds (A9).
 6. **Inspector gap for drivers.** Tower-driven Codex stages now stream observed command and completed edit
    activity, including Tower executor results (scoping §24). This is not a complete inventory of reads or

@@ -935,3 +935,7 @@ a completed edit. These events cover activity the Codex protocol or Tower execut
 not establish a complete inventory of reads or sandbox refusals. Existing end-of-stage command and
 denial records remain. Manual Codex sessions and Claude Code stage activity are not covered by this
 change.
+
+Codex command records and their Inspector events also distinguish a runtime-reported exit code from a
+Tower executor result and identify the corresponding command sandbox. Missing or older provenance is
+shown as not reported. This does not attribute enforcement for other tool calls or other runtimes.

@@ -20,11 +20,26 @@ interface Props {
 
 const Unreported = () => <span className="unreported">not reported</span>
 
+const exitSources: Record<string, string> = {
+  runtime: 'Runtime-reported exit code',
+  'tower-executor': 'Tower executor',
+  unknown: 'Unknown',
+}
+const enforcers: Record<string, string> = {
+  'runtime-sandbox': 'Runtime sandbox',
+  'tower-executor': 'Tower executor and sandbox',
+  unknown: 'Unknown',
+}
+
 /** Everything known about one event, with an explicit note wherever a field is unavailable. */
 export function EventDetails({ event, related, incomplete, onSelect, onFilterSession }: Props) {
   const delay = receiptDelaySeconds(event)
   const exit = exitText(event)
   const isDecision = event.category === 'policy' || (event.category === 'delegation' && event.ruleId)
+  const exitSource =
+    typeof event.payload?.exitSource === 'string' ? exitSources[event.payload.exitSource] : null
+  const enforcement =
+    typeof event.payload?.enforcement === 'string' ? enforcers[event.payload.enforcement] : null
   return (
     <section className="event-details" aria-label="Event details">
       <header>
@@ -54,8 +69,12 @@ export function EventDetails({ event, related, incomplete, onSelect, onFilterSes
       <dl>
         <dt>Source</dt>
         <dd>
-          {event.source === 'tower' ? 'Control Tower lifecycle' : `Observed by ${event.source}`} · producer{' '}
-          <code>{event.producerId}</code>
+          {event.source === 'tower'
+            ? exitSource || enforcement
+              ? 'Observed by the Control Tower'
+              : 'Control Tower lifecycle'
+            : `Observed by ${event.source}`}{' '}
+          · producer <code>{event.producerId}</code>
           {event.producerSeq !== null && <> #{event.producerSeq}</>}
         </dd>
         <dt>Happened</dt>
@@ -75,6 +94,14 @@ export function EventDetails({ event, related, incomplete, onSelect, onFilterSes
           <>
             <dt>Exit</dt>
             <dd>{event.exitCode === null ? 'unknown' : event.exitCode}</dd>
+            <dt>Exit source</dt>
+            <dd>{exitSource ?? <Unreported />}</dd>
+          </>
+        )}
+        {['tool', 'command', 'policy', 'delegation'].includes(event.category) && (
+          <>
+            <dt>Enforcement</dt>
+            <dd>{enforcement ?? <Unreported />}</dd>
           </>
         )}
         <dt>Session</dt>

@@ -440,6 +440,8 @@ export class CodexDriver implements RuntimeDriver {
             target: item.command,
             status: item.status === 'completed' && item.exitCode === 0 ? 'completed' : 'failed',
             exitCode: item.exitCode,
+            exitSource: item.exitCode === null ? 'unknown' : 'runtime',
+            enforcement: 'runtime-sandbox',
           })
         }
         if (item.type === 'fileChange' && item.status === 'completed') {
@@ -459,6 +461,8 @@ export class CodexDriver implements RuntimeDriver {
               command: item.command,
               exit: item.exitCode,
               output: item.aggregatedOutput ?? '',
+              exitSource: item.exitCode === null ? 'unknown' : 'runtime',
+              enforcement: 'runtime-sandbox',
             })
           }
         }
@@ -620,12 +624,20 @@ export class CodexDriver implements RuntimeDriver {
       return reply(`Refused by the Tower (${decision.ruleId}): ${decision.detail} Nothing was run.`, false)
     }
     const output = `${result.stdout}${result.stderr}`
-    session.commands.push({ command: line, exit: result.exitCode, output })
+    session.commands.push({
+      command: line,
+      exit: result.exitCode,
+      output,
+      exitSource: result.exitCode === null ? 'unknown' : 'tower-executor',
+      enforcement: 'tower-executor',
+    })
     session.onToolEvent?.({
       tool: 'bash',
       target: line,
       status: !result.timedOut && result.exitCode === 0 ? 'completed' : 'failed',
       exitCode: result.exitCode,
+      exitSource: result.exitCode === null ? 'unknown' : 'tower-executor',
+      enforcement: 'tower-executor',
     })
     const status = result.timedOut ? ' (timed out)' : result.exitCode === null ? ' (did not run)' : ''
     return reply(

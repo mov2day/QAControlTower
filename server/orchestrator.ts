@@ -751,6 +751,9 @@ export class Orchestrator {
               tool: event.tool,
               target: event.target,
               exitCode: event.exitCode,
+              ...(event.exitSource || event.enforcement
+                ? { payload: { exitSource: event.exitSource, enforcement: event.enforcement } }
+                : {}),
               summary: `${event.tool} ${event.status}`,
               bindingId: binding.id,
               runId,
@@ -884,6 +887,9 @@ export class Orchestrator {
             tool: 'bash',
             target: command.command,
             exitCode: command.exit,
+            ...(command.exitSource || command.enforcement
+              ? { payload: { exitSource: command.exitSource, enforcement: command.enforcement } }
+              : {}),
             summary: `${command.command} exited ${command.exit ?? 'with an unknown code'}`,
           })
         }

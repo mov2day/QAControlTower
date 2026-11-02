@@ -272,6 +272,10 @@ describe('CodexDriver', () => {
     expect(events).toContain('bash:npm test:completed')
     expect(events).toContain('edit:src/a.ts:completed')
     expect(events.some((event) => event.includes('.env'))).toBe(false)
+    expect((await driver.collect('/repo', session.id)).commands[0]).toMatchObject({
+      exitSource: 'runtime',
+      enforcement: 'runtime-sandbox',
+    })
   })
 
   it('streams the Tower executor result for an allowed Execute command', async () => {
@@ -285,6 +289,12 @@ describe('CodexDriver', () => {
       target: 'npm test',
       status: 'completed',
       exitCode: 0,
+      exitSource: 'tower-executor',
+      enforcement: 'tower-executor',
+    })
+    expect((await driver.collect('/repo', session.id)).commands[0]).toMatchObject({
+      exitSource: 'tower-executor',
+      enforcement: 'tower-executor',
     })
   })
 
