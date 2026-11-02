@@ -149,6 +149,10 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
    - B3: the Run Inspector now has a compact sticky decision bar, stage rail, quick filters, a slide-over
      event panel, and readable durations. Verify these patterns with each supported runtime as integration
      work continues;
-   - B4: type and table-spacing tokens complement the existing palette and monospace tokens. Continue
-     migrating remaining one-off values as the UI changes.
+   - B4: type, table-spacing and semantic colour tokens (pills, bands, notes, selected state, shadow) are
+     defined once in `:root` and flip for dark mode. The earlier palette still has some one-off values.
+   - Product mockup (`docs/mockup.html`): the app shell (dark navigation, breadcrumb top bar), Overview,
+     Run Inspector, repository page, status pills and table headers follow it. Admin and Audit pick up the
+     shared styles but were not redesigned. There is no separate Repositories page; the sidebar lists them.
+     Contrast was measured for the new colour pairs; remaining accessibility checks (keyboard, focus) are open.
 9. **Push.** When the person says so, push `main` and `runtime-4`.

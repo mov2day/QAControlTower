@@ -127,7 +127,7 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
         <p className="section-label">Workspace</p>
         <nav className="main-nav" aria-label="Main">
           <NavLink to="/" end>
-            Repositories
+            Overview
           </NavLink>
           <NavLink to="/runs">
             Runs
