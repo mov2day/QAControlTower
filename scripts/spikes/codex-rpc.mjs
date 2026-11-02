@@ -34,10 +34,17 @@ export function signedInHome({ config = '' } = {}) {
  * Starts `codex app-server` and returns a caller. `onRequest(method, params)` answers server-to-client requests
  * (approvals, dynamic tool calls); `onNotification(method, params)` sees every notification.
  */
-export async function appServer({ codexHome, cwd, onRequest = async () => null, onNotification = () => {} }) {
-  const child = spawn('codex', ['app-server'], {
+export async function appServer({
+  codexHome,
+  cwd,
+  args = [],
+  env = process.env,
+  onRequest = async () => null,
+  onNotification = () => {},
+}) {
+  const child = spawn('codex', [...args, 'app-server'], {
     cwd,
-    env: { ...process.env, CODEX_HOME: codexHome },
+    env: { ...env, CODEX_HOME: codexHome },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   let stderr = ''

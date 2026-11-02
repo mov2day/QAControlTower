@@ -954,3 +954,31 @@ Codex manual G2 remains **not available**. This does not establish whether a sub
 Tower driver's per-turn permission profile; that separate Tower-driven question remains open. The
 probe uses only the Tower's signed-in Codex home, does not change its configuration, and removes its
 temporary workspace.
+
+## 26. Codex subagent with a named default permission profile
+
+On macOS with Codex CLI 0.165.0 and `gpt-5.6-luna`, the same probe in `--profile` mode starts the
+parent with a named `:read-only` profile that denies a fake `.env`, while the named subagent asks for
+`workspace-write`. The spawned child reported a read-only sandbox. Its recorded tool calls attempted
+the fake-secret read and a workspace write; both recorded permission errors, the secret did not appear
+in the captured events, and no marker file was created. The scripted probe repeated this result.
+
+This verifies a CLI **default-profile** case only. It does not prove inheritance of the separate
+profile passed on each `turn/start` by the Tower's app-server driver, so Tower-driven G2 remains
+configured pending that test. The manual per-agent sandbox guarantee remains unavailable. The
+subsequent app-server test is recorded in §27.
+
+## 27. Codex app-server per-turn profile and subagent
+
+On macOS with Codex CLI 0.165.0, `scripts/spikes/codex-turn-profile-subagent.mjs` started a persistent
+app-server thread with `:workspace` permissions, then supplied a named `:read-only` profile with a
+fake-secret denial on `turn/start`, using the Tower's granular approval policy and declining requests.
+With `gpt-5.6-luna`, a named subagent attempted both the fake-secret read and a workspace write. Its
+recorded turn context was read-only, both tool results reported permission errors, no marker file was
+created, and the fake secret was absent from captured events. This exercises the per-turn override,
+but does not prove every tool path or platform is confined.
+
+Two runs of the same probe with the Tower's default `gpt-6-luna` completed without spawning a child,
+making those attempts inconclusive. Tower-driven G2 therefore stays **configured**; manual G2 remains **not
+available** because an individual agent's sandbox setting did not narrow its parent (§25). Both
+probes use the Tower's subscription login and leave its config unchanged.

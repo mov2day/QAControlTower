@@ -101,7 +101,9 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
 
 2. **P4, the Codex subagent sandbox.** The macOS manual-session probe found that an agent configured
    read-only inherited its workspace-write parent and could write; manual G2 remains unavailable
-   (scoping §25). Whether a subagent inherits the Tower driver's per-turn permission profile is still open.
+   (scoping §25). A named CLI default profile was inherited and refused a fake secret read and write
+   (§26). An app-server turn-profile probe also confined a `gpt-5.6-luna` child, while two `gpt-6-luna`
+   attempts did not delegate and remain inconclusive (§27); Tower-driven G2 stays configured.
 3. **P7, the Claude tool inventory.** A foreground subagent reported its tool names on Claude Code 2.1.316;
    see scoping §21. This is self-reported inventory, not proof that each tool can execute. Further Claude
    integration work is deferred at the person's request.

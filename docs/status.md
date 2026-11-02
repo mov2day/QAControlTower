@@ -34,6 +34,11 @@ this repository; the live-model scenarios (`pnpm verify:*`) need a configured Op
 
 ## Limits worth knowing
 
+- Codex manual sessions cannot apply a stricter sandbox per subagent: a macOS probe found the child
+  inherited its parent's workspace-write sandbox despite a read-only agent setting. A separate
+  app-server per-turn profile confined a `gpt-5.6-luna` subagent in the tested case, but the
+  two `gpt-6-luna` attempts did not delegate, so Tower-driven G2 remains configured. See
+  [the probe results](adapters-scoping.md) §§25–27.
 - The enforcement boundary is OpenCode's compiled permissions plus the in-repo plugin. Neither is an OS
   sandbox: a process the agent is allowed to start with `bash` can do whatever that command does.
 - The plugin secret and the policy file live in the repository checkout. Agents cannot read or write them
