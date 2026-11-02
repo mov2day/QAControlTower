@@ -3238,16 +3238,16 @@ dialog.modal h3 {
   height: 60px;
 }
 
-.crumbs {
+.top-crumbs {
   color: var(--muted);
   margin: 0;
 }
 
-.crumbs strong {
+.top-crumbs strong {
   color: var(--text);
 }
 
-.crumbs span {
+.top-crumbs span {
   margin: 0 4px;
 }
 
@@ -3407,7 +3407,7 @@ dialog.modal h3 {
 }
 
 @media (max-width: 860px) {
-  .crumbs {
+  .top-crumbs {
     display: none;
   }
 
@@ -3477,4 +3477,149 @@ dialog.modal h3 {
 
 .dashboard .panel-head a {
   white-space: nowrap;
+}
+
+/* ---- surfaces shared by every page: soft cards, green-tinted state ------------------- */
+
+.panel,
+.overview,
+.run-controls,
+.coverage,
+.event-details,
+.trace-timeline,
+.audit-verification {
+  border-radius: 9px;
+  box-shadow: 0 3px 14px rgba(35, 74, 47, 0.05);
+}
+
+@media (prefers-color-scheme: dark) {
+  .panel,
+  .overview,
+  .run-controls,
+  .coverage,
+  .event-details,
+  .trace-timeline,
+  .audit-verification {
+    box-shadow: none;
+  }
+}
+
+/* ---- Run Inspector ------------------------------------------------------------------- */
+
+.inspector-head h2 {
+  font-size: clamp(22px, 2.4vw, 28px);
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+.overview {
+  padding: 0;
+}
+
+.overview dl {
+  gap: 0;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+
+.overview dl > div {
+  border-right: 1px solid var(--line);
+  padding: 14px 18px;
+}
+
+.overview dl > div:last-child {
+  border-right: 0;
+}
+
+.overview dt {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.overview dd {
+  font-size: 15px;
+  margin: 4px 0 0;
+}
+
+.inspector-decision-bar {
+  background: #fff6df;
+  border-color: #f0e3bf;
+  color: #6e4200;
+}
+
+.inspector-decision-bar a {
+  color: inherit;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.inspector-stage-rail button,
+.trace-chips button {
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 12px;
+}
+
+.inspector-stage-rail button[aria-pressed='true'],
+.trace-chips button[aria-pressed='true'] {
+  background: #e6f2e5;
+  border-color: #b9d8bf;
+  color: #17694d;
+}
+
+@media (prefers-color-scheme: dark) {
+  .inspector-decision-bar {
+    background: #3a2f14;
+    border-color: #5f4a1c;
+    color: #f2c977;
+  }
+
+  .inspector-stage-rail button[aria-pressed='true'],
+  .trace-chips button[aria-pressed='true'] {
+    background: #1d3a2b;
+    border-color: #2f5742;
+    color: #bfe8cd;
+  }
+}
+
+@media (max-width: 560px) {
+  .overview dl > div {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
+
+.overview dd {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+/* ---- repository page ------------------------------------------------------------------ */
+
+.binding-header h2 {
+  font-size: clamp(22px, 2.4vw, 28px);
+  letter-spacing: -0.035em;
+}
+
+.page-tabs {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0 8px;
+}
+
+.page-tabs button {
+  margin-bottom: 0;
+  padding: 13px 14px;
+}
+
+.page-tabs button.active {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
+button.primary {
+  box-shadow: 0 3px 8px rgba(40, 103, 73, 0.18);
 }

@@ -167,7 +167,7 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
           <p className="brand compact">
             <Link to="/">QA Control Tower</Link>
           </p>
-          <p className="crumbs">
+          <p className="top-crumbs">
             Workspace <span aria-hidden="true">/</span> <strong>{pageTitle(location.pathname)}</strong>
           </p>
           <div className="top-actions">
