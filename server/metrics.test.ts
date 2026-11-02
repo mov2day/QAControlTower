@@ -47,6 +47,20 @@ const state = (runs: Run[]): TowerState => ({
 })
 
 describe('computeMetrics', () => {
+  it('filters by recorded runtime and launch path without guessing older runs', () => {
+    const launch = (runtime: 'opencode' | 'codex', launchPath: 'tower' | 'manual') =>
+      ({ runtime, launchPath }) as Run['launch']
+    const data = state([
+      run({ id: 'a', launch: launch('codex', 'tower') }),
+      run({ id: 'b', launch: launch('codex', 'manual') }),
+      run({ id: 'c', launch: launch('opencode', 'tower') }),
+      run({ id: 'old' }),
+    ])
+    expect(computeMetrics(data, 30, now, { runtime: 'codex' }).runs.total).toBe(2)
+    expect(computeMetrics(data, 30, now, { runtime: 'codex', launchPath: 'tower' }).runs.total).toBe(1)
+    expect(computeMetrics(data, 30, now, { runtime: 'unknown', launchPath: 'unknown' }).runs.total).toBe(1)
+    expect(computeMetrics(data, 30, now, { runtime: 'unknown', launchPath: 'tower' }).runs.total).toBe(0)
+  })
   it('is well-defined with no runs', () => {
     const metrics = computeMetrics(state([]), 30, now)
     expect(metrics.runs).toEqual({ total: 0, byStatus: {}, meanMinutes: null, meanRepairs: null })

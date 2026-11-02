@@ -260,7 +260,10 @@ export const api = {
   testWebhook: (id: string) =>
     call<{ ok: boolean; error?: string }>(`/api/webhooks/${id}/test`, { method: 'POST', body: '{}' }),
   removeWebhook: (id: string) => call(`/api/webhooks/${id}`, { method: 'DELETE' }),
-  metrics: (days = 30) => call<Metrics>(`/api/metrics?days=${days}`),
+  metrics: (days = 30, filters: { runtime?: string; launchPath?: string } = {}) => {
+    const params = new URLSearchParams({ days: String(days), ...filters })
+    return call<Metrics>(`/api/metrics?${params}`)
+  },
   probe: (bindingId: string, request: { agentId: string; tool: string; target: string }) =>
     call<ProbeResult>(`/api/bindings/${bindingId}/probe`, { method: 'POST', body: JSON.stringify(request) }),
   templates: () => call<GovernanceTemplate[]>('/api/templates'),

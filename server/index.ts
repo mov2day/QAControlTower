@@ -585,14 +585,40 @@ const server = createServer(async (req, res) => {
 
     if (route('GET', /^\/api\/metrics$/, url, method)) {
       const days = pageParam(url, 'days', 30, 365) || 30
-      const metrics = computeMetrics(store.get(), days)
+      const runtime = url.searchParams.get('runtime')
+      const launchPath = url.searchParams.get('launchPath')
+      if (runtime && !['opencode', 'claude-code', 'codex', 'unknown'].includes(runtime))
+        return send(res, 400, { error: 'Unknown runtime filter.' })
+      if (launchPath && !['tower', 'manual', 'unknown'].includes(launchPath))
+        return send(res, 400, { error: 'Unknown launch path filter.' })
+      const metrics = computeMetrics(store.get(), days, new Date(), {
+        ...(runtime ? { runtime: runtime as 'opencode' | 'claude-code' | 'codex' | 'unknown' } : {}),
+        ...(launchPath ? { launchPath: launchPath as 'tower' | 'manual' | 'unknown' } : {}),
+      })
       const since = new Date(Date.now() - days * 86_400_000).toISOString()
+      const groups =
+        inspector && (!launchPath || launchPath === 'unknown')
+          ? inspector.trace
+              .unattributedUsageByRuntime(since)
+              .filter((row) => !runtime || row.runtime === runtime)
+          : null
+      const manual = groups
+        ? groups.reduce(
+            (sum, row) => ({
+              sessions: sum.sessions + row.sessions,
+              messages: sum.messages + row.messages,
+              tokens: sum.tokens + row.tokens,
+              cost: Math.round((sum.cost + row.cost) * 10_000) / 10_000,
+            }),
+            { sessions: 0, messages: 0, tokens: 0, cost: 0 },
+          )
+        : null
       return send(res, 200, {
         ...metrics,
         usage: {
           ...metrics.usage,
-          manual: inspector ? inspector.trace.manualUsageSince(since) : null,
-          unattributedByRuntime: inspector ? inspector.trace.unattributedUsageByRuntime(since) : null,
+          manual,
+          unattributedByRuntime: groups,
         },
       })
     }

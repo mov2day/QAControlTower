@@ -1,4 +1,4 @@
-import type { Run, Stage, TowerState } from '../src/types.js'
+import type { DescribedRuntime, LaunchPath, Run, Stage, TowerState } from '../src/types.js'
 import { summarizeRunUsage } from './usage.js'
 
 export interface Metrics {
@@ -55,9 +55,24 @@ const tally = <K extends string>(items: K[]) => {
 }
 
 /** Operational numbers for a window of recent runs; everything is derived from stored runs. */
-export function computeMetrics(state: TowerState, windowDays = 30, now = new Date()): Metrics {
+export interface MetricsFilter {
+  runtime?: DescribedRuntime | 'unknown'
+  launchPath?: LaunchPath | 'unknown'
+}
+
+export function computeMetrics(
+  state: TowerState,
+  windowDays = 30,
+  now = new Date(),
+  filter: MetricsFilter = {},
+): Metrics {
   const since = now.getTime() - windowDays * 86_400_000
-  const runs: Run[] = state.runs.filter((run) => Date.parse(run.startedAt) >= since)
+  const runs: Run[] = state.runs.filter(
+    (run) =>
+      Date.parse(run.startedAt) >= since &&
+      (!filter.runtime || (run.launch?.runtime ?? 'unknown') === filter.runtime) &&
+      (!filter.launchPath || (run.launch?.launchPath ?? 'unknown') === filter.launchPath),
+  )
 
   const finished = runs.filter((run) => run.endedAt)
   const durations = finished

@@ -1,5 +1,6 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Dashboard } from '../components/Dashboard'
 import type { Binding, Metrics, Run } from '../types'
@@ -52,6 +53,26 @@ afterEach(() => {
 })
 
 describe('Dashboard', () => {
+  it('requests metrics for the selected runtime and launch path', async () => {
+    serve(metrics())
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    )
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByLabelText('Dashboard runtime'), 'codex')
+    await user.selectOptions(screen.getByLabelText('Dashboard launch path'), 'tower')
+    await vi.waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(
+            ([url]) => String(url).includes('runtime=codex') && String(url).includes('launchPath=tower'),
+          ),
+      ).toBe(true),
+    )
+  })
   it('links waiting runs and unpublished repositories to the right records', () => {
     serve(metrics())
     const run = {

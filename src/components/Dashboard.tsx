@@ -128,6 +128,10 @@ export function Dashboard({
   loaded?: boolean
 }) {
   const [days, setDays] = useState(30)
+  const [runtime, setRuntime] = useState('')
+  const [launchPath, setLaunchPath] = useState('')
+  const [metricsLoading, setMetricsLoading] = useState(true)
+  const [metricsError, setMetricsError] = useState(false)
   const [metrics, setMetrics] = useState<Metrics | null>(null)
   const { data: runtimes } = useRuntimes()
   const [drift, setDrift] = useState<Array<{ bindingId: string; names: string[]; unavailable: boolean }>>([])
@@ -177,18 +181,34 @@ export function Dashboard({
 
   useEffect(() => {
     let live = true
+    setMetricsLoading(true)
+    setMetricsError(false)
     const load = () =>
       api
-        .metrics(days)
-        .then((next) => live && setMetrics(next))
-        .catch(() => undefined)
+        .metrics(days, {
+          ...(runtime ? { runtime } : {}),
+          ...(launchPath ? { launchPath } : {}),
+        })
+        .then((next) => {
+          if (live) {
+            setMetrics(next)
+            setMetricsLoading(false)
+            setMetricsError(false)
+          }
+        })
+        .catch(() => {
+          if (live) {
+            setMetricsLoading(false)
+            setMetricsError(true)
+          }
+        })
     void load()
     const timer = setInterval(load, 10_000)
     return () => {
       live = false
       clearInterval(timer)
     }
-  }, [days])
+  }, [days, runtime, launchPath])
 
   const attentionRuns = allRuns.filter((run) =>
     ['awaiting_review', 'paused', 'recovery_required'].includes(run.status),
@@ -272,9 +292,20 @@ export function Dashboard({
           </ul>
         )}
       </section>
-      {metrics && (metrics.runs.total > 0 || (metrics.usage.manual?.tokens ?? 0) > 0) && (
-        <DashboardMetrics metrics={metrics} days={days} setDays={setDays} />
-      )}
+      {metrics &&
+        (metrics.runs.total > 0 || (metrics.usage.manual?.tokens ?? 0) > 0 || runtime || launchPath) && (
+          <DashboardMetrics
+            metrics={metrics}
+            days={days}
+            setDays={setDays}
+            runtime={runtime}
+            setRuntime={setRuntime}
+            launchPath={launchPath}
+            setLaunchPath={setLaunchPath}
+            loading={metricsLoading}
+            error={metricsError}
+          />
+        )}
     </section>
   )
 }
@@ -283,10 +314,22 @@ function DashboardMetrics({
   metrics,
   days,
   setDays,
+  runtime,
+  setRuntime,
+  launchPath,
+  setLaunchPath,
+  loading,
+  error,
 }: {
   metrics: Metrics
   days: number
   setDays: (value: number) => void
+  runtime: string
+  setRuntime: (value: string) => void
+  launchPath: string
+  setLaunchPath: (value: string) => void
+  loading: boolean
+  error: boolean
 }) {
   const { runs, reviewTurnaround: turnaround } = metrics
   return (
@@ -304,85 +347,117 @@ function DashboardMetrics({
             </option>
           ))}
         </select>
+        <select
+          aria-label="Dashboard runtime"
+          value={runtime}
+          onChange={(event) => setRuntime(event.target.value)}
+        >
+          <option value="">All runtimes</option>
+          <option value="opencode">OpenCode</option>
+          <option value="claude-code">Claude Code</option>
+          <option value="codex">Codex</option>
+          <option value="unknown">Runtime not recorded</option>
+        </select>
+        <select
+          aria-label="Dashboard launch path"
+          value={launchPath}
+          onChange={(event) => setLaunchPath(event.target.value)}
+        >
+          <option value="">All launch paths</option>
+          <option value="tower">Tower-driven</option>
+          <option value="manual">Started by a person</option>
+          <option value="unknown">Launch path not recorded</option>
+        </select>
       </header>
+      {error ? (
+        <p className="banner error" role="alert">
+          Could not load metrics for these filters. The Tower will retry.
+        </p>
+      ) : loading ? (
+        <p className="hint" role="status">
+          Updating metrics…
+        </p>
+      ) : (
+        <>
+          <dl className="tiles">
+            <div>
+              <dt>Runs</dt>
+              <dd>{runs.total}</dd>
+            </div>
+            <div>
+              <dt>Passed</dt>
+              <dd>{runs.byStatus.passed ?? 0}</dd>
+            </div>
+            <div>
+              <dt>Mean run time</dt>
+              <dd>{minutes(runs.meanMinutes)}</dd>
+            </div>
+            <div>
+              <dt>Repairs per run</dt>
+              <dd>{runs.meanRepairs ?? '–'}</dd>
+            </div>
+            <div>
+              <dt>Waiting for a human</dt>
+              <dd>{turnaround.waiting}</dd>
+            </div>
+            <div>
+              <dt>Mean time to decide</dt>
+              <dd>{minutes(turnaround.meanMinutes)}</dd>
+            </div>
+          </dl>
 
-      <dl className="tiles">
-        <div>
-          <dt>Runs</dt>
-          <dd>{runs.total}</dd>
-        </div>
-        <div>
-          <dt>Passed</dt>
-          <dd>{runs.byStatus.passed ?? 0}</dd>
-        </div>
-        <div>
-          <dt>Mean run time</dt>
-          <dd>{minutes(runs.meanMinutes)}</dd>
-        </div>
-        <div>
-          <dt>Repairs per run</dt>
-          <dd>{runs.meanRepairs ?? '–'}</dd>
-        </div>
-        <div>
-          <dt>Waiting for a human</dt>
-          <dd>{turnaround.waiting}</dd>
-        </div>
-        <div>
-          <dt>Mean time to decide</dt>
-          <dd>{minutes(turnaround.meanMinutes)}</dd>
-        </div>
-      </dl>
+          <div className="columns">
+            <div>
+              <h3>Blocked by rule</h3>
+              <Bars
+                rows={metrics.denials.map((row) => ({ label: row.ruleId, count: row.count }))}
+                empty="Nothing has been blocked in this window."
+              />
+            </div>
+            <div>
+              <h3>Why runs needed a human</h3>
+              <Bars
+                rows={metrics.escalations.map((row) => ({
+                  label: row.reason.replace(/_/g, ' '),
+                  count: row.count,
+                }))}
+                empty="No run was escalated."
+              />
+            </div>
+          </div>
 
-      <div className="columns">
-        <div>
-          <h3>Blocked by rule</h3>
-          <Bars
-            rows={metrics.denials.map((row) => ({ label: row.ruleId, count: row.count }))}
-            empty="Nothing has been blocked in this window."
-          />
-        </div>
-        <div>
-          <h3>Why runs needed a human</h3>
-          <Bars
-            rows={metrics.escalations.map((row) => ({
-              label: row.reason.replace(/_/g, ' '),
-              count: row.count,
-            }))}
-            empty="No run was escalated."
-          />
-        </div>
-      </div>
+          <p className="hint">
+            Independent review: {metrics.autoReview.pass} pass · {metrics.autoReview.revise} sent back ·{' '}
+            {metrics.autoReview.fail} failed
+            {metrics.autoReview.skipped > 0 && ` · ${metrics.autoReview.skipped} skipped (checks passed)`}.
+            Slowest human decision: {minutes(turnaround.maxMinutes)}.
+          </p>
 
-      <p className="hint">
-        Independent review: {metrics.autoReview.pass} pass · {metrics.autoReview.revise} sent back ·{' '}
-        {metrics.autoReview.fail} failed
-        {metrics.autoReview.skipped > 0 && ` · ${metrics.autoReview.skipped} skipped (checks passed)`}.
-        Slowest human decision: {minutes(turnaround.maxMinutes)}.
-      </p>
+          <UsageSummary usage={metrics.usage} />
 
-      <UsageSummary usage={metrics.usage} />
-
-      {metrics.repositories.length > 0 && (
-        <table className="repo-table">
-          <thead>
-            <tr>
-              <th>Repository</th>
-              <th>Runs</th>
-              <th>Passed</th>
-              <th>Denials</th>
-            </tr>
-          </thead>
-          <tbody>
-            {metrics.repositories.map((repo) => (
-              <tr key={repo.name}>
-                <td>{repo.name}</td>
-                <td>{repo.runs}</td>
-                <td>{repo.passed}</td>
-                <td>{repo.denials}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+          {metrics.repositories.length > 0 && (
+            <table className="repo-table">
+              <thead>
+                <tr>
+                  <th>Repository</th>
+                  <th>Runs</th>
+                  <th>Passed</th>
+                  <th>Denials</th>
+                </tr>
+              </thead>
+              <tbody>
+                {metrics.repositories.map((repo) => (
+                  <tr key={repo.name}>
+                    <td>{repo.name}</td>
+                    <td>{repo.runs}</td>
+                    <td>{repo.passed}</td>
+                    <td>{repo.denials}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
       )}
     </div>
   )
