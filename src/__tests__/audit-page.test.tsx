@@ -119,6 +119,10 @@ describe('Audit page', () => {
     )
     await user.selectOptions(screen.getByLabelText('Action'), 'trust-change')
     await waitFor(() => expect(requests.some((request) => request.includes('kind=trust-change'))).toBe(true))
+    await user.selectOptions(screen.getByLabelText('Action'), 'model-mismatch')
+    await waitFor(() =>
+      expect(requests.some((request) => request.includes('kind=model-mismatch'))).toBe(true),
+    )
   })
 
   it('opens from a shared address with its filters already applied', async () => {

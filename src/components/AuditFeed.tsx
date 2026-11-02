@@ -14,6 +14,7 @@ const KIND_LABEL: Record<string, string> = {
   budget: 'Budget',
   'runtime-version': 'Runtime version',
   'trust-change': 'Trust changed',
+  'model-mismatch': 'Model differs',
 }
 
 /** The latest audit events, in a drawer the person opens beside whatever they are working on. */
@@ -42,9 +43,16 @@ export function AuditFeed({
   const shown = audit.filter(
     (entry) =>
       !onlyImportant ||
-      ['deny', 'alert', 'revocation', 'review', 'error', 'runtime-version', 'trust-change'].includes(
-        entry.kind,
-      ),
+      [
+        'deny',
+        'alert',
+        'revocation',
+        'review',
+        'error',
+        'runtime-version',
+        'trust-change',
+        'model-mismatch',
+      ].includes(entry.kind),
   )
 
   return (

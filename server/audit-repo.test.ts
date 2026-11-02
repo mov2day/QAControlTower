@@ -33,13 +33,17 @@ describe('durable audit', () => {
     await store.update((state) => {
       appendAudit(state, entry('runtime blocked', { kind: 'runtime-version', bindingId: 'b1' }))
       appendAudit(state, entry('trust changed', { kind: 'trust-change', bindingId: 'b1' }))
+      appendAudit(state, entry('model differs', { kind: 'model-mismatch', bindingId: 'b1' }))
     })
     const repo = new AuditRepository(store.database)
     expect(repo.query({ kind: 'runtime-version' }).events.map((event) => event.title)).toEqual([
       'runtime blocked',
     ])
     expect(repo.query({ kind: 'trust-change' }).events.map((event) => event.title)).toEqual(['trust changed'])
-    expect(repo.verify()).toMatchObject({ ok: true, checked: 2 })
+    expect(repo.query({ kind: 'model-mismatch' }).events.map((event) => event.title)).toEqual([
+      'model differs',
+    ])
+    expect(repo.verify()).toMatchObject({ ok: true, checked: 3 })
     store.close()
   })
 

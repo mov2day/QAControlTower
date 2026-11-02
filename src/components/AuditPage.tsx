@@ -18,6 +18,7 @@ const KINDS: AuditKind[] = [
   'budget',
   'runtime-version',
   'trust-change',
+  'model-mismatch',
 ]
 const PARAMS = ['actor', 'bindingId', 'runId', 'kind', 'ruleId', 'from', 'to', 'text'] as const
 

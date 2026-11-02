@@ -257,6 +257,20 @@ export class StageReviewer {
           ? { ...freshStage(entry), autoReviews: reviews }
           : { ...entry, autoReviews: reviews }
       })
+      const different = [...observedModels].filter((model) => model !== reviewer.model)
+      if (reviewer.model && different.length > 0) {
+        this.host.audit(state, {
+          kind: 'model-mismatch',
+          title: `${STAGE_TITLES[stage]} review model differs from request`,
+          detail: `Requested ${reviewer.model}; the runtime reported ${different.join(', ')}.`,
+          bindingId: binding.id,
+          runId,
+          stage,
+          policyVersion: binding.policyVersion,
+          ruleId: null,
+          attemptId: stageRun.attemptId ?? undefined,
+        })
+      }
       this.host.audit(
         state,
         {

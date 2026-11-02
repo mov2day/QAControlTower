@@ -832,6 +832,23 @@ export class Orchestrator {
         ]
         current.changedFiles = files.map((file) => file.file)
         current.endedAt = new Date().toISOString()
+        if (
+          current.requestedModel &&
+          current.observedModel &&
+          current.requestedModel !== current.observedModel
+        ) {
+          this.audit(state, {
+            kind: 'model-mismatch',
+            title: `${STAGE_TITLES[stage]} model differs from request`,
+            detail: `Requested ${current.requestedModel}; the runtime reported ${current.observedModel}.`,
+            bindingId: binding.id,
+            runId,
+            stage,
+            policyVersion: binding.policyVersion,
+            ruleId: null,
+            attemptId: attemptId ?? undefined,
+          })
+        }
         this.audit(
           state,
           {

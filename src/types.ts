@@ -798,6 +798,8 @@ export type AuditKind =
   | 'runtime-version'
   /** A project trust observation changed between comparable readbacks. */
   | 'trust-change'
+  /** The runtime reported a different model from the one requested. */
+  | 'model-mismatch'
 
 export interface AuditEvent {
   id: string

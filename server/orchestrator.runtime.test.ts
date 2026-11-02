@@ -93,6 +93,30 @@ describe('a pipeline on a runtime that is not OpenCode', () => {
       model: 'other/model',
       observedModels: ['actual/reviewer'],
     })
+    const mismatches = store.get().audit.filter((event) => event.kind === 'model-mismatch')
+    expect(mismatches).toHaveLength(2)
+    expect(mismatches.map((event) => event.detail)).toEqual(
+      expect.arrayContaining([
+        'Requested prov/model; the runtime reported actual/stage.',
+        'Requested other/model; the runtime reported actual/reviewer.',
+      ]),
+    )
+  })
+
+  it('does not record a mismatch when reported models match the requests', async () => {
+    const driver = new FakeRuntimeDriver({ reply: (agent) => (agent === 'reviewer' ? pass : 'draft') })
+    const prompt = driver.prompt.bind(driver)
+    driver.prompt = async (path, session, request) => ({
+      ...(await prompt(path, session, request)),
+      ...(request.model ? { observedModel: request.model } : {}),
+    })
+    const binding = bindingFor(['research'])
+    await store.update((state) => {
+      state.bindings.push(binding)
+    })
+    const run = await new Orchestrator(store, staticRuntimes(driver)).startRun(binding, 'explain the cart')
+    expect((await settle(run.id)).status).toBe('passed')
+    expect(store.get().audit.some((event) => event.kind === 'model-mismatch')).toBe(false)
   })
 
   it('runs Research and Plan with a review round, measured usage and a budget', async () => {
@@ -133,6 +157,7 @@ describe('a pipeline on a runtime that is not OpenCode', () => {
       reviewTokens: 300,
     })
     expect(driver.aborts).toEqual([])
+    expect(store.get().audit.some((event) => event.kind === 'model-mismatch')).toBe(false)
   })
 
   it('holds the run for a person when the driver reports usage past the token budget', async () => {
