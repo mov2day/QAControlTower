@@ -570,9 +570,9 @@ describe('Run Inspector', () => {
       ],
     })
     open()
-    expect(await screen.findByText('provider/actual')).toBeInTheDocument()
+    expect((await screen.findAllByText('provider/actual')).length).toBeGreaterThan(0)
     expect(screen.getAllByText('provider/expected').length).toBeGreaterThan(0)
-    expect(screen.getByText(/differs from requested/)).toBeInTheDocument()
+    expect(screen.getByText(/1 differ from request/)).toBeInTheDocument()
   })
 
   it('reports a run that does not exist', async () => {
