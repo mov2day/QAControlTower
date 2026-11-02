@@ -3,9 +3,8 @@ import { api } from '../../api'
 import type { Binding, LaunchContext } from '../../types'
 
 /**
- * Codex ignores a repository's `.codex/` folder until the person trusts the project, so the Tower's files do
- * nothing in sessions a person starts until then. Trusting is the person's step: the Tower shows how and checks
- * again, and never writes the person's Codex configuration.
+ * Readback uses the Tower's Codex home; it cannot determine trust in the person's separate Codex home.
+ * Trusting a project for a personal session remains the person's step.
  */
 export function CodexTrustCard({ binding }: { binding: Binding }) {
   const published = binding.lastDeployment?.verification.launch?.trust ?? 'unknown'
@@ -32,10 +31,14 @@ export function CodexTrustCard({ binding }: { binding: Binding }) {
   return (
     <section className={`panel trust-card ${trust}`} aria-labelledby="trust-heading">
       <h3 id="trust-heading">Codex project trust</h3>
+      <p className="hint">
+        This check uses the Tower’s Codex home. Your Codex app or terminal may use a different home, so check
+        trust there separately.
+      </p>
       {trust === 'trusted' ? (
         <p>
-          <span className="badge ok">Trusted</span> Codex loads this repository’s <code>.codex/</code> folder
-          in sessions you start, so the Tower’s settings apply there.
+          <span className="badge ok">Trusted in Tower home</span> This readback loads the repository’s{' '}
+          <code>.codex/</code> folder. It does not establish the trust or settings of your personal sessions.
         </p>
       ) : (
         <>
@@ -44,8 +47,8 @@ export function CodexTrustCard({ binding }: { binding: Binding }) {
               {trust === 'untrusted' ? 'Not trusted' : 'Not known'}
             </span>{' '}
             {trust === 'untrusted'
-              ? 'Codex ignores this repository’s .codex/ folder until you trust the project, so the Tower’s settings are not enforced in sessions you start.'
-              : 'Codex did not say whether it trusts this project. Until it does, assume the Tower’s settings do not apply in sessions you start.'}{' '}
+              ? 'This readback did not load the repository’s .codex/ folder because the project is not trusted in the Tower’s Codex home.'
+              : 'Codex did not report the project’s trust state for this readback.'}{' '}
             Tower-driven runs do not depend on it.
           </p>
           <ol className="steps">

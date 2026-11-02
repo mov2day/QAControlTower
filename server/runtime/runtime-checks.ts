@@ -49,7 +49,10 @@ export function applyRuntimeChecks(
     ok: report.ok && problems.length === report.problems.length,
     problems,
     ...(warnings.length > 0 ? { warnings } : {}),
-    ...(context.launch ? { launch: context.launch } : {}),
+    // A materializer may have read back a different launch path (notably Codex's manual
+    // project trust). The Tower launch is used for version checks, not as a replacement
+    // for the invocation that produced the effective-configuration snapshot.
+    ...(report.launch ? { launch: report.launch } : context.launch ? { launch: context.launch } : {}),
   }
 }
 

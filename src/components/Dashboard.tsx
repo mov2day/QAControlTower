@@ -232,7 +232,7 @@ export function Dashboard({
             {untrusted.map((binding) => (
               <li key={`trust-${binding.id}`}>
                 <Link to={`/bindings/${binding.id}`}>{binding.repositoryName}</Link>
-                <span>Codex project was untrusted at the last publish check</span>
+                <span>Codex project was untrusted in the Tower home at the last publish check</span>
               </li>
             ))}
             {untested.map((binding) => (

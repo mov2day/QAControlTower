@@ -32,6 +32,21 @@ describe('runtime checks at publish', () => {
     expect(report.warnings?.[0]).toMatch(/OpenCode 1\.20\.0 has not been tested/)
   })
 
+  it('preserves the manual Codex readback while checking the Tower runtime version', () => {
+    const manual: LaunchContext = {
+      ...launch('codex', '0.165.0'),
+      launchPath: 'manual',
+      trust: 'untrusted',
+    }
+    const report = applyRuntimeChecks(
+      { ...clean, launch: manual },
+      { binding: { runtime: 'codex' }, launch: launch('codex', '0.999.0'), ...here },
+    )
+    expect(report.launch).toEqual(manual)
+    expect(report.ok).toBe(false)
+    expect(report.problems.join(' ')).toContain('0.999.0')
+  })
+
   it('fails an untested or unreadable Claude Code version', () => {
     const binding = { runtime: 'claude-code' as const }
     expect(applyRuntimeChecks(clean, { binding, launch: launch('claude-code', '2.1.400'), ...here }).ok).toBe(

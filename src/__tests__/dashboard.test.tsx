@@ -89,7 +89,9 @@ describe('Dashboard', () => {
         <Dashboard bindings={[binding]} />
       </MemoryRouter>,
     )
-    expect(screen.getByText('Codex project was untrusted at the last publish check')).toBeInTheDocument()
+    expect(
+      screen.getByText('Codex project was untrusted in the Tower home at the last publish check'),
+    ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'codex-project' })).toHaveAttribute(
       'href',
       '/bindings/codex-binding',

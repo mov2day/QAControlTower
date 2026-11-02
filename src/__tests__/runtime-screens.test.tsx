@@ -119,13 +119,17 @@ describe('CodexTrustCard', () => {
     const launch = vi.spyOn(api, 'launch').mockResolvedValue(context('untrusted'))
     render(<CodexTrustCard binding={binding} />)
     expect(await screen.findByText('Not trusted')).toBeInTheDocument()
-    expect(screen.getByText(/not enforced in sessions you start/)).toBeInTheDocument()
+    expect(screen.getByText(/project is not trusted in the Tower’s Codex home/)).toBeInTheDocument()
+    expect(screen.getByText(/check trust there separately/)).toBeInTheDocument()
     expect(screen.getByText(/\[projects\."\/r\/demo"\]/)).toBeInTheDocument()
     expect(screen.getByText(/does not change your Codex configuration/)).toBeInTheDocument()
 
     launch.mockResolvedValue(context('trusted'))
     await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
-    expect(await screen.findByText('Trusted')).toBeInTheDocument()
+    expect(await screen.findByText('Trusted in Tower home')).toBeInTheDocument()
+    expect(
+      screen.getByText(/does not establish the trust or settings of your personal sessions/),
+    ).toBeInTheDocument()
     expect(launch).toHaveBeenCalledTimes(2)
   })
 })
