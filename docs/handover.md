@@ -119,7 +119,9 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
    - Codex command events now record their exit-code source and whether the runtime sandbox or Tower
      executor confined them. Older events and other event types say when this information was not reported;
      complete attribution for the other runtimes and remaining event types is still open.
-   - Show usage per runtime for manual sessions on the dashboard (A9). Model mismatches observed on
+   - The dashboard groups reported usage that is not linked to a run by the binding's configured runtime.
+     It explicitly includes possibly delayed attribution and does not count unobserved usage. Complete manual
+     session usage for Codex and Claude Code remains unavailable (A9). Model mismatches observed on
      completed stages and reviews are recorded in the audit log; unreported models do not raise a mismatch.
      Publish-time version refusals and comparable Codex trust changes now have searchable audit kinds;
      trust observations describe the Tower's Codex home, not the person's separate sessions.

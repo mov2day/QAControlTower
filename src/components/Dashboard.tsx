@@ -39,13 +39,28 @@ const compact = (value: number) =>
 
 /** Tokens as the runtime reported them, and where rework is going; unreported runs are counted, not guessed. */
 function UsageSummary({ usage }: { usage: Metrics['usage'] }) {
-  const manual =
-    usage.manual && usage.manual.tokens > 0 ? (
-      <p className="hint" data-testid="usage-manual">
-        Plain <code>opencode</code> sessions: {compact(usage.manual.tokens)} tokens across{' '}
-        {usage.manual.sessions} session(s), reported by the plugin (not attributed to a run).
+  const groups = usage.unattributedByRuntime
+  const manual = groups?.length ? (
+    <div className="hint" data-testid="usage-manual">
+      <p>Usage not linked to a Tower run, by configured runtime:</p>
+      <ul>
+        {groups.map((group) => (
+          <li key={group.runtime}>
+            {group.runtime === 'unknown' ? 'Unknown runtime' : RUNTIME_NAMES[group.runtime]}:{' '}
+            {compact(group.tokens)} tokens across {group.sessions} session(s).
+          </li>
+        ))}
+      </ul>
+      <p>
+        This can include manual sessions and events awaiting attribution. Unobserved usage is not counted.
       </p>
-    ) : null
+    </div>
+  ) : usage.manual && usage.manual.tokens > 0 ? (
+    <p className="hint" data-testid="usage-manual">
+      Usage not linked to a Tower run: {compact(usage.manual.tokens)} tokens across {usage.manual.sessions}{' '}
+      session(s). This can include events awaiting attribution; unobserved usage is not counted.
+    </p>
+  ) : null
   if (usage.reportedRuns === 0) {
     return (
       <>

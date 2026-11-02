@@ -933,8 +933,18 @@ export interface Metrics {
     byStage: { stage: Stage; tokens: number }[]
     reworkRounds: { stage: Stage; rounds: number }[]
     scopes: { intent: string; runs: number }[]
-    /** Plain `opencode` sessions the Tower did not start; null when the inspector is not running. */
+    /** Usage not currently linked to a run; not all such usage is necessarily from manual sessions. */
     manual?: { sessions: number; messages: number; tokens: number; cost: number } | null
+    /** Grouped by the binding's configured runtime; null when the Inspector is unavailable. */
+    unattributedByRuntime?:
+      | {
+          runtime: DescribedRuntime | 'unknown'
+          sessions: number
+          messages: number
+          tokens: number
+          cost: number
+        }[]
+      | null
   }
   repositories: { name: string; runs: number; passed: number; denials: number }[]
 }

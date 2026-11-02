@@ -227,7 +227,7 @@ describe('Dashboard', () => {
     expect(screen.queryByText('Tokens used')).not.toBeInTheDocument()
   })
 
-  it('shows plain opencode session usage separately from runs', async () => {
+  it('shows unattributed usage separately from runs without claiming all sessions were manual', async () => {
     const base = metrics()
     serve(
       metrics({ usage: { ...base.usage, manual: { sessions: 3, messages: 40, tokens: 82_000, cost: 0.4 } } }),
@@ -238,5 +238,31 @@ describe('Dashboard', () => {
       </MemoryRouter>,
     )
     expect(await screen.findByTestId('usage-manual')).toHaveTextContent('82.0k tokens across 3 session(s)')
+    expect(screen.getByTestId('usage-manual')).toHaveTextContent('events awaiting attribution')
+  })
+
+  it('breaks unattributed usage down by configured runtime and leaves unavailable usage uncounted', async () => {
+    const base = metrics()
+    serve(
+      metrics({
+        usage: {
+          ...base.usage,
+          manual: { sessions: 2, messages: 2, tokens: 100, cost: 0 },
+          unattributedByRuntime: [
+            { runtime: 'codex', sessions: 1, messages: 1, tokens: 75, cost: 0 },
+            { runtime: 'unknown', sessions: 1, messages: 1, tokens: 25, cost: 0 },
+          ],
+        },
+      }),
+    )
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    )
+    const summary = await screen.findByTestId('usage-manual')
+    expect(summary).toHaveTextContent('Codex: 75 tokens across 1 session(s)')
+    expect(summary).toHaveTextContent('Unknown runtime: 25 tokens across 1 session(s)')
+    expect(summary).toHaveTextContent('Unobserved usage is not counted')
   })
 })

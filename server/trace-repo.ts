@@ -349,8 +349,8 @@ export class TraceRepository {
   }
 
   /**
-   * Tokens the runtime reported in plain `opencode` sessions (usage events the Tower could not tie to a
-   * run of its own). Tower runs are measured from their stage records, so they are excluded here.
+   * Usage events not currently linked to a Tower run. These may come from manual sessions or from
+   * events whose session has not yet been linked; attribution can change when a session is adopted.
    */
   manualUsageSince(sinceIso: string): { sessions: number; messages: number; tokens: number; cost: number } {
     const row = this.db
@@ -369,6 +369,40 @@ export class TraceRepository {
       tokens: Number(row?.tokens ?? 0),
       cost: Math.round(Number(row?.cost ?? 0) * 10_000) / 10_000,
     }
+  }
+
+  /** Group unattributed usage by the binding's configured runtime, not by a guessed launch path. */
+  unattributedUsageByRuntime(sinceIso: string): {
+    runtime: 'opencode' | 'claude-code' | 'codex' | 'unknown'
+    sessions: number
+    messages: number
+    tokens: number
+    cost: number
+  }[] {
+    const rows = this.db
+      .prepare(
+        `
+      SELECT CASE WHEN b.id IS NULL THEN 'unknown'
+             WHEN COALESCE(json_extract(b.json, '$.runtime'), 'opencode') IN ('opencode', 'claude-code', 'codex')
+             THEN COALESCE(json_extract(b.json, '$.runtime'), 'opencode') ELSE 'unknown' END AS runtime,
+             COUNT(DISTINCT CASE WHEN t.session_id IS NOT NULL THEN json_array(t.binding_id, t.session_id) END) AS sessions,
+             COUNT(*) AS messages,
+             COALESCE(SUM(COALESCE(json_extract(t.payload, '$.input'), 0) + COALESCE(json_extract(t.payload, '$.output'), 0)
+               + COALESCE(json_extract(t.payload, '$.reasoning'), 0)), 0) AS tokens,
+             COALESCE(SUM(COALESCE(json_extract(t.payload, '$.cost'), 0)), 0) AS cost
+        FROM trace_events t LEFT JOIN bindings b ON b.id = t.binding_id
+       WHERE t.category = 'usage' AND t.source = 'plugin' AND t.run_id IS NULL AND t.received_at >= ?
+       GROUP BY runtime ORDER BY runtime
+    `,
+      )
+      .all(sinceIso)
+    return rows.map((row) => ({
+      runtime: String(row.runtime) as 'opencode' | 'claude-code' | 'codex' | 'unknown',
+      sessions: Number(row.sessions),
+      messages: Number(row.messages),
+      tokens: Number(row.tokens),
+      cost: Math.round(Number(row.cost) * 10_000) / 10_000,
+    }))
   }
 
   countForRun(runId: string): number {

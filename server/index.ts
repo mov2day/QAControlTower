@@ -589,7 +589,11 @@ const server = createServer(async (req, res) => {
       const since = new Date(Date.now() - days * 86_400_000).toISOString()
       return send(res, 200, {
         ...metrics,
-        usage: { ...metrics.usage, manual: inspector ? inspector.trace.manualUsageSince(since) : null },
+        usage: {
+          ...metrics.usage,
+          manual: inspector ? inspector.trace.manualUsageSince(since) : null,
+          unattributedByRuntime: inspector ? inspector.trace.unattributedUsageByRuntime(since) : null,
+        },
       })
     }
 

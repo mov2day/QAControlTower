@@ -304,4 +304,37 @@ describe('manual session usage', () => {
     })
     expect(repo.manualUsageSince('2999-01-01T00:00:00Z')).toMatchObject({ sessions: 0, tokens: 0 })
   })
+
+  it('groups unattributed usage by configured runtime and does not guess missing bindings', () => {
+    const { repo, store, links } = setup()
+    const insert = store.database.prepare('INSERT INTO bindings (id, json) VALUES (?, ?)')
+    insert.run('bnd_open', JSON.stringify({ id: 'bnd_open' }))
+    insert.run('bnd_codex', JSON.stringify({ id: 'bnd_codex', runtime: 'codex' }))
+    linkRun(links, 'ses_run', 'bnd_open')
+    repo.ingest(
+      'bnd_open',
+      new FakeProducer({ producerId: 'p_open', sessionId: 'ses_same' }).batch([
+        usageEvent(10, 'ses_same', { input: 10, output: 5 }),
+        usageEvent(11, 'ses_run', { input: 900 }),
+      ]),
+    )
+    repo.ingest(
+      'bnd_codex',
+      new FakeProducer({ producerId: 'p_codex', sessionId: 'ses_codex' }).batch([
+        usageEvent(20, 'ses_codex', { input: 30, output: 5 }),
+      ]),
+    )
+    repo.ingest(
+      'missing',
+      new FakeProducer({ producerId: 'p_missing', sessionId: 'ses_unknown' }).batch([
+        usageEvent(30, 'ses_unknown', { input: 2 }),
+      ]),
+    )
+    expect(repo.unattributedUsageByRuntime('2000-01-01T00:00:00Z')).toEqual([
+      { runtime: 'codex', sessions: 1, messages: 1, tokens: 35, cost: 0 },
+      { runtime: 'opencode', sessions: 1, messages: 1, tokens: 15, cost: 0 },
+      { runtime: 'unknown', sessions: 1, messages: 1, tokens: 2, cost: 0 },
+    ])
+    expect(repo.unattributedUsageByRuntime('2999-01-01T00:00:00Z')).toEqual([])
+  })
 })
