@@ -250,6 +250,24 @@ describe('coverage and queries', () => {
       ['tower', 1],
     ])
   })
+
+  it('correlates Tower-observed tool starts and completions in coverage', () => {
+    const { repo } = setup()
+    const call = {
+      category: 'tool' as const,
+      bindingId: 'bnd_a',
+      runId: 'run_1',
+      sessionId: 'ses_1',
+      callId: 'codex_call',
+      tool: 'mcp',
+      target: 'docs/search',
+    }
+    repo.recordTower({ ...call, status: 'started', summary: 'mcp started' })
+    expect(repo.coverage('run_1').incompleteCalls.map((entry) => entry.callId)).toContain('codex_call')
+    repo.recordTower({ ...call, status: 'completed', summary: 'mcp completed' })
+    expect(repo.coverage('run_1').incompleteCalls.map((entry) => entry.callId)).not.toContain('codex_call')
+    expect(repo.forRun('run_1').events.map((event) => event.callId)).toEqual(['codex_call', 'codex_call'])
+  })
 })
 
 describe('manual session usage', () => {

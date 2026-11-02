@@ -754,6 +754,7 @@ export class Orchestrator {
               status: event.status,
               tool: event.tool,
               target: event.target,
+              ...(event.callId ? { callId: event.callId } : {}),
               exitCode: event.exitCode,
               ...(event.exitSource || event.enforcement
                 ? { payload: { exitSource: event.exitSource, enforcement: event.enforcement } }

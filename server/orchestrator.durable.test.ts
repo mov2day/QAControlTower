@@ -77,6 +77,36 @@ const settle = async (store: SqliteTowerStore, runId: string) => {
 }
 
 describe('durable control writes', () => {
+  it('persists correlated runtime tool observations in the run timeline', async () => {
+    const store = new SqliteTowerStore(':memory:', seed)
+    await store.load()
+    const inspector = createInspector(store.database)
+    const driver = new FakeRuntimeDriver({ reply: () => 'draft' })
+    const prompt = driver.prompt.bind(driver)
+    driver.prompt = async (path, session, request) => {
+      const event = {
+        tool: 'mcp',
+        target: 'docs/search',
+        callId: 'codex_example',
+        enforcement: 'unknown' as const,
+      }
+      request.onToolEvent?.({ ...event, status: 'started' })
+      request.onToolEvent?.({ ...event, status: 'completed' })
+      return prompt(path, session, request)
+    }
+    const b = binding()
+    await store.update((state) => void state.bindings.push(b))
+    const run = await new Orchestrator(store, staticRuntimes(driver), inspector).startRun(b, 'task')
+    await settle(store, run.id)
+    const events = inspector.trace.forRun(run.id, { tool: 'mcp' }).events
+    expect(events.map((event) => [event.callId, event.status, event.payload?.enforcement])).toEqual([
+      ['codex_example', 'started', 'unknown'],
+      ['codex_example', 'completed', 'unknown'],
+    ])
+    expect(inspector.trace.coverage(run.id).incompleteCalls).toEqual([])
+    store.close()
+  })
+
   it('does not accept or dispatch a run whose acceptance cannot be stored', async () => {
     const store = new SqliteTowerStore(':memory:', seed)
     await store.load()

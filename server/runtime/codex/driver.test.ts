@@ -82,6 +82,7 @@ function scriptedServer() {
     failure: null as string | null,
     pending: {} as Left,
     shell: [] as { command: string; exit: number }[],
+    mcp: [] as { server: string; tool: string; status: 'completed' | 'failed' }[],
     approvals: [] as { method: string; decision: unknown }[],
   }
   server.on('thread/start', (params) => {
@@ -189,6 +190,18 @@ function scriptedServer() {
           },
         })
       }
+      for (const call of state.mcp) {
+        const item = {
+          type: 'mcpToolCall',
+          id: `mcp_${++n}`,
+          server: call.server,
+          tool: call.tool,
+          arguments: { secret: 'DO_NOT_CAPTURE' },
+          result: { content: 'DO_NOT_CAPTURE' },
+        }
+        server.notify('item/started', { threadId, turnId, item: { ...item, status: 'inProgress' } })
+        server.notify('item/completed', { threadId, turnId, item: { ...item, status: call.status } })
+      }
       if (left.tokens) {
         const total = {
           totalTokens: left.tokens,
@@ -250,6 +263,28 @@ function harness(signIn: (home: string) => CodexSignIn = signedIn) {
 runDriverContract('CodexDriver', () => harness().contract)
 
 describe('CodexDriver', () => {
+  it('reports MCP starts and outcomes without capturing arguments or implying a policy decision', async () => {
+    const { driver, state } = harness()
+    state.mcp = [
+      { server: 'docs', tool: 'search', status: 'completed' },
+      { server: 'docs', tool: 'fetch', status: 'failed' },
+    ]
+    const session = await driver.createSession('/repo', 'Research')
+    const onToolEvent = vi.fn()
+    await driver.prompt('/repo', session.id, { agent: 'research', text: 'go', onToolEvent })
+    expect(
+      onToolEvent.mock.calls.map(([event]) => [event.tool, event.target, event.status, event.enforcement]),
+    ).toEqual([
+      ['mcp', 'docs/search', 'started', 'unknown'],
+      ['mcp', 'docs/search', 'completed', 'unknown'],
+      ['mcp', 'docs/fetch', 'started', 'unknown'],
+      ['mcp', 'docs/fetch', 'failed', 'unknown'],
+    ])
+    expect(onToolEvent.mock.calls[0][0].callId).toBe(onToolEvent.mock.calls[1][0].callId)
+    expect(onToolEvent.mock.calls[2][0].callId).toBe(onToolEvent.mock.calls[3][0].callId)
+    expect(JSON.stringify(onToolEvent.mock.calls)).not.toContain('DO_NOT_CAPTURE')
+  })
+
   it('streams observed command and completed edit activity before the turn finishes, without treating denials as edits', async () => {
     const { driver, contract } = harness()
     const session = await driver.createSession('/repo', 'Implement')

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { CommandRecord, LaunchContext, Usage } from '../../../src/types.js'
 import type { PluginPolicy } from '../../policy.js'
 import { decideToolCall, runAllowlistedCommand } from '../decision.js'
@@ -154,6 +154,10 @@ export function commandArgv(line: string): string[] | null {
 }
 
 const modelId = (model: string | null | undefined) => (model ? model.replace(/^openai\//, '') : null)
+const observedCallId = (threadId: string, itemId: string) =>
+  `codex_${createHash('sha256')
+    .update(JSON.stringify([threadId, itemId]))
+    .digest('hex')}`
 
 function usageOf(total: TokenUsageBreakdown | null, reports: number): Usage {
   if (!total)
@@ -422,6 +426,15 @@ export class CodexDriver implements RuntimeDriver {
         if (session && item.type === 'commandExecution') {
           session.onToolEvent?.({ tool: 'bash', target: item.command, status: 'started' })
         }
+        if (session && item.type === 'mcpToolCall') {
+          session.onToolEvent?.({
+            tool: 'mcp',
+            target: `${item.server}/${item.tool}`,
+            status: 'started',
+            callId: observedCallId(threadId, item.id),
+            enforcement: 'unknown',
+          })
+        }
         if (session && item.type === 'fileChange') {
           session.announced.set(
             item.id,
@@ -434,6 +447,15 @@ export class CodexDriver implements RuntimeDriver {
         const { item, threadId } = params as ItemCompletedNotification
         const session = this.byThread.get(threadId)
         if (!session) return
+        if (item.type === 'mcpToolCall' && item.status !== 'inProgress') {
+          session.onToolEvent?.({
+            tool: 'mcp',
+            target: `${item.server}/${item.tool}`,
+            status: item.status === 'completed' ? 'completed' : 'failed',
+            callId: observedCallId(threadId, item.id),
+            enforcement: 'unknown',
+          })
+        }
         if (item.type === 'commandExecution' && item.status !== 'declined') {
           session.onToolEvent?.({
             tool: 'bash',

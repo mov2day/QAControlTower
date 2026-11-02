@@ -76,6 +76,7 @@ export interface TowerTraceInput {
   attemptId?: string | null
   sessionId?: string | null
   parentSessionId?: string | null
+  callId?: string | null
   agentId?: string | null
   tool?: string | null
   target?: string | null
@@ -264,7 +265,7 @@ export class TraceRepository {
         input.attemptId ?? null,
         input.sessionId ?? null,
         input.parentSessionId ?? null,
-        null,
+        input.callId ?? null,
         input.parentEventId ?? null,
         input.category,
         input.status,

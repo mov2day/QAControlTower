@@ -33,6 +33,8 @@ export interface RuntimeToolEvent {
   tool: string
   target: string
   status: 'started' | 'completed' | 'failed'
+  /** Correlates a runtime-reported start and completion. */
+  callId?: string
   exitCode?: number | null
   exitSource?: 'runtime' | 'tower-executor' | 'unknown'
   enforcement?: 'runtime-sandbox' | 'tower-executor' | 'unknown'
