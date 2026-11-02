@@ -3623,3 +3623,109 @@ dialog.modal h3 {
 button.primary {
   box-shadow: 0 3px 8px rgba(40, 103, 73, 0.18);
 }
+
+/* ---- page headings, status pills and tables on the remaining pages --------------------- */
+
+.page-head h2 {
+  font-size: clamp(24px, 2.8vw, 32px);
+  letter-spacing: -0.04em;
+  line-height: 1.12;
+}
+
+.badge {
+  align-items: center;
+  border-color: transparent;
+  display: inline-flex;
+  font-weight: 700;
+  gap: 5px;
+  padding: 3px 9px;
+}
+
+.badge::before {
+  background: currentColor;
+  border-radius: 50%;
+  content: '';
+  height: 5px;
+  width: 5px;
+}
+
+.badge.published,
+.badge.passed,
+.badge.ok,
+.badge.approved {
+  background: #e8f4e8;
+  border-color: transparent;
+  color: #2f7048;
+}
+
+.badge.awaiting_review,
+.badge.running,
+.badge.pause_requested,
+.badge.paused,
+.badge.cancelling,
+.badge.recovery_required,
+.badge.warn {
+  background: #fff2d9;
+  border-color: transparent;
+  color: #8a5d10;
+}
+
+.badge.revoked,
+.badge.failed,
+.badge.denied,
+.badge.bad,
+.badge.rejected,
+.badge.cancelled {
+  background: #fcece9;
+  border-color: transparent;
+  color: #9d4339;
+}
+
+.sidebar .badge::before {
+  display: none;
+}
+
+.runs-table th,
+.repo-table th,
+.guarantee-table th {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.runs-table thead,
+.repo-table thead {
+  background: var(--panel-2);
+}
+
+@media (prefers-color-scheme: dark) {
+  .badge.published,
+  .badge.passed,
+  .badge.ok,
+  .badge.approved {
+    background: #1d3a2b;
+    color: #8fe0b2;
+  }
+
+  .badge.awaiting_review,
+  .badge.running,
+  .badge.pause_requested,
+  .badge.paused,
+  .badge.cancelling,
+  .badge.recovery_required,
+  .badge.warn {
+    background: #3a2f14;
+    color: #f2c977;
+  }
+
+  .badge.revoked,
+  .badge.failed,
+  .badge.denied,
+  .badge.bad,
+  .badge.rejected,
+  .badge.cancelled {
+    background: #3d1f1c;
+    color: #ffb4ad;
+  }
+}
