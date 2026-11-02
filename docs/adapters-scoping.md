@@ -939,3 +939,18 @@ change.
 Codex command records and their Inspector events also distinguish a runtime-reported exit code from a
 Tower executor result and identify the corresponding command sandbox. Missing or older provenance is
 shown as not reported. This does not attribute enforcement for other tool calls or other runtimes.
+
+## 25. Codex manual-session subagent sandbox (P4)
+
+On macOS with Codex CLI 0.165.0 and `gpt-5.6-luna`, the repeatable
+`scripts/spikes/codex-subagent-sandbox.ts` probe started a named `probe` subagent whose own agent file
+specified `sandbox_mode = "read-only"`. Its parent used `workspace-write`. The recorded spawn named
+the probe role; the child session's turn context showed `workspace-write`, its recorded shell call
+attempted the marker write, and the marker was present in the throwaway workspace. A second run of
+the scripted probe produced the same result.
+
+The agent-specific read-only setting did not narrow the parent sandbox in this manual-session test.
+Codex manual G2 remains **not available**. This does not establish whether a subagent inherits the
+Tower driver's per-turn permission profile; that separate Tower-driven question remains open. The
+probe uses only the Tower's signed-in Codex home, does not change its configuration, and removes its
+temporary workspace.

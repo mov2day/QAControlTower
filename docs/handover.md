@@ -99,7 +99,9 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
 
    In each, try a write outside the repository, a network call and a secret read. If all are refused, raise Codex manual G1 from configured to verified in `capabilities.ts`. Record the results in a new scoping section.
 
-2. **P4, the Codex subagent sandbox.** Does `sandbox_mode` in `.codex/agents/<id>.toml` apply to that subagent? This sets Codex manual G2, and it comes before phase 7.
+2. **P4, the Codex subagent sandbox.** The macOS manual-session probe found that an agent configured
+   read-only inherited its workspace-write parent and could write; manual G2 remains unavailable
+   (scoping §25). Whether a subagent inherits the Tower driver's per-turn permission profile is still open.
 3. **P7, the Claude tool inventory.** A foreground subagent reported its tool names on Claude Code 2.1.316;
    see scoping §21. This is self-reported inventory, not proof that each tool can execute. Further Claude
    integration work is deferred at the person's request.

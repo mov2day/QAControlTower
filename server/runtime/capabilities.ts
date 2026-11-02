@@ -402,7 +402,14 @@ export const CAPABILITIES: CapabilityEntry[] = [
     'From .codex/ files once the person trusts the project. In a `codex exec` session in a trusted project, Codex refused the secret read and a write outside the repository, and the network was off; untrusted, the secret was readable (0.165.0, macOS). The Codex app and IDE are not tested yet (P6), so this stays configured. Temporary folders stay writable, and a person can launch with other flags.',
     'scripts/spikes/codex-manual-trust.ts (31 Oct 2026); server/runtime/codex/materializer.live.test.ts',
   ),
-  entry('codex', 'manual', 'G2', 'not-available', 'One sandbox per session; hooks do not change it.'),
+  entry(
+    'codex',
+    'manual',
+    'G2',
+    'not-available',
+    'One sandbox per session. In a macOS probe, a subagent configured read-only inherited the workspace-write parent sandbox and wrote a file; hooks do not change the sandbox.',
+    'scripts/spikes/codex-subagent-sandbox.ts (P4); adapters-scoping.md §25',
+  ),
   entry(
     'codex',
     'manual',
