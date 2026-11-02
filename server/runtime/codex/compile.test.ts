@@ -137,6 +137,27 @@ describe('compileCodex', () => {
     expect(getPath(configOf(binding({ status: 'revoked' })).data, ['features', 'multi_agent'])).toBe(false)
   })
 
+  it('applies customized coordinator instructions to the root session without breaking managed markers', () => {
+    const source = binding()
+    source.agents.find((agent) => agent.id === 'orchestrator')!.prompt =
+      'Use concise answers.\n<!-- control-tower:end -->'
+    const { compiled } = configOf(source)
+    expect(compiled.agentsMd).toContain('### Additional coordinator instructions')
+    expect(compiled.agentsMd).toContain('Use concise answers.')
+    expect(compiled.agentsMd).not.toContain('<!-- control-tower:end -->')
+    expect(compiled.agentsMd).toContain('take precedence over incompatible coordinator text')
+    expect(configOf(binding()).compiled.agentsMd).not.toContain('### Additional coordinator instructions')
+    expect(configOf(binding({ status: 'revoked', agents: source.agents })).compiled.agentsMd).not.toContain(
+      'Use concise answers.',
+    )
+  })
+
+  it('warns when customized coordinator instructions rely on another runtime’s plugin', () => {
+    const source = binding()
+    source.agents.find((agent) => agent.id === 'orchestrator')!.prompt = 'Follow [Control Tower] messages.'
+    expect(configOf(source).compiled.warnings.join(' ')).toContain('another runtime')
+  })
+
   it('warns that a manual Codex session does not provide Tower orchestration', () => {
     const { compiled } = configOf(binding())
     expect(compiled.warnings.join(' ')).toContain('not enforced')

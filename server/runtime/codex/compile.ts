@@ -1,5 +1,11 @@
 import type { AgentConfig, Binding } from '../../../src/types.js'
-import { HARD_DENY_EDIT, HARD_DENY_READ, ORCHESTRATOR_ID, REVIEWER_ID } from '../../catalog.js'
+import {
+  BUILT_IN_AGENTS,
+  HARD_DENY_EDIT,
+  HARD_DENY_READ,
+  ORCHESTRATOR_ID,
+  REVIEWER_ID,
+} from '../../catalog.js'
 import { activeAgentIds, effectiveBinding } from '../../policy.js'
 import { editToml, type TomlValue } from './toml.js'
 
@@ -100,6 +106,12 @@ function agentsSection(binding: Binding, active: AgentConfig[], revoked: boolean
     ].join('\n')
   }
   const byId = new Map(active.map((agent) => [agent.id, agent]))
+  const coordinator = byId.get(ORCHESTRATOR_ID)
+  const defaultPrompt = BUILT_IN_AGENTS.find((agent) => agent.id === ORCHESTRATOR_ID)?.prompt
+  const customPrompt =
+    coordinator?.prompt.trim() && coordinator.prompt !== defaultPrompt
+      ? coordinator.prompt.trim().replace(/<!--\s*control-tower:/gi, '&lt;!-- control-tower:')
+      : null
   const stages = binding.pipeline
     .filter((gate) => gate.enabled && byId.has(gate.agentId))
     .map((gate, index) => {
@@ -118,12 +130,18 @@ function agentsSection(binding: Binding, active: AgentConfig[], revoked: boolean
     'its named agent using spawn_agent with the specified agent_type. Wait for each agent before continuing;',
     'use its result to answer the person. Do not perform a delegated stage yourself. If delegation is unavailable,',
     'explain that the person can run the pipeline from the Tower.',
+    'For analysis use the enabled research stage; for a plan use enabled research and plan stages; for a change',
+    'use all enabled stages. Ask the person for approval at the listed blocking gates before continuing.',
+    'The Codex-specific routing and limits above and below take precedence over incompatible coordinator text.',
+    'Manual Codex sessions do not receive the plugin-generated [Control Tower] status lines used by other runtimes.',
+    ...(customPrompt ? ['', '### Additional coordinator instructions', '', customPrompt] : []),
     '',
     ...stages,
     '',
-    'In a Codex session the Tower sets one sandbox for the whole session (`.codex/config.toml`): writes stay in this',
-    'repository, the network is off, secrets such as `.env` files and keys cannot be read, and `.git`, `.codex` and',
-    'CI workflows are read-only. These routing instructions, stage order, reviews and individual agent permissions',
+    'When the project is trusted and the `control_tower` profile is active, the Tower configures a single session',
+    'sandbox with repository writes, network off, denied secrets, and read-only protected paths. A different profile,',
+    'untrusted project or approved escalation can change what applies. These routing instructions, stage order,',
+    'reviews and individual agent permissions',
     'are not enforced in a manual Codex session; agents share the session sandbox. Run the pipeline from the Tower',
     'when governed stage routing and reviews are required.',
   ].join('\n')
@@ -143,6 +161,17 @@ export function compileCodex(source: Binding, options: CodexCompileOptions): Cod
   const repo = options.repositoryPath
 
   const orchestrator = active.find((agent) => agent.id === ORCHESTRATOR_ID)
+  const builtInCoordinator = BUILT_IN_AGENTS.find((agent) => agent.id === ORCHESTRATOR_ID)
+  if (
+    !revoked &&
+    orchestrator?.prompt &&
+    orchestrator.prompt !== builtInCoordinator?.prompt &&
+    /\[Control Tower\]|\btask tool\b/i.test(orchestrator.prompt)
+  ) {
+    warnings.push(
+      'The customized coordinator prompt refers to another runtime’s plugin or task tool; manual Codex sessions do not provide those signals or tools. Review the instructions for Codex.',
+    )
+  }
   const session = codexModel(orchestrator?.model ?? binding.defaultModel)
   if (session.warning) warnings.push(session.warning)
   const writes = !revoked && active.some((agent) => allows(agent.authority.edit))

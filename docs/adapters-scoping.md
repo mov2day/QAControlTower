@@ -1014,3 +1014,9 @@ These are limited CLI observations, not a guarantee of routing or a verification
 After updating the generated instructions and enabling multi-agent support, the same disposable CLI
 probe with `gpt-6.1-terra` observed a named research child read the fixture and the root return its
 answer. Existing repositories need their binding republished to receive the updated files.
+
+The root instruction section now includes customized coordinator prompts, while the built-in OpenCode
+coordinator prompt is replaced by Codex-specific routing guidance. Prompts that mention the other
+runtime's task tool or plugin status lines produce a warning. A repeat of the generated-instruction
+CLI probe on `gpt-6.1-terra` delegated the research question and returned the fixture answer; this
+does not verify custom prompts or routing in the Codex app or IDE.
