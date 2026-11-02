@@ -31,6 +31,12 @@ const byId = (checks: Awaited<ReturnType<typeof runtimeReadiness>>) =>
   Object.fromEntries(checks.map((check) => [check.id, check]))
 
 describe('runtimeReadiness', () => {
+  it('does not mark OpenCode subscription authentication as verified', async () => {
+    const view = runtimeView('opencode', true, launch('opencode', '1.19.3'), 'darwin')
+    const checks = byId(await runtimeReadiness(view, [], probes()))
+    expect(checks['opencode-subscription']).toMatchObject({ state: 'unknown', path: 'tower' })
+    expect(checks['opencode-subscription'].detail).toMatch(/not enforced/)
+  })
   it('is ready for Claude Code on a tested version, a subscription login and a working sandbox', async () => {
     const view = runtimeView('claude-code', true, launch('claude-code', '2.1.310'), 'darwin')
     const checks = byId(await runtimeReadiness(view, ['seatbelt'], probes()))

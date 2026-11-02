@@ -119,6 +119,17 @@ export async function runtimeReadiness(
         : (version?.message ?? `${name} did not report a version.`),
   })
 
+  if (view.id === 'opencode') {
+    checks.push({
+      id: 'opencode-subscription',
+      label: 'OpenCode subscription',
+      state: 'unknown',
+      detail:
+        'The Tower cannot verify that the selected provider uses a subscription or rule out a key from OpenCode configuration or a project environment file. Subscription-only use is not enforced.',
+      path: 'tower',
+    })
+  }
+
   if (view.id === 'claude-code') {
     const auth = await probes.claudeAuth().catch(() => null)
     checks.push(

@@ -1034,3 +1034,13 @@ coordinator prompt is replaced by Codex-specific routing guidance. Prompts that 
 runtime's task tool or plugin status lines produce a warning. A repeat of the generated-instruction
 CLI probe on `gpt-6.1-terra` delegated the research question and returned the fixture answer; this
 does not verify custom prompts or routing in the Codex app or IDE.
+
+## 30. OpenCode authentication-list limitation
+
+On macOS with OpenCode 1.19.3, `scripts/spikes/opencode-auth-list-probe.mjs` ran `opencode auth list
+--pure` with an empty disposable home, first without and then with a fake `OPENAI_API_KEY` in the
+project's `.env`. Both commands succeeded, but neither listed OpenAI or an environment credential.
+The probe did not make a model request and does not establish which credential a run would choose.
+Consequently, auth-list output alone cannot demonstrate that project-local API keys are absent or that
+a selected provider uses a subscription. The Tower's inherited environment is filtered, but OpenCode
+subscription-only enforcement remains unverified.
