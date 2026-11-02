@@ -7,6 +7,7 @@ import { AuditPage } from './components/AuditPage'
 import { RunInspector } from './components/inspector/RunInspector'
 import { Dashboard } from './components/Dashboard'
 import { BindingPage } from './components/BindingPage'
+import { RepositoriesPage } from './components/RepositoriesPage'
 import { RepositoryList } from './components/RepositoryList'
 import { RunsPage } from './components/RunsPage'
 import { SignIn } from './components/SignIn'
@@ -64,6 +65,7 @@ function useActivityDrawer() {
 
 const PAGE_TITLES: Record<string, string> = {
   bindings: 'Repository',
+  repositories: 'Repositories',
   runs: 'Runs',
   audit: 'Audit',
   admin: 'Admin',
@@ -129,6 +131,7 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
           <NavLink to="/" end>
             Overview
           </NavLink>
+          <NavLink to="/repositories">Repositories</NavLink>
           <NavLink to="/runs">
             Runs
             {waiting > 0 && (
@@ -216,6 +219,7 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
           ) : (
             <Routes>
               <Route path="/bindings/:bindingId" element={<BindingRoute tower={tower} role={me.role} />} />
+              <Route path="/repositories" element={<RepositoriesPage tower={tower} />} />
               <Route path="/runs" element={<RunsPage runs={tower.state.runs} loaded={tower.loaded} />} />
               <Route
                 path="/runs/:runId"

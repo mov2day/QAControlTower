@@ -153,6 +153,6 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
      defined once in `:root` and flip for dark mode. The earlier palette still has some one-off values.
    - Product mockup (`docs/mockup.html`): the app shell (dark navigation, breadcrumb top bar), Overview,
      Run Inspector, repository page, status pills and table headers follow it. Admin and Audit pick up the
-     shared styles but were not redesigned. There is no separate Repositories page; the sidebar lists them.
+     shared styles but were not redesigned. The Repositories page lists governed and not-yet-governed repositories.
      Contrast was measured for the new colour pairs; remaining accessibility checks (keyboard, focus) are open.
 9. **Push.** When the person says so, push `main` and `runtime-4`.

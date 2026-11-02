@@ -43,6 +43,16 @@
   --side-bg: #18382d;
   --side-input: #122c23;
   --shadow: 0 3px 14px rgba(35, 74, 47, 0.05);
+  --brand-deep: #173b2c;
+  --brand-lime: #c8ee76;
+  --scrim: rgba(10, 16, 18, 0.42);
+  --side-muted: #9bbcab;
+  --side-dim: #90ad9a;
+  --dot-idle: #5d7e6c;
+  --dot-ok: #a4d989;
+  --dot-ok-ring: #345b46;
+  --dot-warn: #e4b65c;
+  --dot-bad: #e08c82;
   --radius: 8px;
   --type-small: 12px;
   --type-body: 14.5px;
@@ -722,9 +732,9 @@ pre {
 }
 
 .logo {
-  background: #173b2c;
+  background: var(--brand-deep);
   border-radius: 10px;
-  color: #c8ee76;
+  color: var(--brand-lime);
   display: grid;
   font-size: 20px;
   height: 36px;
@@ -1342,7 +1352,7 @@ button.danger.quiet:disabled {
   }
 
   .shell.nav-open .scrim {
-    background: rgba(10, 16, 18, 0.4);
+    background: var(--scrim);
     border: 0;
     border-radius: 0;
     display: block;
@@ -3024,7 +3034,7 @@ dialog.modal.wide {
 }
 
 dialog.modal::backdrop {
-  background: rgba(10, 16, 20, 0.45);
+  background: var(--scrim);
 }
 
 dialog.modal h2 {
@@ -3155,12 +3165,12 @@ dialog.modal h3 {
 
 .sidebar .logo {
   background: var(--side-accent);
-  color: #173b2c;
+  color: var(--brand-deep);
   font-weight: 800;
 }
 
 .section-label {
-  color: #9bbcab;
+  color: var(--side-muted);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -3207,7 +3217,7 @@ dialog.modal h3 {
 }
 
 .sidebar .repositories h3 {
-  color: #9bbcab;
+  color: var(--side-muted);
   font-size: 10px;
   letter-spacing: 0.12em;
   margin: 14px 8px 6px;
@@ -3221,7 +3231,7 @@ dialog.modal h3 {
 }
 
 .sidebar .repositories input[type='search']::placeholder {
-  color: #9bbcab;
+  color: var(--side-muted);
 }
 
 .sidebar .repositories a,
@@ -3243,20 +3253,20 @@ dialog.modal h3 {
 }
 
 .sidebar .dot {
-  background: #5d7e6c;
+  background: var(--dot-idle);
 }
 
 .sidebar .dot.published {
-  background: #a4d989;
-  box-shadow: 0 0 0 3px #345b46;
+  background: var(--dot-ok);
+  box-shadow: 0 0 0 3px var(--dot-ok-ring);
 }
 
 .sidebar .dot.draft {
-  background: #e4b65c;
+  background: var(--dot-warn);
 }
 
 .sidebar .dot.revoked {
-  background: #e08c82;
+  background: var(--dot-bad);
 }
 
 .sidebar .badge {
@@ -3267,7 +3277,7 @@ dialog.modal h3 {
 
 .sidebar .repositories .hint,
 .sidebar .repositories .empty {
-  color: #90ad9a;
+  color: var(--side-dim);
 }
 
 .sidebar a:focus-visible,
@@ -3459,12 +3469,6 @@ dialog.modal h3 {
   .overview-band-icon {
     display: none;
   }
-}
-
-/* Sign-in sits outside the app shell. */
-.signin-page .logo {
-  background: #173b2c;
-  color: #c8ee76;
 }
 
 .overview-band a {
@@ -3680,4 +3684,77 @@ button.primary {
 .runs-table thead,
 .repo-table thead {
   background: var(--panel-2);
+}
+
+/* ---- repositories page ------------------------------------------------------------------ */
+
+.repo-columns {
+  align-items: start;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+}
+
+.repo-columns .panel {
+  padding: 0;
+}
+
+.repo-columns .panel-head {
+  align-items: start;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 18px 20px 12px;
+}
+
+.repo-columns .panel-head p {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+}
+
+.repo-columns .hint {
+  margin: 0;
+  padding: 0 20px 20px;
+}
+
+.row-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row-list a,
+.row-list button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--line);
+  color: inherit;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 14px 20px;
+  text-align: left;
+  text-decoration: none;
+  width: 100%;
+}
+
+.row-list a:hover,
+.row-list button:hover:not(:disabled) {
+  background: var(--panel-2);
+}
+
+.row-list b,
+.row-list small {
+  display: block;
+}
+
+.row-list small {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
 }
