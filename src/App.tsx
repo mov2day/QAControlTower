@@ -62,6 +62,18 @@ function useActivityDrawer() {
   return [open, setOpen] as const
 }
 
+const PAGE_TITLES: Record<string, string> = {
+  bindings: 'Repository',
+  runs: 'Runs',
+  audit: 'Audit',
+  admin: 'Admin',
+}
+
+function pageTitle(pathname: string) {
+  const [first] = pathname.split('/').filter(Boolean)
+  return first ? (PAGE_TITLES[first] ?? 'Overview') : 'Overview'
+}
+
 const NARROW = '(max-width: 860px)'
 
 function useNarrow() {
@@ -84,6 +96,7 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
   const [activityOpen, setActivityOpen] = useActivityDrawer()
   const activityButton = useRef<HTMLButtonElement>(null)
   const [openedByClick, setOpenedByClick] = useState(false)
+  const waiting = tower.state.runs.filter((run) => run.status === 'awaiting_review').length
 
   // On a phone the navigation is a drawer: close it once the person has picked somewhere to go.
   useEffect(() => setNavOpen(false), [location.pathname])
@@ -104,13 +117,27 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
     <div className={`shell${activityOpen ? ' activity-open' : ''}${navOpen ? ' nav-open' : ''}`}>
       <aside className="sidebar" id="sidebar" aria-label="Navigation" inert={narrow && !navOpen}>
         <p className="brand">
-          <Link to="/">QA Control Tower</Link>
+          <Link to="/">
+            <span className="logo" aria-hidden="true">
+              ✳
+            </span>
+            QA Control Tower
+          </Link>
         </p>
+        <p className="section-label">Workspace</p>
         <nav className="main-nav" aria-label="Main">
           <NavLink to="/" end>
             Repositories
           </NavLink>
-          <NavLink to="/runs">Runs</NavLink>
+          <NavLink to="/runs">
+            Runs
+            {waiting > 0 && (
+              <span className="count" title={`${waiting} awaiting review`}>
+                {waiting}
+                <span className="sr-only"> awaiting review</span>
+              </span>
+            )}
+          </NavLink>
           <NavLink to="/audit">Audit</NavLink>
           <NavLink to="/admin">Admin</NavLink>
         </nav>
@@ -140,10 +167,16 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
           <p className="brand compact">
             <Link to="/">QA Control Tower</Link>
           </p>
+          <p className="crumbs">
+            Workspace <span aria-hidden="true">/</span> <strong>{pageTitle(location.pathname)}</strong>
+          </p>
           <div className="top-actions">
             <p className="whoami">
               {me.name} · {me.role}
             </p>
+            <span className="avatar" aria-hidden="true">
+              {me.name.trim().charAt(0).toUpperCase() || '?'}
+            </span>
             <button
               type="button"
               ref={activityButton}

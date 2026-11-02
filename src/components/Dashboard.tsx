@@ -213,6 +213,10 @@ export function Dashboard({
   const attentionRuns = allRuns.filter((run) =>
     ['awaiting_review', 'paused', 'recovery_required'].includes(run.status),
   )
+  const governed = bindings.filter((binding) => binding.publishedAt && binding.status === 'published')
+  const active = allRuns.filter((run) => run.status === 'pending' || run.status === 'running').length
+  const waiting = allRuns.filter((run) => run.status === 'awaiting_review').length
+  const passed = allRuns.filter((run) => run.status === 'passed').length
   const unpublished = bindings.filter((binding) => !binding.publishedAt && binding.status !== 'revoked')
   const untrusted = bindings.filter(
     (binding) =>
@@ -223,12 +227,60 @@ export function Dashboard({
     return runtime?.version?.status === 'untested' || runtime?.version?.status === 'below-minimum'
   })
 
+  const needsAttention =
+    attentionRuns.length + unpublished.length + untrusted.length + untested.length + drift.length
+
   return (
     <section className="dashboard" aria-label="Dashboard">
-      <header className="page-head">
-        <h2>Overview</h2>
-        <p className="meta">See what needs a person and where governance stands.</p>
+      <header className="page-head hero">
+        <p className="eyebrow">Workspace overview</p>
+        <h2>A clear view of the work.</h2>
+        <p className="meta">See what needs a person, what is running, and where governance stands.</p>
       </header>
+      {loaded && (
+        <>
+          <div className={`overview-band${needsAttention > 0 ? ' warn' : ''}`}>
+            <span className="overview-band-icon" aria-hidden="true">
+              {needsAttention > 0 ? '!' : '✳'}
+            </span>
+            <div>
+              <b>
+                {needsAttention > 0
+                  ? `${needsAttention} ${needsAttention === 1 ? 'item needs' : 'items need'} a person`
+                  : 'Nothing is waiting on you'}
+              </b>
+              <small>
+                {governed.length === 0
+                  ? 'No repository is governed yet. Choose one from the sidebar to begin.'
+                  : `${governed.length} ${governed.length === 1 ? 'repository has' : 'repositories have'} a published policy.`}
+              </small>
+            </div>
+            <Link to="/runs">View all runs →</Link>
+          </div>
+          <ul className="stat-grid" aria-label="Summary">
+            <li className="stat">
+              <span>Runs in progress</span>
+              <strong>{active}</strong>
+              <small>{active === 1 ? '1 run is' : `${active} runs are`} underway</small>
+            </li>
+            <li className={`stat${waiting > 0 ? ' warn' : ''}`}>
+              <span>Waiting for review</span>
+              <strong>{waiting}</strong>
+              <small>{waiting > 0 ? 'Human decision needed' : 'No decisions pending'}</small>
+            </li>
+            <li className="stat">
+              <span>Passed runs</span>
+              <strong>{passed}</strong>
+              <small>Across all repositories</small>
+            </li>
+            <li className="stat">
+              <span>Governed repositories</span>
+              <strong>{governed.length}</strong>
+              <small>Policy published</small>
+            </li>
+          </ul>
+        </>
+      )}
       <section className="panel" aria-labelledby="attention-heading">
         <div className="panel-head">
           <div>

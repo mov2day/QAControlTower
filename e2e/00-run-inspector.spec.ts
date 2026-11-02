@@ -131,7 +131,10 @@ test('a reason is required to reject, and rejecting ends the run', async ({ page
 
 test('audit search finds the run’s events and opens the run', async ({ page }) => {
   await page.goto('/audit')
-  await page.getByRole('form', { name: 'Audit filters' }).getByLabel('Run').fill(E2E_INSPECTOR_RUN)
+  await page
+    .getByRole('form', { name: 'Audit filters' })
+    .getByLabel('Run', { exact: true })
+    .fill(E2E_INSPECTOR_RUN)
   await expect(page.getByText(/matching event/)).toContainText(/[1-9]/)
   await expect(page.getByRole('region', { name: 'Audit verification' })).toContainText('Chain verified')
   await page
