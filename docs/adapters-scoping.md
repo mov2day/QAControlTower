@@ -1062,8 +1062,16 @@ refused a stage whose model differed; this only makes the model visible.
 The driver also streams observed tool calls while a stage runs. Each `tool_use` block in the `stream-json` output
 becomes a `started` event, and its `tool_result` becomes `completed` or `failed`, correlated by the tool-use id.
 The tool, target and outcome are what Claude Code reports. They do not say which mechanism enforced the call,
-and a refusal can appear both as a failed call and as a Tower denial record. This is covered by the scripted CLI
-(`fake-claude-cli.ts`) only. No live Claude Code run was made for it, so no guarantee level changes.
+and a refusal can appear both as a failed call and as a Tower denial record. It is covered by the scripted CLI
+(`fake-claude-cli.ts`) and by one live run (below). No guarantee level changes.
 
 Still open: manual Claude Code sessions and Codex models (Codex G7 stays configured), live MCP coverage for
 Tower-driven Codex, and complete manual-session usage for both runtimes.
+
+Live check (2 November 2026, macOS, Claude Code 2.1.310 on the person's login, `claude-haiku-5-5`, the `inspector`
+scenario on a throwaway Tower): the run passed. Implement streamed paired start and outcome events for `read` and
+`glob` calls, an `edit` that ended `failed` next to a Tower `denied` record for `src/cart.js`, and the Execute stage's
+`run_command` start and completion with the executor's command record. Both stages reported `claude-haiku-5-5` as
+the observed model. 28 events, 0 incomplete calls. As predicted above, the refused edit shows twice (a failed call
+and a denial). The installed `claude` on this machine is 2.1.316, which the Tower refuses as untested, so the run used
+the locally installed 2.1.310 binary through a PATH shim.
