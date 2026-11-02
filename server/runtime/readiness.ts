@@ -62,6 +62,7 @@ const NAMES: Record<DescribedRuntime, string> = {
 /** What can happen on each runtime, written as sentences for the guarantees panel. */
 export const RUNTIME_LIMITS: Record<DescribedRuntime, string[]> = {
   opencode: [
+    'The Tower does not pass provider keys from its environment, but cannot verify whether OpenCode loads an API key from its own credentials, configuration or a repository environment file. Use subscription authentication and remove API keys from those sources.',
     'A session a person starts has no operating-system sandbox: the plugin decides each tool call, and what an allowed shell command does is not seen.',
     'The configuration is read back at publish only; a later session is not inspected.',
   ],

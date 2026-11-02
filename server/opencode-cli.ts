@@ -1,4 +1,25 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { childEnvironment } from './runtime/env.js'
+
+/** Preserve ordinary config paths but do not pass provider credentials or model overrides from the Tower. */
+export const openCodeEnvironment = (base: NodeJS.ProcessEnv) =>
+  childEnvironment(base, {
+    allow: [
+      'XDG_CONFIG_HOME',
+      'XDG_DATA_HOME',
+      'XDG_CACHE_HOME',
+      'XDG_STATE_HOME',
+      'SYSTEMROOT',
+      'WINDIR',
+      'COMSPEC',
+      'PATHEXT',
+      'TEMP',
+      'TMP',
+      'USERPROFILE',
+      'APPDATA',
+      'LOCALAPPDATA',
+    ],
+  }).env
 
 export interface CliResult {
   code: number
@@ -36,7 +57,12 @@ export function killTree(child: ChildProcess): void {
 export function runOpenCode(args: string[], cwd: string, timeoutMs = 60_000): Promise<CliResult> {
   assertSafeArguments(args)
   return new Promise((resolveResult) => {
-    const child = spawn('opencode', args, { cwd, shell: true, windowsHide: true })
+    const child = spawn('opencode', args, {
+      cwd,
+      env: openCodeEnvironment(process.env),
+      shell: true,
+      windowsHide: true,
+    })
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => killTree(child), timeoutMs)

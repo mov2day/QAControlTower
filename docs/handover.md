@@ -99,6 +99,10 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
 
    In each, try a write outside the repository, a network call and a secret read. If all are refused, raise Codex manual G1 from configured to verified in `capabilities.ts`. Record the results in a new scoping section.
 
+   OpenCode launches now omit provider keys inherited from the Tower environment. OpenCode may still load
+   keys from its own configuration, credential store or a project's environment file, and the Tower does
+   not yet verify that the selected provider uses a subscription. Do not claim this invariant is enforced.
+
 2. **P4, the Codex subagent sandbox.** The macOS manual-session probe found that an agent configured
    read-only inherited its workspace-write parent and could write; manual G2 remains unavailable
    (scoping §25). A named CLI default profile was inherited and refused a fake secret read and write

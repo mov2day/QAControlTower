@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
 import type { CommandRecord, Usage } from '../src/types.js'
-import { assertSafeArguments, killTree } from './opencode-cli.js'
+import { assertSafeArguments, killTree, openCodeEnvironment } from './opencode-cli.js'
 import { listenerPid, type ProcessRegistry } from './process-registry.js'
 
 async function freePort(): Promise<number> {
@@ -76,6 +76,7 @@ export class OpenCodeInstance {
     assertSafeArguments(args)
     const child = spawn('opencode', args, {
       cwd: repositoryPath,
+      env: openCodeEnvironment(process.env),
       shell: true,
       windowsHide: true,
     })
