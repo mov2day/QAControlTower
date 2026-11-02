@@ -17,6 +17,7 @@ import { EvidencePanel } from './EvidencePanel'
 import { LedgerPanel } from './LedgerPanel'
 import { EventDetails } from './EventDetails'
 import { RunControls } from './RunControls'
+import { RunModels } from './RunModels'
 import { SnapshotPanel } from './SnapshotPanel'
 import { TraceTimeline, type FilterState } from './TraceTimeline'
 
@@ -218,6 +219,7 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
                 } · ${run.launch.platform}/${run.launch.arch}`
               : 'Runtime not recorded for this run'}
           </p>
+          <RunModels stages={run.stages} />
         </div>
         <div className="row">
           <span className={`badge ${run.status}`}>{run.status.replace(/_/g, ' ')}</span>

@@ -113,8 +113,9 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
    - Then add `linux` to the verified platforms.
 5. **Phase 5 leftovers.**
    - The Run Inspector's attempts view now distinguishes the requested model from the model reported on
-     OpenCode's assistant response, including independent reviews. Other runtimes and older runs show
-     “not reported”; Codex G7 remains configured. Further live coverage and the header view remain open (A8).
+     OpenCode's assistant response, including independent reviews, in the header and attempts view. Other
+     runtimes and older runs show “not reported”; Codex G7 remains configured. Further live coverage remains
+     open (A8).
    - Codex command events now record their exit-code source and whether the runtime sandbox or Tower
      executor confined them. Older events and other event types say when this information was not reported;
      complete attribution for the other runtimes and remaining event types is still open.

@@ -2163,6 +2163,41 @@ button.link {
   overflow-wrap: anywhere;
 }
 
+.run-models {
+  margin-top: 8px;
+  font-size: var(--type-small);
+}
+
+.run-models summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.run-models ul {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-models li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}
+
+.run-models li > span:first-child {
+  min-width: 120px;
+  color: var(--muted);
+}
+
+.run-models p {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+
 .crumbs {
   margin: 0;
   font-size: 12.5px;

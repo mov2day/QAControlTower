@@ -571,7 +571,7 @@ describe('Run Inspector', () => {
     })
     open()
     expect(await screen.findByText('provider/actual')).toBeInTheDocument()
-    expect(screen.getByText('provider/expected')).toBeInTheDocument()
+    expect(screen.getAllByText('provider/expected').length).toBeGreaterThan(0)
     expect(screen.getByText(/differs from requested/)).toBeInTheDocument()
   })
 
