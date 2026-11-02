@@ -1052,3 +1052,18 @@ and a saved OAuth credential produced `custom`; adding a fake project key alongs
 request, and fails the request if provider readback fails. These labels do not identify every key path:
 `custom`, `config`, missing provider data and a model left at the runtime default are not proof of subscription
 authentication. This is a partial guard, not a verified subscription-only guarantee.
+
+## 30. Claude Code stage activity and reported model in the Run Inspector
+
+Tower-driven Claude Code stages now return the main-thread model that answered (`observedModel`), so the
+Inspector shows it next to the requested model and the existing mismatch audit applies. The driver already
+refused a stage whose model differed; this only makes the model visible.
+
+The driver also streams observed tool calls while a stage runs. Each `tool_use` block in the `stream-json` output
+becomes a `started` event, and its `tool_result` becomes `completed` or `failed`, correlated by the tool-use id.
+The tool, target and outcome are what Claude Code reports. They do not say which mechanism enforced the call,
+and a refusal can appear both as a failed call and as a Tower denial record. This is covered by the scripted CLI
+(`fake-claude-cli.ts`) only. No live Claude Code run was made for it, so no guarantee level changes.
+
+Still open: manual Claude Code sessions and Codex models (Codex G7 stays configured), live MCP coverage for
+Tower-driven Codex, and complete manual-session usage for both runtimes.

@@ -139,6 +139,22 @@ export class FakeClaudeCli {
           denials.push({ tool_name: call.tool, tool_use_id: toolUseId, tool_input: call.input })
           continue
         }
+        emit({
+          type: 'assistant',
+          message: {
+            id: `msg_tu_${toolUseId}`,
+            model,
+            content: [{ type: 'tool_use', id: toolUseId, name: call.tool, input: call.input }],
+          },
+          parent_tool_use_id: null,
+          session_id: sessionId,
+        })
+        emit({
+          type: 'user',
+          message: { content: [{ type: 'tool_result', tool_use_id: toolUseId, is_error: false }] },
+          parent_tool_use_id: null,
+          session_id: sessionId,
+        })
         const server = /^mcp__(.+?)__/.exec(call.tool)?.[1]
         if (server && mcp.mcpServers[server]) {
           await callMcp(mcp.mcpServers[server], call.input.argv as string[])

@@ -98,13 +98,33 @@ interface StreamMessage {
   subtype?: string
   model?: string
   parent_tool_use_id?: string | null
-  message?: { id?: string; model?: string }
+  message?: { id?: string; model?: string; content?: ContentBlock[] | string }
   error?: unknown
   is_error?: boolean
   result?: string
   errors?: string[]
   modelUsage?: Record<string, ModelUsageEntry>
   permission_denials?: PermissionDenial[]
+}
+
+/** The parts of an assistant or user message that describe tool calls. */
+interface ContentBlock {
+  type?: string
+  id?: string
+  name?: string
+  input?: Record<string, unknown>
+  tool_use_id?: string
+  is_error?: boolean
+}
+
+/** What a tool call acted on, for the Inspector: the path, command, pattern or address the input names. */
+export function toolTarget(input: Record<string, unknown> | undefined): string {
+  for (const key of ['file_path', 'path', 'command', 'pattern', 'url', 'query']) {
+    const value = input?.[key]
+    if (typeof value === 'string' && value) return value
+  }
+  const argv = input?.argv
+  return Array.isArray(argv) ? argv.join(' ') : ''
 }
 
 interface ModelUsageEntry {
@@ -275,6 +295,28 @@ export class ClaudeCliDriver implements RuntimeDriver {
     record.aborted = false
 
     const ran: string[] = []
+    let mainModel: string | null = null
+    const calls = new Map<string, { tool: string; target: string }>()
+    const observe = (message: StreamMessage) => {
+      const content = message.message?.content
+      if (!request.onToolEvent || !Array.isArray(content)) return
+      for (const block of content) {
+        if (block.type === 'tool_use' && block.id && block.name) {
+          const call = { tool: block.name.toLowerCase(), target: toolTarget(block.input) }
+          calls.set(block.id, call)
+          request.onToolEvent({ ...call, status: 'started', callId: `claude:${sessionId}:${block.id}` })
+        } else if (block.type === 'tool_result' && block.tool_use_id) {
+          const call = calls.get(block.tool_use_id)
+          if (call) {
+            request.onToolEvent({
+              ...call,
+              status: block.is_error ? 'failed' : 'completed',
+              callId: `claude:${sessionId}:${block.tool_use_id}`,
+            })
+          }
+        }
+      }
+    }
     let result: StreamMessage | null = null
     let assistantError: string | null = null
     let stderr = ''
@@ -334,7 +376,13 @@ export class ClaudeCliDriver implements RuntimeDriver {
             }
           } else if (message.type === 'assistant') {
             if (message.message?.id) record.messageIds.add(message.message.id)
-            if (message.parent_tool_use_id === null && message.message?.model) ran.push(message.message.model)
+            if (message.parent_tool_use_id === null && message.message?.model) {
+              ran.push(message.message.model)
+              mainModel = message.message.model
+            }
+            observe(message)
+          } else if (message.type === 'user') {
+            observe(message)
             if (message.error) assistantError = String(message.error)
           } else if (message.type === 'result') {
             result = message
@@ -372,7 +420,8 @@ export class ClaudeCliDriver implements RuntimeDriver {
     }
     const mismatch = effectiveModelProblem(plan.model, ran)
     if (mismatch) throw new Error(mismatch)
-    return { text: result.result ?? '' }
+    const observedModel = mainModel ?? record.observed?.model ?? undefined
+    return { text: result.result ?? '', ...(observedModel ? { observedModel } : {}) }
   }
 
   async collect(repositoryPath: string, sessionId: string): Promise<SessionEvidence> {

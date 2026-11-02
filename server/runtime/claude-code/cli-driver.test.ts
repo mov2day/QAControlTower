@@ -230,6 +230,39 @@ describe('ClaudeCliDriver', () => {
     expect(driver.observed(session.id)?.models).toEqual(['claude-sonnet-5-5', 'claude-haiku-5-5'])
   })
 
+  it('reports the main-thread model that answered, for the Inspector', async () => {
+    const { cli, driver } = setup()
+    cli.next({})
+    const session = await driver.createSession('/repo', 'Research')
+    const reply = await driver.prompt('/repo', session.id, { agent: 'research', text: 'go' })
+    expect(reply.observedModel).toBe('claude-sonnet-5-5')
+  })
+
+  it('streams observed tool calls with their start and outcome while the stage runs', async () => {
+    const { cli, driver } = setup()
+    cli.next({
+      calls: [
+        { tool: 'Read', input: { file_path: 'src/cart.js' } },
+        { tool: RUN_COMMAND_TOOL, input: { argv: ['npm', 'test'] } },
+      ],
+    })
+    const events: unknown[] = []
+    const session = await driver.createSession('/repo', 'Execute')
+    await driver.prompt('/repo', session.id, {
+      agent: 'executer',
+      text: 'go',
+      onToolEvent: (event) => events.push(event),
+    })
+    expect(events).toMatchObject([
+      { tool: 'read', target: 'src/cart.js', status: 'started' },
+      { tool: 'read', target: 'src/cart.js', status: 'completed' },
+      { tool: RUN_COMMAND_TOOL.toLowerCase(), target: 'npm test', status: 'started' },
+      { tool: RUN_COMMAND_TOOL.toLowerCase(), target: 'npm test', status: 'completed' },
+    ])
+    const [started, completed] = events as { callId: string }[]
+    expect(started.callId).toBe(completed.callId)
+  })
+
   it('says why when claude exits without a result', async () => {
     const { cli, driver } = setup()
     cli.next({ crash: 'Not logged in · Please run /login' })
