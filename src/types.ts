@@ -1075,6 +1075,9 @@ export interface AuditFilter {
   kind?: AuditKind
   ruleId?: string
   stage?: Stage
+  /** Filters only against launch context recorded on the associated run. */
+  runtime?: DescribedRuntime | 'unknown'
+  launchPath?: LaunchPath | 'unknown'
   /** Inclusive ISO bounds on `at`. */
   from?: string
   to?: string

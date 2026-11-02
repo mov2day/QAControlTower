@@ -109,6 +109,21 @@ describe('Audit page', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('kind=deny')
   })
 
+  it('filters audit events by recorded runtime and launch path', async () => {
+    const user = userEvent.setup()
+    open()
+    await screen.findByText('Event 4')
+    await user.selectOptions(screen.getByLabelText('Runtime'), 'codex')
+    await user.selectOptions(screen.getByLabelText('Launch path'), 'tower')
+    await waitFor(() =>
+      expect(
+        requests.some((request) => request.includes('runtime=codex') && request.includes('launchPath=tower')),
+      ).toBe(true),
+    )
+    expect(screen.getByTestId('where')).toHaveTextContent('runtime=codex')
+    expect(screen.getByText(/Events without a recorded run context/)).toBeInTheDocument()
+  })
+
   it('can filter runtime version and trust change events', async () => {
     const user = userEvent.setup()
     open()

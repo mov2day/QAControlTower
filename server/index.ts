@@ -626,9 +626,42 @@ const server = createServer(async (req, res) => {
     if (route('GET', /^\/api\/audit$/, url, method)) {
       const limit = pageParam(url, 'limit', 100, 500)
       const offset = pageParam(url, 'offset', 0, 1_000_000)
+      const runtime = url.searchParams.get('runtime')
+      const launchPath = url.searchParams.get('launchPath')
+      if (runtime && !['opencode', 'claude-code', 'codex', 'unknown'].includes(runtime))
+        return send(res, 400, { error: 'Unknown runtime filter.' })
+      if (launchPath && !['tower', 'manual', 'unknown'].includes(launchPath))
+        return send(res, 400, { error: 'Unknown launch path filter.' })
       if (!auditRepo) {
-        const events = store.get().audit.slice(offset, offset + limit)
-        return send(res, 200, { events, total: store.get().audit.length, nextCursor: null })
+        const state = store.get()
+        const all = state.audit.filter((event) => {
+          const run = event.runId ? state.runs.find((entry) => entry.id === event.runId) : undefined
+          const equals = (name: string, value: string | null | undefined) => {
+            const expected = url.searchParams.get(name)
+            return !expected || expected === value
+          }
+          const from = url.searchParams.get('from')
+          const to = url.searchParams.get('to')
+          const text = url.searchParams.get('text')?.toLowerCase()
+          return (
+            (!runtime || (run?.launch?.runtime ?? 'unknown') === runtime) &&
+            (!launchPath || (run?.launch?.launchPath ?? 'unknown') === launchPath) &&
+            equals('actor', event.actor) &&
+            equals('bindingId', event.bindingId) &&
+            equals('runId', event.runId) &&
+            equals('kind', event.kind) &&
+            equals('ruleId', event.ruleId) &&
+            equals('stage', event.stage) &&
+            (!from || event.at >= from) &&
+            (!to || event.at <= to) &&
+            (!text || event.title.toLowerCase().includes(text) || event.detail.toLowerCase().includes(text))
+          )
+        })
+        return send(res, 200, {
+          events: all.slice(offset, offset + limit),
+          total: all.length,
+          nextCursor: null,
+        })
       }
       const param = (name: string) => url.searchParams.get(name) ?? undefined
       const cursor = url.searchParams.has('cursor')
@@ -645,6 +678,8 @@ const server = createServer(async (req, res) => {
             kind: param('kind') as AuditKind | undefined,
             ruleId: param('ruleId'),
             stage: param('stage') as Stage | undefined,
+            runtime: (runtime || undefined) as import('../src/types.js').AuditFilter['runtime'],
+            launchPath: (launchPath || undefined) as import('../src/types.js').AuditFilter['launchPath'],
             from: param('from'),
             to: param('to'),
             text: param('text'),

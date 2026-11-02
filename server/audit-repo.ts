@@ -130,6 +130,18 @@ export class AuditRepository {
     eq('kind', filter.kind)
     eq('rule_id', filter.ruleId)
     eq('stage', filter.stage)
+    if (filter.runtime) {
+      clauses.push(
+        "COALESCE((SELECT json_extract(r.json, '$.launch.runtime') FROM runs r WHERE r.id = audit.run_id), 'unknown') = ?",
+      )
+      params.push(filter.runtime)
+    }
+    if (filter.launchPath) {
+      clauses.push(
+        "COALESCE((SELECT json_extract(r.json, '$.launch.launchPath') FROM runs r WHERE r.id = audit.run_id), 'unknown') = ?",
+      )
+      params.push(filter.launchPath)
+    }
     if (filter.from) {
       clauses.push('at >= ?')
       params.push(filter.from)

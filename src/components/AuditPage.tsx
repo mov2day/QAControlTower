@@ -20,7 +20,18 @@ const KINDS: AuditKind[] = [
   'trust-change',
   'model-mismatch',
 ]
-const PARAMS = ['actor', 'bindingId', 'runId', 'kind', 'ruleId', 'from', 'to', 'text'] as const
+const PARAMS = [
+  'actor',
+  'bindingId',
+  'runId',
+  'runtime',
+  'launchPath',
+  'kind',
+  'ruleId',
+  'from',
+  'to',
+  'text',
+] as const
 
 const toIso = (local: string) => (local ? new Date(local).toISOString() : undefined)
 
@@ -30,6 +41,8 @@ function filterOf(params: URLSearchParams): AuditFilter {
     actor: get('actor'),
     bindingId: get('bindingId'),
     runId: get('runId'),
+    runtime: get('runtime') as AuditFilter['runtime'],
+    launchPath: get('launchPath') as AuditFilter['launchPath'],
     kind: get('kind') as AuditKind | undefined,
     ruleId: get('ruleId'),
     from: toIso(params.get('from') ?? ''),
@@ -141,6 +154,10 @@ export function AuditPage({ bindings }: { bindings: Binding[] }) {
         The full durable log, not just the recent activity feed. Filters are applied by the server and are in
         the address, so a filtered view can be shared.
       </p>
+      <p className="hint">
+        Runtime and launch path come from the associated run. Events without a recorded run context appear
+        under “not recorded.”
+      </p>
       <Verification refreshKey={total ?? 0} />
       <form className="trace-filters" onSubmit={(event) => event.preventDefault()} aria-label="Audit filters">
         <label>
@@ -169,6 +186,25 @@ export function AuditPage({ bindings }: { bindings: Binding[] }) {
             onChange={(event) => set('runId', event.target.value)}
             placeholder="run_…"
           />
+        </label>
+        <label>
+          Runtime
+          <select value={field('runtime')} onChange={(event) => set('runtime', event.target.value)}>
+            <option value="">Any runtime</option>
+            <option value="opencode">OpenCode</option>
+            <option value="claude-code">Claude Code</option>
+            <option value="codex">Codex</option>
+            <option value="unknown">Runtime not recorded</option>
+          </select>
+        </label>
+        <label>
+          Launch path
+          <select value={field('launchPath')} onChange={(event) => set('launchPath', event.target.value)}>
+            <option value="">Any launch path</option>
+            <option value="tower">Tower-driven</option>
+            <option value="manual">Started by a person</option>
+            <option value="unknown">Launch path not recorded</option>
+          </select>
         </label>
         <label>
           Action

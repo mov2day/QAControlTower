@@ -120,8 +120,8 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
      executor confined them. Older events and other event types say when this information was not reported;
      complete attribution for the other runtimes and remaining event types is still open.
    - The dashboard can filter run metrics by recorded runtime and launch path and groups reported usage
-     that is not linked to a run by the binding's configured runtime. Audit filtering by runtime and launch
-     path remains open.
+     that is not linked to a run by the binding's configured runtime. Audit search filters use the associated
+     run's recorded context; events without one are classified as not recorded.
      It explicitly includes possibly delayed attribution and does not count unobserved usage. Complete manual
      session usage for Codex and Claude Code remains unavailable (A9). Model mismatches observed on
      completed stages and reviews are recorded in the audit log; unreported models do not raise a mismatch.

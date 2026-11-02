@@ -104,6 +104,13 @@ describe('API security', () => {
     expect((await api('/api/metrics?launchPath=invalid')).status).toBe(400)
   })
 
+  it('validates audit runtime and launch path filters', async () => {
+    expect((await api('/api/audit?runtime=codex&launchPath=tower')).status).toBe(200)
+    expect((await api('/api/audit?runtime=unknown&launchPath=unknown')).status).toBe(200)
+    expect((await api('/api/audit?runtime=invalid')).status).toBe(400)
+    expect((await api('/api/audit?launchPath=invalid')).status).toBe(400)
+  })
+
   it('refuses unknown hosts (DNS rebinding) and foreign origins, and never answers with a wildcard CORS', async () => {
     expect(await statusWithHost('evil.example:80')).toBe(403)
     expect(await statusWithHost(`localhost:${port}`)).toBe(200)

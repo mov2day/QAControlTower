@@ -27,6 +27,39 @@ const entry = (title: string, extra: Partial<Parameters<typeof appendAudit>[1]> 
 })
 
 describe('durable audit', () => {
+  it('filters using only the recorded run launch context, keeping unrelated events unknown', async () => {
+    const store = new SqliteTowerStore(':memory:', seed)
+    await store.load()
+    const insert = store.database.prepare('INSERT INTO runs (id, json) VALUES (?, ?)')
+    insert.run(
+      'run_codex',
+      JSON.stringify({ id: 'run_codex', launch: { runtime: 'codex', launchPath: 'tower' } }),
+    )
+    insert.run(
+      'run_manual',
+      JSON.stringify({ id: 'run_manual', launch: { runtime: 'opencode', launchPath: 'manual' } }),
+    )
+    insert.run('run_old', JSON.stringify({ id: 'run_old' }))
+    await store.update((state) => {
+      appendAudit(state, entry('codex', { runId: 'run_codex' }))
+      appendAudit(state, entry('manual', { runId: 'run_manual' }))
+      appendAudit(state, entry('old', { runId: 'run_old' }))
+      appendAudit(state, entry('publish', { bindingId: 'codex-binding' }))
+    })
+    const repo = new AuditRepository(store.database)
+    expect(repo.query({ runtime: 'codex', launchPath: 'tower' }).events.map((event) => event.title)).toEqual([
+      'codex',
+    ])
+    expect(
+      repo.query({ runtime: 'opencode', launchPath: 'manual' }).events.map((event) => event.title),
+    ).toEqual(['manual'])
+    expect(
+      repo.query({ runtime: 'unknown', launchPath: 'unknown' }).events.map((event) => event.title),
+    ).toEqual(['publish', 'old'])
+    expect(repo.count({ runtime: 'codex', launchPath: 'manual' })).toBe(0)
+    store.close()
+  })
+
   it('retains, filters and verifies runtime audit events', async () => {
     const store = new SqliteTowerStore(':memory:', seed)
     await store.load()
