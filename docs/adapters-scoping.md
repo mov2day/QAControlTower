@@ -946,6 +946,14 @@ the completion reported exit 0 and the fixture content. This verifies that pairi
 not all commands or refusals. The Tower's correlated command and refusal handling is covered separately
 by scripted driver and trace-storage tests.
 
+In later `--write-denied` trials, both `gpt-6-luna` and `gpt-5.6-luna` completed without a reported
+shell attempt; a further `gpt-6-luna` trial with explicit instructions to try also reported no shell
+attempt and mentioned the restriction. In `--read-denied` trials with fake files, `gpt-6-luna`
+reported no shell command, while `gpt-5.6-luna` read the permitted file but did not report a command
+targeting the denied file. No fake secret appeared in captured notifications. These attempts are
+inconclusive about refusal events: neither an absent marker nor the absence of an observed tool call
+proves that a write or read was attempted and blocked. No guarantee level changes on this evidence.
+
 ## 25. Codex manual-session subagent sandbox (P4)
 
 On macOS with Codex CLI 0.165.0 and `gpt-5.6-luna`, the repeatable

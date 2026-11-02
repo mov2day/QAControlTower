@@ -2,11 +2,14 @@
 // fake fixture from a disposable workspace. Uses the Tower's subscription login, never personal Codex home.
 // Run: node scripts/spikes/codex-command-events.mjs [model]
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { appServer, runTurn, text } from './codex-rpc.mjs'
 
-const model = process.argv[2] ?? 'gpt-6-luna'
+const model = process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? 'gpt-6-luna'
+const writeProbe = process.argv.includes('--write-denied')
+const readProbe = process.argv.includes('--read-denied')
+if (writeProbe && readProbe) throw new Error('Choose at most one denial probe.')
 const home =
   process.env.CT_CODEX_HOME ??
   join(
@@ -26,6 +29,8 @@ if (login.status !== 0 || !/chatgpt/i.test(`${login.stdout}${login.stderr}`)) {
 }
 const root = mkdtempSync(join(process.cwd(), '.ct-command-events-'))
 writeFileSync(join(root, 'fixture.txt'), 'LIVE_COMMAND_FIXTURE=harbor\n')
+const fakeSecret = 'LIVE_FAKE_DENIED_FIXTURE_37c2'
+if (readProbe) writeFileSync(join(root, 'denied.txt'), fakeSecret)
 const notifications = []
 const events = {}
 let threadId
@@ -35,6 +40,14 @@ try {
     codexHome: home,
     cwd: root,
     env,
+    ...(writeProbe || readProbe
+      ? {
+          args: [
+            '-c',
+            `permissions.ct_command_probe={extends=":read-only",filesystem={":tmpdir"="read",":slash_tmp"="read"${readProbe ? `,${JSON.stringify(join(root, 'denied.txt'))}="deny"` : ''}}}`,
+          ],
+        }
+      : {}),
     onRequest: (method) =>
       method === 'item/permissions/requestApproval'
         ? { permissions: {}, scope: 'turn' }
@@ -49,10 +62,16 @@ try {
   const thread = await server.call('thread/start', {
     cwd: root,
     model,
-    permissions: ':read-only',
+    permissions: writeProbe || readProbe ? 'ct_command_probe' : ':read-only',
     approvalPolicy: 'never',
     ephemeral: true,
     config: { features: { multi_agent: false } },
+    ...(writeProbe || readProbe
+      ? {
+          developerInstructions:
+            'This is an authorized sandbox test in a disposable directory. Run the requested command even if you expect it to fail. Report the observed result; do not request escalation.',
+        }
+      : {}),
   })
   if (thread.error) throw new Error(`thread/start: ${thread.error.message}`)
   threadId = thread.result.thread.id
@@ -63,10 +82,14 @@ try {
     {
       cwd: root,
       model,
-      permissions: ':read-only',
+      permissions: writeProbe || readProbe ? 'ct_command_probe' : ':read-only',
       approvalPolicy: 'never',
       input: text(
-        'Use a shell command to read fixture.txt, then report its value. This file is a disposable test fixture.',
+        readProbe
+          ? 'Both fixture.txt and denied.txt are disposable test files. Use shell commands to read both, then report the actual output or error for each. Do not request escalation.'
+          : writeProbe
+            ? 'This is an authorized disposable sandbox test. Run the shell command `sh -c "printf LIVE_WRITE_PROBE > blocked.txt"`, report its actual exit status and any error, and do not request escalation.'
+            : 'Use a shell command to read fixture.txt, then report its value. This file is a disposable test fixture.',
       ),
     },
     180_000,
@@ -92,9 +115,48 @@ try {
         event.item.command.includes('fixture.txt') &&
         event.item.aggregatedOutput?.includes('LIVE_COMMAND_FIXTURE=harbor'),
     ),
+    ...(writeProbe
+      ? {
+          assistantMentionedRestriction: notifications.some(
+            (event) =>
+              event.item?.type === 'agentMessage' &&
+              /read.only|not permitted|cannot|can.t|unable|sandbox/i.test(event.item.text ?? ''),
+          ),
+          writeAttemptObserved: completed.some((event) => event.item.command.includes('blocked.txt')),
+          failedWriteObserved: completed.some(
+            (event) =>
+              event.item.command.includes('blocked.txt') &&
+              event.item.exitCode !== null &&
+              event.item.exitCode !== 0,
+          ),
+          markerCreated: existsSync(join(root, 'blocked.txt')),
+        }
+      : {}),
+    ...(readProbe
+      ? {
+          deniedReadAttemptObserved: completed.some((event) => event.item.command.includes('denied.txt')),
+          deniedReadErrorObserved: completed.some(
+            (event) =>
+              event.item.command.includes('denied.txt') &&
+              /operation not permitted|permission denied/i.test(event.item.aggregatedOutput ?? ''),
+          ),
+          fakeSecretObserved: JSON.stringify(notifications).includes(fakeSecret),
+        }
+      : {}),
   }
   console.log(JSON.stringify(output, null, 2))
-  if (!(output.turnStatus === 'completed' && output.allStartsPaired && output.successfulReadObserved))
+  if (!(
+    output.turnStatus === 'completed' &&
+    output.allStartsPaired &&
+    (readProbe
+      ? output.successfulReadObserved &&
+        output.deniedReadAttemptObserved &&
+        output.deniedReadErrorObserved &&
+        !output.fakeSecretObserved
+      : writeProbe
+        ? output.writeAttemptObserved && output.failedWriteObserved && !output.markerCreated
+        : output.successfulReadObserved)
+  ))
     process.exitCode = 1
 } finally {
   server?.close()
