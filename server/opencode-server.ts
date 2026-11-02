@@ -35,6 +35,8 @@ export interface SessionMessage {
   info: {
     id: string
     role: string
+    providerID?: string
+    modelID?: string
     error?: { name?: string; data?: { message?: string } }
     /** Assistant messages carry what the provider reported for that turn. */
     tokens?: {

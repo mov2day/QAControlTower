@@ -163,6 +163,7 @@ export class StageReviewer {
     let parsed: ReturnType<typeof parseVerdict> = null
     let sessionId: string | null = null
     let usage: Usage | undefined
+    const observedModels = new Set<string>()
     try {
       const driver = this.host.runtimes.forBinding(binding).driver
       const repositoryPath = binding.repositoryPath
@@ -183,26 +184,22 @@ export class StageReviewer {
         Math.max(1, binding.budgets.maxRunMinutes) * 60_000,
       )
       try {
-        parsed = parseVerdict(
-          (
-            await driver.prompt(repositoryPath, session.id, {
-              agent: REVIEWER_ID,
-              text: prompt,
-              model: reviewer.model,
-            })
-          ).text,
-        )
+        const reply = await driver.prompt(repositoryPath, session.id, {
+          agent: REVIEWER_ID,
+          text: prompt,
+          model: reviewer.model,
+        })
+        if (reply.observedModel) observedModels.add(reply.observedModel)
+        parsed = parseVerdict(reply.text)
         // One reminder only: a reviewer that cannot follow the format is a human's problem.
         if (!parsed) {
-          parsed = parseVerdict(
-            (
-              await driver.prompt(repositoryPath, session.id, {
-                agent: REVIEWER_ID,
-                text: 'Your reply was not a valid verdict. Reply with ONLY the JSON object described above.',
-                model: reviewer.model,
-              })
-            ).text,
-          )
+          const reminder = await driver.prompt(repositoryPath, session.id, {
+            agent: REVIEWER_ID,
+            text: 'Your reply was not a valid verdict. Reply with ONLY the JSON object described above.',
+            model: reviewer.model,
+          })
+          if (reminder.observedModel) observedModels.add(reminder.observedModel)
+          parsed = parseVerdict(reminder.text)
         }
         usage = await driver.usage(repositoryPath, session.id)
       } finally {
@@ -231,6 +228,7 @@ export class StageReviewer {
       round,
       at: new Date().toISOString(),
       model: reviewer.model,
+      ...(observedModels.size > 0 ? { observedModels: [...observedModels] } : {}),
       verdict: decided.verdict,
       findings: decided.findings,
       feedback: decided.feedback,

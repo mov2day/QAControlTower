@@ -40,7 +40,11 @@ export class OpenCodeDriver implements RuntimeDriver {
   async prompt(repositoryPath: string, sessionId: string, request: PromptRequest): Promise<TurnResult> {
     const instance = await this.pool.get(repositoryPath)
     const message = await instance.prompt(sessionId, request.agent, request.text, request.model)
-    return { text: textOf(message) }
+    const { providerID, modelID, role } = message.info
+    return {
+      text: textOf(message),
+      ...(role === 'assistant' && providerID && modelID ? { observedModel: `${providerID}/${modelID}` } : {}),
+    }
   }
 
   /**

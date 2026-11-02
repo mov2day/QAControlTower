@@ -74,6 +74,22 @@ describe('OpenCodeDriver', () => {
     expect(reply).toEqual({ text: 'hello' })
   })
 
+  it('reports a model only when the assistant response identifies both provider and model', async () => {
+    const { instance } = fakeInstance({
+      prompt: vi.fn(async () => ({
+        info: { id: 'm', role: 'assistant', providerID: 'actual', modelID: 'model/name' },
+        parts: [{ type: 'text', text: 'hello' }],
+      })),
+    })
+    const driver = new OpenCodeDriver(poolOf(instance))
+    expect(
+      await driver.prompt('/repo', 's', { agent: 'research', text: 'go', model: 'requested/model' }),
+    ).toEqual({
+      text: 'hello',
+      observedModel: 'actual/model/name',
+    })
+  })
+
   it('throws when OpenCode reports a provider failure inside a 200 reply', async () => {
     const instance = Object.create(OpenCodeInstance.prototype) as OpenCodeInstance
     Object.assign(instance, { baseUrl: 'http://127.0.0.1:1' })

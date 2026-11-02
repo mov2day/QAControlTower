@@ -558,6 +558,23 @@ describe('Run Inspector', () => {
     expect(screen.getByText(/1 call\(s\) with no recorded completion/)).toBeInTheDocument()
   })
 
+  it('distinguishes the runtime-reported model from the requested model', async () => {
+    world.run = baseRun({
+      stages: [
+        {
+          ...stage('att_2', 'draft'),
+          startedAt: '2026-01-01T00:00:00Z',
+          requestedModel: 'provider/expected',
+          observedModel: 'provider/actual',
+        },
+      ],
+    })
+    open()
+    expect(await screen.findByText('provider/actual')).toBeInTheDocument()
+    expect(screen.getByText('provider/expected')).toBeInTheDocument()
+    expect(screen.getByText(/differs from requested/)).toBeInTheDocument()
+  })
+
   it('reports a run that does not exist', async () => {
     open('/runs/missing')
     expect(await screen.findByText(/Run missing was not found/)).toBeInTheDocument()

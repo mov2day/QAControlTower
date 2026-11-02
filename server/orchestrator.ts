@@ -733,6 +733,7 @@ export class Orchestrator {
       }, budgetMs)
 
       let output = ''
+      let observedModel: string | null = null
       const context = composeStageContext(
         run,
         stage,
@@ -763,6 +764,7 @@ export class Orchestrator {
             }),
         })
         output = reply.text
+        observedModel = reply.observedModel ?? null
       } finally {
         clearTimeout(timer)
       }
@@ -815,6 +817,8 @@ export class Orchestrator {
           recorded.push(denial)
         }
         current.status = 'passed'
+        current.requestedModel = agent?.model ?? binding.defaultModel
+        current.observedModel = observedModel
         current.context = context.stats
         current.usage = usage
         current.output = output

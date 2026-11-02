@@ -530,6 +530,8 @@ export interface AutoReview {
   round: number
   at: string
   model: string | null
+  /** Models reported by the runtime for this review, including a format reminder if needed. */
+  observedModels?: string[]
   verdict: 'pass' | 'revise' | 'fail'
   findings: ReviewFinding[]
   feedback: string
@@ -561,6 +563,10 @@ export interface Escalation {
 export interface StageRun {
   stage: Stage
   agentId: string
+  /** Model requested for this attempt, independent of what the runtime reported. */
+  requestedModel?: string | null
+  /** Model reported by the runtime for the assistant's stage response. */
+  observedModel?: string | null
   status: StageStatus
   sessionId: string | null
   /** Identifies this execution of the stage; becomes the id of the archived attempt if it is superseded. */

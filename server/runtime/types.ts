@@ -40,6 +40,8 @@ export interface RuntimeToolEvent {
 
 export interface TurnResult {
   text: string
+  /** Runtime-reported model on the assistant message, when provided. */
+  observedModel?: string
 }
 
 /** A file a session changed, with the path exactly as the runtime reported it. */

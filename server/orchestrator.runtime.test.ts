@@ -75,6 +75,26 @@ const revise = JSON.stringify({
 })
 
 describe('a pipeline on a runtime that is not OpenCode', () => {
+  it('records requested and reported models for stages and independent reviews', async () => {
+    const driver = new FakeRuntimeDriver({ reply: (agent) => (agent === 'reviewer' ? pass : 'draft') })
+    const prompt = driver.prompt.bind(driver)
+    driver.prompt = async (path, session, request) => ({
+      ...(await prompt(path, session, request)),
+      observedModel: request.agent === 'reviewer' ? 'actual/reviewer' : 'actual/stage',
+    })
+    const binding = bindingFor(['research'])
+    await store.update((state) => {
+      state.bindings.push(binding)
+    })
+    const run = await new Orchestrator(store, staticRuntimes(driver)).startRun(binding, 'explain the cart')
+    const done = await settle(run.id)
+    expect(done.stages[0]).toMatchObject({ requestedModel: 'prov/model', observedModel: 'actual/stage' })
+    expect(done.stages[0].autoReviews?.[0]).toMatchObject({
+      model: 'other/model',
+      observedModels: ['actual/reviewer'],
+    })
+  })
+
   it('runs Research and Plan with a review round, measured usage and a budget', async () => {
     const reviews: string[] = [revise, pass, pass]
     const driver = new FakeRuntimeDriver({

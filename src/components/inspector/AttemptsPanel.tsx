@@ -7,6 +7,20 @@ function StageBody({ stage }: { stage: StageRun }) {
   return (
     <div className="attempt-body">
       {stage.error && <p className="error">{stage.error}</p>}
+      {stage.startedAt && (
+        <p>
+          Stage model: <code>{stage.observedModel ?? 'not reported'}</code>
+          {stage.requestedModel && (
+            <>
+              {' '}
+              · requested <code>{stage.requestedModel}</code>
+            </>
+          )}
+          {stage.observedModel && stage.requestedModel && stage.observedModel !== stage.requestedModel && (
+            <strong> · differs from requested</strong>
+          )}
+        </p>
+      )}
       {stage.commands.length > 0 && (
         <ul className="attempt-commands">
           {stage.commands.map((command, index) => (
@@ -21,6 +35,21 @@ function StageBody({ stage }: { stage: StageRun }) {
         <p key={review.round}>
           Independent review round {review.round}: <strong>{review.verdict}</strong> ({review.findings.length}{' '}
           finding(s))
+          {!review.skipped && (
+            <>
+              {' '}
+              · model <code>{review.observedModels?.join(', ') || 'not reported'}</code>
+              {review.model && (
+                <>
+                  {' '}
+                  · requested <code>{review.model}</code>
+                </>
+              )}
+              {review.model && review.observedModels?.some((model) => model !== review.model) && (
+                <strong> · differs from requested</strong>
+              )}
+            </>
+          )}
         </p>
       ))}
       {stage.review && (
