@@ -204,9 +204,9 @@ export class OpenCodeInstance {
   }
 
   providers() {
-    return this.request<{ providers: Array<{ id: string; models: Record<string, { name?: string }> }> }>(
-      '/config/providers',
-    )
+    return this.request<{
+      providers: Array<{ id: string; source?: string; models: Record<string, { name?: string }> }>
+    }>('/config/providers')
   }
 
   stop() {

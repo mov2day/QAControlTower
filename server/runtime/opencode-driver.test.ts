@@ -31,6 +31,7 @@ function fakeInstance(overrides: Record<string, unknown> = {}) {
   }
   const instance = {
     createSession: vi.fn(async (title: string) => record('createSession', { id: `ses_${title}` })),
+    providers: vi.fn(async () => ({ providers: [] })),
     prompt: vi.fn(async () =>
       record('prompt', { info: { id: 'm', role: 'assistant' }, parts: [{ type: 'text', text: 'hello' }] }),
     ),
@@ -72,6 +73,53 @@ describe('OpenCodeDriver', () => {
     })
     expect(instance.prompt).toHaveBeenCalledWith('ses_1', 'research', 'go', 'prov/model')
     expect(reply).toEqual({ text: 'hello' })
+  })
+
+  it.each(['api', 'env'])(
+    'refuses a selected provider reported as %s before sending a prompt',
+    async (source) => {
+      const { instance } = fakeInstance({
+        providers: vi.fn(async () => ({
+          providers: [{ id: 'openai', source, models: {}, key: 'FAKE_SECRET_DO_NOT_LOG' }],
+        })),
+      })
+      const driver = new OpenCodeDriver(poolOf(instance))
+      await expect(
+        driver.prompt('/repo', 's', { agent: 'research', text: 'go', model: 'openai/test' }),
+      ).rejects.toThrow(/requires subscription authentication/)
+      expect(instance.prompt).not.toHaveBeenCalled()
+    },
+  )
+
+  it('does not block a selected provider on an unrelated saved API credential', async () => {
+    const { instance } = fakeInstance({
+      providers: vi.fn(async () => ({
+        providers: [
+          { id: 'other', source: 'api', models: {} },
+          { id: 'openai', source: 'custom', models: {} },
+        ],
+      })),
+    })
+    const driver = new OpenCodeDriver(poolOf(instance))
+    expect(
+      await driver.prompt('/repo', 's', { agent: 'research', text: 'go', model: 'openai/test' }),
+    ).toEqual({ text: 'hello' })
+  })
+
+  it('does not send a prompt when the provider source cannot be checked', async () => {
+    const { instance } = fakeInstance({
+      providers: vi.fn(async () => {
+        throw new Error('provider lookup failed')
+      }),
+    })
+    await expect(
+      new OpenCodeDriver(poolOf(instance)).prompt('/repo', 's', {
+        agent: 'research',
+        text: 'go',
+        model: 'openai/test',
+      }),
+    ).rejects.toThrow('no model request was sent')
+    expect(instance.prompt).not.toHaveBeenCalled()
   })
 
   it('reports a model only when the assistant response identifies both provider and model', async () => {

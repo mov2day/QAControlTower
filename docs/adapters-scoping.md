@@ -1044,3 +1044,11 @@ The probe did not make a model request and does not establish which credential a
 Consequently, auth-list output alone cannot demonstrate that project-local API keys are absent or that
 a selected provider uses a subscription. The Tower's inherited environment is filtered, but OpenCode
 subscription-only enforcement remains unverified.
+
+`scripts/spikes/opencode-provider-source-probe.mjs` queried the local provider list using fake credentials
+in isolated homes, without a model request. With OpenCode 1.19.3, a saved API key produced source `api`,
+and a saved OAuth credential produced `custom`; adding a fake project key alongside OAuth still reported
+`custom`. The Tower now refuses an explicitly selected provider reporting `api` or `env` before a model
+request, and fails the request if provider readback fails. These labels do not identify every key path:
+`custom`, `config`, missing provider data and a model left at the runtime default are not proof of subscription
+authentication. This is a partial guard, not a verified subscription-only guarantee.

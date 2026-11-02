@@ -29,6 +29,7 @@ function fakePool(script: Script) {
   const prompts: { agent: string; text: string }[] = []
   let counter = 0
   const instance = {
+    providers: async () => ({ providers: [] }),
     createSession: async () => ({ id: `ses_${++counter}` }),
     prompt: async (sessionId: string, agent: string, text: string) => {
       const call = (calls.get(agent) ?? 0) + 1

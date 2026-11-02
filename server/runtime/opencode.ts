@@ -39,6 +39,20 @@ export class OpenCodeDriver implements RuntimeDriver {
 
   async prompt(repositoryPath: string, sessionId: string, request: PromptRequest): Promise<TurnResult> {
     const instance = await this.pool.get(repositoryPath)
+    if (request.model?.includes('/')) {
+      const providerId = request.model.split('/')[0]
+      const { providers } = await instance.providers().catch(() => {
+        throw new Error(
+          'OpenCode provider authentication could not be checked, so no model request was sent.',
+        )
+      })
+      const provider = providers.find((entry) => entry.id === providerId)
+      if (provider?.source === 'api' || provider?.source === 'env') {
+        throw new Error(
+          `OpenCode reports ${providerId} as using ${provider.source === 'api' ? 'an API credential' : 'environment-based credentials'}. The Tower requires subscription authentication, so this model request was not sent.`,
+        )
+      }
+    }
     const message = await instance.prompt(sessionId, request.agent, request.text, request.model)
     const { providerID, modelID, role } = message.info
     return {

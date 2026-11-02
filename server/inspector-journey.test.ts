@@ -39,6 +39,7 @@ describe('failure to verified export', () => {
     const sessions = new Map<string, number>()
     let counter = 0
     const instance = {
+      providers: async () => ({ providers: [] }),
       createSession: async () => ({ id: `ses_${++counter}` }),
       prompt: async (sessionId: string, agent: string) => {
         if (agent === 'executer') sessions.set(sessionId, ++call)

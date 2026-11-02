@@ -52,6 +52,7 @@ function makePool(): Pool {
   }
   let counter = 0
   const instance = {
+    providers: async () => ({ providers: [] }),
     createSession: async () => ({ id: `ses_${++counter}` }),
     prompt: async (sessionId: string, agent: string) => {
       const call = (calls.get(agent) ?? 0) + 1

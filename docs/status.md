@@ -34,10 +34,12 @@ this repository; the live-model scenarios (`pnpm verify:*`) need a configured Op
 
 ## Limits worth knowing
 
-- Tower-launched OpenCode processes no longer inherit provider API keys or model overrides from the
-  Tower environment. OpenCode can still load credentials from its own configuration, saved credentials,
-  or a project's environment file; the Tower does not currently verify that its selected provider uses a
-  subscription. Subscription-only use therefore still requires the person to configure OpenCode accordingly.
+- Tower-launched OpenCode processes do not inherit provider API keys or model overrides from the Tower
+  environment. Before an explicitly named model is called, the driver refuses provider sources OpenCode
+  reports as `api` or `env`; an unavailable provider readback stops the request. OpenCode can still load
+  credentials from configuration or a project's environment file, and other source labels do not prove a
+  subscription. Default models are not checked by this guard. Subscription-only use still requires the
+  person to configure OpenCode accordingly.
 - Codex manual sessions cannot apply a stricter sandbox per subagent: a macOS probe found the child
   inherited its parent's workspace-write sandbox despite a read-only agent setting. A separate
   app-server per-turn profile confined `gpt-5.6-luna` and `gpt-6-luna` subagents in the tested

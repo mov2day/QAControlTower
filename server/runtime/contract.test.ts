@@ -73,6 +73,7 @@ function openCodeHarness(): ContractHarness {
   const evidence = new Map<string, Parameters<ContractHarness['leave']>[0]>()
   let counter = 0
   const instance = {
+    providers: async () => ({ providers: [] }),
     createSession: async () => ({ id: `oc_${++counter}` }),
     prompt: async (sessionId: string) => {
       if (failure) {

@@ -20,6 +20,7 @@ function pool() {
   let counter = 0
   const created: string[] = []
   const instance = {
+    providers: async () => ({ providers: [] }),
     createSession: async () => {
       const id = `ses_${++counter}`
       created.push(id)
