@@ -39,6 +39,8 @@ this repository; the live-model scenarios (`pnpm verify:*`) need a configured Op
   app-server per-turn profile confined a `gpt-5.6-luna` subagent in the tested case, but the
   two `gpt-6-luna` attempts did not delegate, so Tower-driven G2 remains configured. See
   [the probe results](adapters-scoping.md) §§25–27.
+- In the tested Codex CLI, a crashed or timed-out manual PreToolUse hook did not block the command.
+  Hooks are not a fail-closed enforcement boundary. See [the hook probe](adapters-scoping.md) §28.
 - The enforcement boundary is OpenCode's compiled permissions plus the in-repo plugin. Neither is an OS
   sandbox: a process the agent is allowed to start with `bash` can do whatever that command does.
 - The plugin secret and the policy file live in the repository checkout. Agents cannot read or write them

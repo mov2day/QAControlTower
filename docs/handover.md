@@ -120,10 +120,10 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
 6. **Inspector gap for drivers.** Tower-driven Codex stages now stream observed command and completed edit
    activity, including Tower executor results (scoping §24). This is not a complete inventory of reads or
    sandbox refusals. Claude Code and manual Codex session activity remain open.
-7. **Phase 7 (optional).** Codex manual-session gates through a hook shim in `.codex/hooks.json`. First probe three questions:
-   - Does `preToolUse` name the subagent?
-   - Does Codex fail closed when a hook crashes or times out?
-   - Does a changed hook need trusting again?
+7. **Phase 7 (optional).** Codex manual-session gates through a hook shim in `.codex/hooks.json`.
+   A controlled macOS probe found the child's Bash PreToolUse event included its agent ID and type,
+   but a crashed or timed-out hook did not prevent the command (§28). Hooks must not be presented as
+   a fail-closed boundary. Changed-hook trust/review remains to be tested in a real front end.
 8. **UI track B2 to B4** (plan §Track B):
    - B2: the home page queues waiting/paused/recovery runs, never-published bindings, skill drift, Codex
      projects untrusted at the last publish check, and untested runtime versions;

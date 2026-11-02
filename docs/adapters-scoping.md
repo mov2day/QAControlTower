@@ -982,3 +982,22 @@ Two runs of the same probe with the Tower's default `gpt-6-luna` completed witho
 making those attempts inconclusive. Tower-driven G2 therefore stays **configured**; manual G2 remains **not
 available** because an individual agent's sandbox setting did not narrow its parent (§25). Both
 probes use the Tower's subscription login and leave its config unchanged.
+
+## 28. Codex manual hook failure and subagent identity probe
+
+On macOS with Codex CLI 0.165.0 and `gpt-5.6-luna`,
+`scripts/spikes/codex-hook-behavior.mjs` ran a generated hook in a throwaway repository. The test
+used `--dangerously-bypass-hook-trust` only for that known hook, with the ordinary workspace
+sandbox and `approval_policy = "never"`; it did not modify the Tower's Codex config or the person's
+Codex home.
+
+The baseline hook saw a Bash call and the marker command ran. When the matching PreToolUse hook
+exited with code 1, the marker command still ran. When the hook timed out at one second, its delayed
+completion marker was absent, but the command's marker was present. Thus both tested failures were
+**fail open**; a manual hook must not be presented as a fail-closed security boundary.
+
+In a separate delegated run, Codex recorded the named child start and the child's Bash PreToolUse
+input included `agent_id` and `agent_type = "probe"`; its session and turn IDs matched the child
+start event. This is positive attribution evidence for that tool path and version, not proof that
+every tool is hooked or every parallel workflow is attributable. Changed-hook trust/review remains
+unverified in a real front end, and manual G3/G5 remain not available.
