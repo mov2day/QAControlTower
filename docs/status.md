@@ -36,8 +36,8 @@ this repository; the live-model scenarios (`pnpm verify:*`) need a configured Op
 
 - Codex manual sessions cannot apply a stricter sandbox per subagent: a macOS probe found the child
   inherited its parent's workspace-write sandbox despite a read-only agent setting. A separate
-  app-server per-turn profile confined a `gpt-5.6-luna` subagent in the tested case, but the
-  two `gpt-6-luna` attempts did not delegate, so Tower-driven G2 remains configured. See
+  app-server per-turn profile confined `gpt-5.6-luna` and `gpt-6-luna` subagents in the tested
+  cases; broader paths and platforms remain unverified, so Tower-driven G2 remains configured. See
   [the probe results](adapters-scoping.md) §§25–27.
 - In the tested Codex CLI, a crashed or timed-out manual PreToolUse hook did not block the command.
   Hooks are not a fail-closed enforcement boundary. See [the hook probe](adapters-scoping.md) §28.

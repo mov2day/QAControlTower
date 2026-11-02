@@ -335,7 +335,7 @@ export const CAPABILITIES: CapabilityEntry[] = [
     'tower',
     'G2',
     'configured',
-    "One thread per stage, each turn under its own agent's profile. An app-server probe with gpt-5.6-luna found the explicit per-turn profile inherited by a subagent; a gpt-6-luna attempt did not delegate, so its result was inconclusive.",
+    "One thread per stage, each turn under its own agent's profile. An app-server probe found the explicit per-turn profile inherited by subagents with gpt-5.6-luna and gpt-6-luna; broader paths and platforms remain unverified.",
     'server/runtime/codex/driver.test.ts, scripts/spikes/codex-turn-profile-subagent.mjs, adapters-scoping.md §27',
     { platforms: ['darwin'] },
   ),

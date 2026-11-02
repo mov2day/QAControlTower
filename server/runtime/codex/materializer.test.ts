@@ -80,7 +80,7 @@ describe('CodexMaterializer', () => {
     await deploy(materializer())
     const config = await text('.codex/config.toml')
     expect(config).toContain('# mine\npersonality = "terse"\n')
-    expect(parseToml(config).data.features).toEqual({ memories: true, multi_agent: false })
+    expect(parseToml(config).data.features).toEqual({ memories: true, multi_agent: true })
     expect(await text('AGENTS.md')).toMatch(/^# Our rules\n\nBe kind\.\n\n<!-- control-tower:begin/)
   })
 

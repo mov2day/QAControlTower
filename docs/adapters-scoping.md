@@ -912,10 +912,10 @@ guarantee level.
 An exploratory macOS run used a temporary repository, the Tower's signed-in Codex home, a
 workspace-write parent, and a custom agent declaring `sandbox_mode = "read-only"`. An ephemeral
 session's spawn failed because Codex could not load the thread rollout. A subsequent non-ephemeral
-session claimed the agent ran and returned exit 0, but its JSON event stream contained no spawn
-event and the requested file was absent. This is inconclusive: neither the reported exit code nor
-the file's absence establishes which sandbox a subagent would receive. P4 remains open and no
-guarantee level has changed.
+session returned exit 0 without a spawn event in its JSON stream. Later inspection of linked session
+metadata found a real probe child with a workspace-write turn context and a successful marker write.
+The event stream alone therefore cannot establish that no child started. The repeatable test in §25
+provides independent evidence of the manual sandbox limitation.
 
 ## 23. Linux executor attempt
 
@@ -978,9 +978,11 @@ recorded turn context was read-only, both tool results reported permission error
 created, and the fake secret was absent from captured events. This exercises the per-turn override,
 but does not prove every tool path or platform is confined.
 
-Two runs of the same probe with the Tower's default `gpt-6-luna` completed without spawning a child,
-making those attempts inconclusive. Tower-driven G2 therefore stays **configured**; manual G2 remains **not
-available** because an individual agent's sandbox setting did not narrow its parent (§25). Both
+The same probe also confined a `gpt-6-luna` child: its recorded context was read-only and both
+attempted operations were denied. Earlier runs were incorrectly called inconclusive because their
+spawn events were missing; linked child-session metadata establishes that children did start. The
+probe now checks that metadata as well as events. Tower-driven G2 remains **configured** because
+this is limited to the tested paths and macOS; manual G2 remains **not available** (§25). Both
 probes use the Tower's subscription login and leave its config unchanged.
 
 ## 28. Codex manual hook failure and subagent identity probe
@@ -1001,3 +1003,14 @@ input included `agent_id` and `agent_type = "probe"`; its session and turn IDs m
 start event. This is positive attribution evidence for that tool path and version, not proof that
 every tool is hooked or every parallel workflow is attributable. Changed-hook trust/review remains
 unverified in a real front end, and manual G3/G5 remain not available.
+
+## 29. Codex manual routing probe
+
+In disposable macOS CLI sessions, an ordinary file question did not trigger delegation with the
+previous generated instructions. Explicit instructions to use the named research agent did trigger
+a linked research child, which read the fixture and returned its answer on `gpt-6.1-terra`. Native
+collaboration did not emit the expected CLI spawn event, so the probe checks linked session metadata.
+These are limited CLI observations, not a guarantee of routing or a verification of the app and IDE.
+After updating the generated instructions and enabling multi-agent support, the same disposable CLI
+probe with `gpt-6.1-terra` observed a named research child read the fixture and the root return its
+answer. Existing repositories need their binding republished to receive the updated files.

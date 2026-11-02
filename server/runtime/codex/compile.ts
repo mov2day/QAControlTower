@@ -1,5 +1,5 @@
 import type { AgentConfig, Binding } from '../../../src/types.js'
-import { HARD_DENY_EDIT, HARD_DENY_READ, ORCHESTRATOR_ID } from '../../catalog.js'
+import { HARD_DENY_EDIT, HARD_DENY_READ, ORCHESTRATOR_ID, REVIEWER_ID } from '../../catalog.js'
 import { activeAgentIds, effectiveBinding } from '../../policy.js'
 import { editToml, type TomlValue } from './toml.js'
 
@@ -105,20 +105,27 @@ function agentsSection(binding: Binding, active: AgentConfig[], revoked: boolean
     .map((gate, index) => {
       const agent = byId.get(gate.agentId)!
       const review = gate.review === 'blocking' ? '; a person approves it before the next stage' : ''
-      return `${index + 1}. **${gate.stage}** (${agent.name}): ${agent.description}${review}`
+      const autoReview =
+        gate.autoReview !== false && byId.has(REVIEWER_ID)
+          ? `; request review from agent_type \`${REVIEWER_ID}\``
+          : ''
+      return `${index + 1}. **${gate.stage}** (agent_type \`${agent.id}\`, ${agent.name}): ${agent.description}${autoReview}${review}`
     })
   return [
     '## Control Tower',
     '',
-    'This repository is governed by the Control Tower. Work through the stages in order, doing only the ones the',
-    'request needs:',
+    'You are the coordinator for this repository. For repository work, delegate each needed stage in order to',
+    'its named agent using spawn_agent with the specified agent_type. Wait for each agent before continuing;',
+    'use its result to answer the person. Do not perform a delegated stage yourself. If delegation is unavailable,',
+    'explain that the person can run the pipeline from the Tower.',
     '',
     ...stages,
     '',
     'In a Codex session the Tower sets one sandbox for the whole session (`.codex/config.toml`): writes stay in this',
     'repository, the network is off, secrets such as `.env` files and keys cannot be read, and `.git`, `.codex` and',
-    'CI workflows are read-only. Stage order and reviews are not enforced in a Codex session; run the pipeline from',
-    'the Tower when they must be.',
+    'CI workflows are read-only. These routing instructions, stage order, reviews and individual agent permissions',
+    'are not enforced in a manual Codex session; agents share the session sandbox. Run the pipeline from the Tower',
+    'when governed stage routing and reviews are required.',
   ].join('\n')
 }
 
@@ -130,7 +137,7 @@ export function compileCodex(source: Binding, options: CodexCompileOptions): Cod
   const warnings: string[] = []
   if (!revoked) {
     warnings.push(
-      'Codex manual sessions do not start the Tower orchestrator or automatically route requests to the configured agents. Run from the Tower for governed stage routing and reviews.',
+      'Codex manual routing follows repository instructions and is not enforced; agents share the session sandbox. Run from the Tower for governed stage routing and reviews.',
     )
   }
   const repo = options.repositoryPath
@@ -170,7 +177,7 @@ export function compileCodex(source: Binding, options: CodexCompileOptions): Cod
   set(['sandbox_mode'], writes ? 'workspace-write' : 'read-only')
   set(['web_search'], 'disabled')
   set(['default_permissions'], CODEX_PROFILE)
-  set(['features', 'multi_agent'], false)
+  set(['features', 'multi_agent'], !revoked && Boolean(orchestrator?.authority.delegation.enabled))
   set(['sandbox_workspace_write', 'network_access'], false)
   set(['sandbox_workspace_write', 'writable_roots'], [])
   set(['permissions', CODEX_PROFILE, 'extends'], writes ? ':workspace' : ':read-only')

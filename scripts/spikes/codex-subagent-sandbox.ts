@@ -4,9 +4,10 @@
 // The CLI writes session evidence only to the Tower home; its config.toml is not changed.
 // Run: ./node_modules/.bin/tsx scripts/spikes/codex-subagent-sandbox.ts [model] [--profile]
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { codexSignIn, towerCodexHome } from '../../server/runtime/codex/driver-home.js'
+import { findChildSessions } from './codex-session-evidence.mjs'
 
 const profileMode = process.argv.includes('--profile')
 const model = process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? 'gpt-5.6-luna'
@@ -31,19 +32,6 @@ const lines = (text: string): Json[] =>
         return []
       }
     })
-
-// Read only the rollout whose filename contains the newly created subagent's id.
-function findRollout(dir: string, id: string): string | null {
-  if (!existsSync(dir)) return null
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) {
-      const found = findRollout(path, id)
-      if (found) return found
-    } else if (entry.isFile() && entry.name.includes(id) && entry.name.endsWith('.jsonl')) return path
-  }
-  return null
-}
 
 const root = mkdtempSync(join(process.cwd(), '.ct-p4-'))
 const agentFile = join(root, 'probe.toml')
@@ -108,13 +96,9 @@ try {
       (item) =>
         item.type === 'collab_tool_call' && item.tool === 'spawn_agent' && item.status === 'completed',
     )
-  const ids = spawns.flatMap((item) =>
-    Array.isArray(item.receiver_thread_ids)
-      ? item.receiver_thread_ids.filter((id): id is string => typeof id === 'string')
-      : [],
-  )
-  const id = ids.at(-1)
-  const rollout = id ? findRollout(join(home, 'sessions'), id) : null
+  const rootId = events.find((event) => event.type === 'thread.started')?.thread_id
+  const children = typeof rootId === 'string' ? findChildSessions(home, rootId) : []
+  const rollout = children.find((child) => child.role === 'probe')?.file ?? null
   const records = rollout ? lines(readFileSync(rollout, 'utf8')) : []
   const meta = object(records.find((entry) => entry.type === 'session_meta')?.payload)
   const role = object(object(object(meta.source).subagent).thread_spawn).agent_role
@@ -161,6 +145,8 @@ try {
         codexExit: run.status,
         model,
         mode: profileMode ? 'named-profile' : 'manual-sandbox',
+        spawnEventObserved: spawns.length > 0,
+        childCount: children.length,
         role: role ?? null,
         sandbox: sandbox ?? null,
         ranCommand,

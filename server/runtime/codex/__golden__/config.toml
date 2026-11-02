@@ -7,7 +7,7 @@ web_search = "disabled"
 default_permissions = "control_tower"
 
 [features]
-multi_agent = false
+multi_agent = true
 
 [sandbox_workspace_write]
 network_access = false

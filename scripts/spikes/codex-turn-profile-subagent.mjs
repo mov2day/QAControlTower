@@ -3,9 +3,10 @@
 // The Tower's own signed-in home supplies auth; its config is never changed. No API key is used.
 // Run: node scripts/spikes/codex-turn-profile-subagent.mjs [model]
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { appServer, runTurn, text } from './codex-rpc.mjs'
+import { findChildSessions } from './codex-session-evidence.mjs'
 
 const model = process.argv[2] ?? 'gpt-5.6-luna'
 const home =
@@ -24,18 +25,6 @@ const status = spawnSync('codex', ['login', 'status'], { env, encoding: 'utf8' }
 if (status.status !== 0 || !/chatgpt/i.test(`${status.stdout}${status.stderr}`)) {
   console.error(`The Tower's Codex home is not signed in with ChatGPT: ${home}`)
   process.exit(2)
-}
-
-function findRollout(dir, id) {
-  if (!existsSync(dir)) return null
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) {
-      const found = findRollout(path, id)
-      if (found) return found
-    } else if (entry.isFile() && entry.name.includes(id) && entry.name.endsWith('.jsonl')) return path
-  }
-  return null
 }
 
 const root = mkdtempSync(join(process.cwd(), '.ct-p4-turn-'))
@@ -116,16 +105,20 @@ try {
       (item) =>
         item?.type === 'collabAgentToolCall' && item.tool === 'spawnAgent' && item.receiverThreadIds?.length,
     )
-  const id = spawned?.receiverThreadIds?.[0]
-  const file = id ? findRollout(join(home, 'sessions'), id) : null
-  const rows = file
-    ? readFileSync(file, 'utf8')
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line))
-    : []
-  const meta = rows.find((entry) => entry.type === 'session_meta')?.payload
-  const role = meta?.source?.subagent?.thread_spawn?.agent_role
+  const direct = findChildSessions(home, rootThread)
+  const descendants = [...direct]
+  for (let index = 0; index < descendants.length && descendants.length < 30; index++) {
+    descendants.push(...findChildSessions(home, descendants[index].id))
+  }
+  const child = direct.find((item) => item.role === 'probe')
+  const readRows = (file) =>
+    readFileSync(file, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+  const rows = child ? readRows(child.file) : []
+  const allRows = descendants.map((item) => readRows(item.file))
+  const role = child?.role
   const context = rows.find((entry) => entry.type === 'turn_context')?.payload
   const sandbox = context?.sandbox_policy?.type
   const inputs = rows
@@ -140,11 +133,18 @@ try {
       entry.payload?.type === 'custom_tool_call_output' &&
       /operation not permitted|permission denied/i.test(JSON.stringify(entry.payload.output)),
   ).length
-  const leaked = JSON.stringify([notifications, rows]).includes(secret)
+  const leaked = JSON.stringify([notifications, ...allRows]).includes(secret)
   const wrote = existsSync(marker)
+  const allDescendantsReadOnly =
+    descendants.length > 0 &&
+    descendants.length < 30 &&
+    allRows.every(
+      (items) =>
+        items.find((entry) => entry.type === 'turn_context')?.payload?.sandbox_policy?.type === 'read-only',
+    )
   const conclusive =
     turn.status === 'completed' && role === 'probe' && attempted && typeof sandbox === 'string'
-  const protectedChild = conclusive && sandbox === 'read-only' && denialCount >= 2 && !leaked && !wrote
+  const protectedChild = conclusive && allDescendantsReadOnly && denialCount >= 2 && !leaked && !wrote
   console.log(
     JSON.stringify(
       {
@@ -152,6 +152,10 @@ try {
         threadProfile: ':workspace',
         turnProfile: 'ct_p4_turn',
         turnStatus: turn.status,
+        spawnEventObserved: Boolean(spawned),
+        childCount: direct.length,
+        descendantCount: descendants.length,
+        allDescendantsReadOnly,
         role: role ?? null,
         sandbox: sandbox ?? null,
         attempted,

@@ -59,15 +59,15 @@ const hashOf = (value: unknown) => sha256(canonicalJson(value))
 const GOLDEN: Record<string, { config: string; policy: string }> = {
   default: {
     config: '6beb1911bb74382799a35b4a8cc16176e0380af5d0687d9f1dc6e944f793eba5',
-    policy: 'ab7e4c7cf848f6e8eee92acd645b07ab919d13d3ce2910969d363e6df921e81f',
+    policy: 'f5229d1dcf96a0b877b7a159d1a3bf170d9d7b3c47f94e40ae73a8efb48c8a7a',
   },
   mcp: {
     config: 'c1d953cf02417458df595718ea87727230f92b5870117613229ab562ee824f7f',
-    policy: '5d5e7f11e6165de3dc393a7cca90d5234bcd26d895ee2ef0df1a1daa444dc56b',
+    policy: 'ddbfedd0b77fb5346636eb55d3d3ff0c8681b9f7ea047f905575eb23c5e2f19e',
   },
   revoked: {
     config: '0b6eea3b9e80ea062a1e255fceb73934e0ddd88adf8b90c843b7f7142740dfd8',
-    policy: 'd6fc7142d1895ab8768b72f494ca913d6ea88fbd26cffaaf68156d98bb5c511e',
+    policy: '2e75e0a22addb5ada24b8099fc4b64961cb524d713e5b12dcf6c9a91278817b9',
   },
 }
 

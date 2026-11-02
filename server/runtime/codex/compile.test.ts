@@ -54,7 +54,7 @@ describe('compileCodex', () => {
       sandbox_mode: 'workspace-write',
       web_search: 'disabled',
       default_permissions: CODEX_PROFILE,
-      features: { multi_agent: false },
+      features: { multi_agent: true },
       sandbox_workspace_write: { network_access: false, writable_roots: [] },
     })
     expect(getPath(data, ['permissions', CODEX_PROFILE, 'extends'])).toBe(':workspace')
@@ -126,9 +126,20 @@ describe('compileCodex', () => {
     }
   })
 
+  it('routes enabled stages to their named agents and leaves revoked bindings without delegation', () => {
+    const source = binding()
+    source.pipeline[1].enabled = false
+    const { compiled } = configOf(source)
+    expect(compiled.agentsMd).toContain('spawn_agent')
+    expect(compiled.agentsMd).toContain('agent_type `research`')
+    expect(compiled.agentsMd).not.toContain('agent_type `planner`')
+    expect(compiled.agentsMd).toContain('not enforced')
+    expect(getPath(configOf(binding({ status: 'revoked' })).data, ['features', 'multi_agent'])).toBe(false)
+  })
+
   it('warns that a manual Codex session does not provide Tower orchestration', () => {
     const { compiled } = configOf(binding())
-    expect(compiled.warnings.join(' ')).toContain('do not start the Tower orchestrator')
+    expect(compiled.warnings.join(' ')).toContain('not enforced')
     expect(compiled.warnings.join(' ')).toContain('Run from the Tower')
   })
 })
