@@ -20,6 +20,7 @@ import {
   type TowerState,
 } from '../src/types.js'
 import { appendAudit, verifyAuditChain } from './audit.js'
+import { runtimePublishAudit } from './runtime/audit.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE, migrateBinding } from './catalog.js'
 import { COMPILER_VERSION, policyFileStatus } from './policy.js'
 import {
@@ -363,6 +364,13 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
   const saved = await store.update((state) => {
     const target = state.bindings.find((entry) => entry.id === binding.id)
     if (!target) throw new Error('Binding not found.')
+    const runtimeEvents = runtimePublishAudit(
+      target,
+      deployment.verification.launch,
+      launch,
+      actor,
+      next.policyVersion,
+    )
     target.policyVersion = next.policyVersion
     target.status = 'published'
     target.publishedAt = new Date().toISOString()
@@ -382,6 +390,7 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
       policyVersion: next.policyVersion,
       ruleId: null,
     })
+    for (const event of runtimeEvents) appendAudit(state, event)
     return target
   })
   // Pick up the new config on the next run.

@@ -16,6 +16,8 @@ const KINDS: AuditKind[] = [
   'scope',
   'usage',
   'budget',
+  'runtime-version',
+  'trust-change',
 ]
 const PARAMS = ['actor', 'bindingId', 'runId', 'kind', 'ruleId', 'from', 'to', 'text'] as const
 

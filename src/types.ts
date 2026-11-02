@@ -788,6 +788,10 @@ export type AuditKind =
   | 'usage'
   /** A run budget warning or stop. */
   | 'budget'
+  /** A runtime version prevents Tower-driven runs. */
+  | 'runtime-version'
+  /** A project trust observation changed between comparable readbacks. */
+  | 'trust-change'
 
 export interface AuditEvent {
   id: string

@@ -27,6 +27,22 @@ const entry = (title: string, extra: Partial<Parameters<typeof appendAudit>[1]> 
 })
 
 describe('durable audit', () => {
+  it('retains, filters and verifies runtime audit events', async () => {
+    const store = new SqliteTowerStore(':memory:', seed)
+    await store.load()
+    await store.update((state) => {
+      appendAudit(state, entry('runtime blocked', { kind: 'runtime-version', bindingId: 'b1' }))
+      appendAudit(state, entry('trust changed', { kind: 'trust-change', bindingId: 'b1' }))
+    })
+    const repo = new AuditRepository(store.database)
+    expect(repo.query({ kind: 'runtime-version' }).events.map((event) => event.title)).toEqual([
+      'runtime blocked',
+    ])
+    expect(repo.query({ kind: 'trust-change' }).events.map((event) => event.title)).toEqual(['trust changed'])
+    expect(repo.verify()).toMatchObject({ ok: true, checked: 2 })
+    store.close()
+  })
+
   it('keeps more than the in-memory window and still verifies after a restart', async () => {
     const file = await tempDb()
     const first = new SqliteTowerStore(file, seed)

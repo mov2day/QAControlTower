@@ -116,7 +116,9 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
    - Codex command events now record their exit-code source and whether the runtime sandbox or Tower
      executor confined them. Older events and other event types say when this information was not reported;
      complete attribution for the other runtimes and remaining event types is still open.
-   - Show usage per runtime for manual sessions on the dashboard, and add new audit kinds (A9).
+   - Show usage per runtime for manual sessions on the dashboard, and audit model mismatches (A9).
+     Publish-time version refusals and comparable Codex trust changes now have searchable audit kinds;
+     trust observations describe the Tower's Codex home, not the person's separate sessions.
 6. **Inspector gap for drivers.** Tower-driven Codex stages now stream observed command and completed edit
    activity, including Tower executor results (scoping §24). This is not a complete inventory of reads or
    sandbox refusals. Claude Code and manual Codex session activity remain open.

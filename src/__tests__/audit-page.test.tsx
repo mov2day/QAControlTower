@@ -109,6 +109,18 @@ describe('Audit page', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('kind=deny')
   })
 
+  it('can filter runtime version and trust change events', async () => {
+    const user = userEvent.setup()
+    open()
+    await screen.findByText('Event 4')
+    await user.selectOptions(screen.getByLabelText('Action'), 'runtime-version')
+    await waitFor(() =>
+      expect(requests.some((request) => request.includes('kind=runtime-version'))).toBe(true),
+    )
+    await user.selectOptions(screen.getByLabelText('Action'), 'trust-change')
+    await waitFor(() => expect(requests.some((request) => request.includes('kind=trust-change'))).toBe(true))
+  })
+
   it('opens from a shared address with its filters already applied', async () => {
     open('/audit?ruleId=PATH-DENIED&runId=run_1')
     await screen.findByText('Event 4')

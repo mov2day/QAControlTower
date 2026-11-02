@@ -12,6 +12,8 @@ const KIND_LABEL: Record<string, string> = {
   deploy: 'Published',
   error: 'Error',
   budget: 'Budget',
+  'runtime-version': 'Runtime version',
+  'trust-change': 'Trust changed',
 }
 
 /** The latest audit events, in a drawer the person opens beside whatever they are working on. */
@@ -38,7 +40,11 @@ export function AuditFeed({
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose, focusOnOpen])
   const shown = audit.filter(
-    (entry) => !onlyImportant || ['deny', 'alert', 'revocation', 'review', 'error'].includes(entry.kind),
+    (entry) =>
+      !onlyImportant ||
+      ['deny', 'alert', 'revocation', 'review', 'error', 'runtime-version', 'trust-change'].includes(
+        entry.kind,
+      ),
   )
 
   return (
