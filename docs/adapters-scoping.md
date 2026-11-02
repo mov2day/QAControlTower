@@ -940,6 +940,12 @@ Codex command records and their Inspector events also distinguish a runtime-repo
 Tower executor result and identify the corresponding command sandbox. Missing or older provenance is
 shown as not reported. This does not attribute enforcement for other tool calls or other runtimes.
 
+The repeatable `scripts/spikes/codex-command-events.mjs` app-server probe used `gpt-6-luna` and a
+disposable read-only fixture. Codex reported one command start and one completion with the same item ID;
+the completion reported exit 0 and the fixture content. This verifies that pairing for one live read,
+not all commands or refusals. The Tower's correlated command and refusal handling is covered separately
+by scripted driver and trace-storage tests.
+
 ## 25. Codex manual-session subagent sandbox (P4)
 
 On macOS with Codex CLI 0.165.0 and `gpt-5.6-luna`, the repeatable

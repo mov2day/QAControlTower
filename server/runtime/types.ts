@@ -32,7 +32,7 @@ export interface PromptRequest {
 export interface RuntimeToolEvent {
   tool: string
   target: string
-  status: 'started' | 'completed' | 'failed'
+  status: 'started' | 'completed' | 'failed' | 'denied'
   /** Correlates a runtime-reported start and completion. */
   callId?: string
   exitCode?: number | null

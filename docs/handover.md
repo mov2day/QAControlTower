@@ -128,8 +128,10 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
      Publish-time version refusals and comparable Codex trust changes now have searchable audit kinds;
      trust observations describe the Tower's Codex home, not the person's separate sessions.
 6. **Inspector gap for drivers.** Tower-driven Codex stages stream observed commands, completed edits,
-   and MCP tool starts and outcomes, including Tower executor results (scoping §24). MCP event handling
-   is verified with a scripted app-server; live coverage remains open. These are observations, not a complete
+   and MCP tool starts and outcomes, including Tower executor results (scoping §24). Shell starts are linked
+   to their observed completion or refusal. MCP event handling is verified with a scripted app-server; the
+   Tower-driven Codex home does not connect external MCP servers, so live MCP coverage remains open.
+   These are observations, not a complete
    inventory of reads, policy decisions, or sandbox refusals. Claude Code and manual Codex session activity
    remain open.
 7. **Phase 7 (optional).** Codex manual-session gates through a hook shim in `.codex/hooks.json`.

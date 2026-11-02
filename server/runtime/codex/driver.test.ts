@@ -81,7 +81,7 @@ function scriptedServer() {
     reply: 'finished',
     failure: null as string | null,
     pending: {} as Left,
-    shell: [] as { command: string; exit: number }[],
+    shell: [] as { command: string; exit: number | null; status?: 'completed' | 'failed' | 'declined' }[],
     mcp: [] as { server: string; tool: string; status: 'completed' | 'failed' }[],
     approvals: [] as { method: string; decision: unknown }[],
   }
@@ -159,14 +159,20 @@ function scriptedServer() {
         }
       }
       for (const command of state.shell) {
+        const id = `sh_${++n}`
+        server.notify('item/started', {
+          threadId,
+          turnId,
+          item: { type: 'commandExecution', id, command: command.command, status: 'inProgress' },
+        })
         server.notify('item/completed', {
           threadId,
           turnId,
           item: {
             type: 'commandExecution',
-            id: `sh_${++n}`,
+            id,
             command: command.command,
-            status: 'completed',
+            status: command.status ?? 'completed',
             exitCode: command.exit,
             aggregatedOutput: '',
           },
@@ -263,6 +269,25 @@ function harness(signIn: (home: string) => CodexSignIn = signedIn) {
 runDriverContract('CodexDriver', () => harness().contract)
 
 describe('CodexDriver', () => {
+  it('correlates shell start with completion or refusal without claiming a declined command ran', async () => {
+    const { driver, state } = harness()
+    state.shell = [
+      { command: 'cat README.md', exit: 0 },
+      { command: 'curl example.com', exit: null, status: 'declined' },
+    ]
+    const session = await driver.createSession('/repo', 'Research')
+    const onToolEvent = vi.fn()
+    await driver.prompt('/repo', session.id, { agent: 'research', text: 'go', onToolEvent })
+    const events = onToolEvent.mock.calls.map(([event]) => event)
+    expect(events.map((event) => event.status)).toEqual(['started', 'completed', 'started', 'denied'])
+    expect(events[0].callId).toBe(events[1].callId)
+    expect(events[2].callId).toBe(events[3].callId)
+    expect(events[3]).toMatchObject({ exitCode: null, exitSource: 'unknown', enforcement: 'unknown' })
+    expect((await driver.collect('/repo', session.id)).commands.map((command) => command.command)).toEqual([
+      'cat README.md',
+    ])
+  })
+
   it('reports MCP starts and outcomes without capturing arguments or implying a policy decision', async () => {
     const { driver, state } = harness()
     state.mcp = [

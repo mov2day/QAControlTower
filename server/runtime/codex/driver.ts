@@ -424,7 +424,12 @@ export class CodexDriver implements RuntimeDriver {
         const { item, threadId } = params as ItemStartedNotification
         const session = this.byThread.get(threadId)
         if (session && item.type === 'commandExecution') {
-          session.onToolEvent?.({ tool: 'bash', target: item.command, status: 'started' })
+          session.onToolEvent?.({
+            tool: 'bash',
+            target: item.command,
+            status: 'started',
+            callId: observedCallId(threadId, item.id),
+          })
         }
         if (session && item.type === 'mcpToolCall') {
           session.onToolEvent?.({
@@ -456,14 +461,20 @@ export class CodexDriver implements RuntimeDriver {
             enforcement: 'unknown',
           })
         }
-        if (item.type === 'commandExecution' && item.status !== 'declined') {
+        if (item.type === 'commandExecution' && item.status !== 'inProgress') {
           session.onToolEvent?.({
             tool: 'bash',
             target: item.command,
-            status: item.status === 'completed' && item.exitCode === 0 ? 'completed' : 'failed',
+            status:
+              item.status === 'declined'
+                ? 'denied'
+                : item.status === 'completed' && item.exitCode === 0
+                  ? 'completed'
+                  : 'failed',
+            callId: observedCallId(threadId, item.id),
             exitCode: item.exitCode,
             exitSource: item.exitCode === null ? 'unknown' : 'runtime',
-            enforcement: 'runtime-sandbox',
+            enforcement: item.status === 'declined' ? 'unknown' : 'runtime-sandbox',
           })
         }
         if (item.type === 'fileChange' && item.status === 'completed') {
