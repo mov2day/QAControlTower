@@ -1,17 +1,16 @@
 /*
- * Design tokens. Light is the default; dark follows the system. Colour carries meaning only:
- * green = enforced and healthy, amber = needs a person, red = blocked or revoked.
+ * Design tokens. Light is the default; dark follows the system. Statuses use labels as well as colour.
  */
 :root {
-  --bg: #eef1f0;
+  --bg: #f4f7f3;
   --panel: #ffffff;
-  --panel-2: #f5f7f6;
-  --line: #d3dad8;
-  --line-strong: #aeb9b6;
-  --text: #16222b;
-  --muted: #566870;
-  --accent: #0b5fa5;
-  --ink: #16222b;
+  --panel-2: #f5f8f4;
+  --line: #d3dfd4;
+  --line-strong: #a0b4a5;
+  --text: #1b3028;
+  --muted: #52665c;
+  --accent: #17684d;
+  --ink: #17684d;
   --on-ink: #ffffff;
   --ok: #1b7f55;
   --warn: #9a5b00;
@@ -21,7 +20,7 @@
   --bad-wash: rgba(179, 38, 30, 0.08);
   --bad-ink: #8c1d18;
   --warn-ink: #6e4200;
-  --code-bg: #f1f4f3;
+  --code-bg: #eff5ef;
   --radius: 8px;
   --type-small: 12px;
   --type-body: 14.5px;
@@ -36,16 +35,16 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0e1417;
-    --panel: #151d21;
-    --panel-2: #1b252a;
-    --line: #2a373d;
-    --line-strong: #44565d;
-    --text: #e3ebea;
-    --muted: #93a4a9;
-    --accent: #6fb1e8;
-    --ink: #e3ebea;
-    --on-ink: #0e1417;
+    --bg: #101813;
+    --panel: #17211b;
+    --panel-2: #1d2921;
+    --line: #314237;
+    --line-strong: #536b5a;
+    --text: #e5eee6;
+    --muted: #a6b8a9;
+    --accent: #8ad6ae;
+    --ink: #8ad6ae;
+    --on-ink: #102018;
     --ok: #4cc38a;
     --warn: #e0a94b;
     --bad: #f0746b;
@@ -54,7 +53,7 @@
     --bad-wash: rgba(240, 116, 107, 0.12);
     --bad-ink: #ffb4ad;
     --warn-ink: #f2c977;
-    --code-bg: #101719;
+    --code-bg: #111b15;
     color-scheme: dark;
   }
 }
@@ -69,6 +68,10 @@ body {
   color: var(--text);
   font: var(--type-body)/1.55 var(--sans);
   -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--accent);
 }
 
 code,
