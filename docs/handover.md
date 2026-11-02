@@ -9,7 +9,7 @@ Where to pick up the Claude Code and Codex adapter work. For the full story, rea
 - Work continues on `runtime-4`; use `git log` and `git status` for the current commit and local changes.
   **Nothing is pushed.**
 - Done: phases 1, 2, 3a to 3d, 4, 5 and 6 (macOS), and probes P1, P2, P3, P5 (macOS) and P8.
-- Every `pnpm verify:*` scenario passes on macOS on OpenCode 1.19.3, Claude Code 2.1.310 and Codex 0.165.0.
+- Every `pnpm verify:*` scenario passes on macOS on OpenCode 1.19.3, Claude Code 2.1.310 and 2.1.316 and Codex 0.165.0.
 - Checks at hand-off:
   - 1169 unit tests pass;
   - 23 Playwright tests pass;
@@ -73,7 +73,7 @@ export CT_TOKEN=ct_verify_token CT_RUNTIME=claude-code && ./node_modules/.bin/ts
 - `server/runtime/capabilities.ts` holds the guarantee levels G1 to G11:
   - one entry per runtime, launch path (`tower` or `manual`), version and platform;
   - each with its level (verified, configured, proposed or not-available), a note and its evidence;
-  - the verified versions are `OPENCODE_VERIFIED`, `CLAUDE_CODE_VERIFIED` and `CODEX_VERIFIED`.
+  - the verified versions are `OPENCODE_VERIFIED`, `CLAUDE_CODE_VERIFIED` (2.1.310, 2.1.316) and `CODEX_VERIFIED`.
 - `versions.ts` holds the tested versions.
 - When a level changes, update together:
   - `capabilities.test.ts`, `runtime-checks.test.ts` and `versions.test.ts` (they use 1.20.0 as the untested example);

@@ -43,7 +43,7 @@ export interface CapabilityEntry {
 
 const OPENCODE_VERIFIED = ['1.18.23', '1.19.3']
 const CODEX_VERIFIED = ['0.165.0']
-const CLAUDE_CODE_VERIFIED = ['2.1.310']
+const CLAUDE_CODE_VERIFIED = ['2.1.310', '2.1.316']
 const entry = (
   runtime: DescribedRuntime,
   path: LaunchPath,

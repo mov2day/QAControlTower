@@ -1075,3 +1075,19 @@ scenario on a throwaway Tower): the run passed. Implement streamed paired start 
 the observed model. 28 events, 0 incomplete calls. As predicted above, the refused edit shows twice (a failed call
 and a denial). The installed `claude` on this machine is 2.1.316, which the Tower refuses as untested, so the run used
 the locally installed 2.1.310 binary through a PATH shim.
+
+## 31. Claude Code 2.1.316 verified
+
+On 2 November 2026 the installed Claude Code (2.1.316, the person's `claude.ai` login, macOS) was added to the tested
+and verified versions after these runs on a throwaway Tower with `claude-haiku-5-5` (reviewer `claude-sonnet-5-5`):
+
+| Scenario                              | 2.1.316                                                                      |
+| ------------------------------------- | ---------------------------------------------------------------------------- |
+| deploy, repo, run, gate, review       | Pass                                                                         |
+| autoreview, repair                    | Pass                                                                         |
+| inspector                             | Ran; the tool events of §30 were seen live on 2.1.310                        |
+| `live.test.ts`, `manual-live.test.ts` | Pass (`CT_LIVE_CLAUDE=1`): Tower-driven stages and a session a person starts |
+
+`web` and `mcp` were not run: they exercise OpenCode's web reader and binding MCP servers, which Tower-driven Claude
+Code does not connect (§17). 2.1.310 stays verified. Levels are unchanged apart from the version list; Linux and the
+person's other front ends are untested.
