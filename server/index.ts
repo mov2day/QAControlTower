@@ -210,7 +210,7 @@ const runtimes = createRuntimes([
   }),
   createCodexAdapter(),
 ])
-const orchestrator = new Orchestrator(store, runtimes, inspector)
+const orchestrator = new Orchestrator(store, runtimes, inspector, inspector?.memory ?? null)
 
 const readRaw = (req: IncomingMessage, limit = 5_000_000) =>
   new Promise<string>((resolve, reject) => {
@@ -1056,6 +1056,50 @@ const server = createServer(async (req, res) => {
         (entry) => entry.agentId === history[2],
       )
       return send(res, 200, versions)
+    }
+
+    const memoryNeedsSqlite = 'Repo memory needs the SQLite store; run `pnpm migrate:sqlite`.'
+    const memoryList = route('GET', /^\/api\/bindings\/([^/]+)\/memory$/, url, method)
+    if (memoryList) {
+      if (!inspector) return send(res, 503, { error: memoryNeedsSqlite })
+      return send(res, 200, {
+        entries: inspector.memory.list(memoryList[1]),
+        counts: inspector.memory.counts(memoryList[1]),
+      })
+    }
+
+    const memoryDecide = route('POST', /^\/api\/bindings\/([^/]+)\/memory\/([^/]+)\/(approve|reject)$/, url, method)
+    if (memoryDecide) {
+      if (!inspector) return send(res, 503, { error: memoryNeedsSqlite })
+      const entry = inspector.memory.decide(
+        memoryDecide[1],
+        memoryDecide[2],
+        memoryDecide[3] === 'approve' ? 'approved' : 'rejected',
+        actor,
+      )
+      if (!entry) return send(res, 404, { error: 'Memory entry not found.' })
+      await store.update((state) => {
+        appendAudit(state, {
+          actor,
+          kind: 'approval',
+          title: `Repo memory ${entry.status}`,
+          detail: `${entry.kind}: ${entry.content.slice(0, 120)}`,
+          bindingId: entry.bindingId,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: null,
+        })
+      })
+      return send(res, 200, entry)
+    }
+
+    const memoryDelete = route('DELETE', /^\/api\/bindings\/([^/]+)\/memory\/([^/]+)$/, url, method)
+    if (memoryDelete) {
+      if (!inspector) return send(res, 503, { error: memoryNeedsSqlite })
+      return inspector.memory.remove(memoryDelete[1], memoryDelete[2])
+        ? send(res, 200, { ok: true })
+        : send(res, 404, { error: 'Memory entry not found.' })
     }
 
     const approve = route('POST', /^\/api\/bindings\/([^/]+)\/instructions\/([^/]+)\/approve$/, url, method)

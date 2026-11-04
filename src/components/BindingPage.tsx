@@ -17,6 +17,7 @@ import { AgentEditor, type AgentSection } from './AgentEditor'
 import { EffectiveConfiguration } from './runtime/EffectiveConfiguration'
 import { PublishDialog } from './runtime/PublishDialog'
 import { RuntimeTab } from './runtime/RuntimeTab'
+import { MemoryPanel } from './MemoryPanel'
 import { McpAccessPanel } from './McpAccessPanel'
 import { RunTimeline } from './RunTimeline'
 import { StatusStrip } from './StatusStrip'
@@ -343,6 +344,7 @@ export function BindingPage({
             <BaselinePanel binding={binding} patch={patch} />
             <ReviewPolicyPanel reviewPolicy={reviewPolicy} patch={patch} />
             <OfflinePanel binding={binding} status={policy} patch={patch} />
+            <MemoryPanel bindingId={binding.id} guard={guard} />
           </>
         )}
         {tab === 'skills' && (

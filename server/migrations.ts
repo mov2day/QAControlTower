@@ -273,3 +273,26 @@ MIGRATIONS.push({
     db.exec('CREATE INDEX IF NOT EXISTS trace_received ON trace_events(received_at)')
   },
 })
+
+MIGRATIONS.push({
+  version: 7,
+  name: 'repo-memory',
+  up(db) {
+    // Owner-approved, per-binding hints. Own table so it outlives the windowed state; only `approved` rows reach a prompt.
+    db.exec(`CREATE TABLE IF NOT EXISTS repo_memory (
+      id TEXT PRIMARY KEY,
+      binding_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      content TEXT NOT NULL,
+      content_key TEXT NOT NULL,
+      source_run_id TEXT,
+      evidence_ref TEXT,
+      status TEXT NOT NULL,
+      decided_by TEXT,
+      created_at TEXT NOT NULL,
+      expires_at TEXT,
+      UNIQUE (binding_id, content_key)
+    )`)
+    db.exec('CREATE INDEX IF NOT EXISTS memory_binding ON repo_memory(binding_id, status)')
+  },
+})

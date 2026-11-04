@@ -237,8 +237,11 @@ export function composeStageContext(
   stage: Stage,
   maxRepairs: number,
   maxChars = DEFAULT_CONTEXT_CHARS,
+  /** Owner-approved repo memory text; optional, clipped before anything core is touched. */
+  memoryText: string | null = null,
 ): { prompt: string; stats: ContextStats } {
   const sections: Section[] = [{ name: 'task', text: `# Task\n\n${clipText(run.task, 8_000)}`, core: true }]
+  if (memoryText) sections.push({ name: 'repo memory', text: memoryText, cap: 3_000 })
   for (const input of CONTEXT_INPUTS[stage]) {
     const previous = run.stages.find((entry) => entry.stage === input.stage)
     if (!previous?.output) continue

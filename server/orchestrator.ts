@@ -1,3 +1,4 @@
+import { deriveProposals, memorySection as memorySectionOf, type RepoMemory } from './repo-memory.js'
 import { randomUUID } from 'node:crypto'
 import type {
   AuditKind,
@@ -81,6 +82,7 @@ export class Orchestrator {
   /** Lets the in-repo plugin resolve which governed agent owns a live session. */
   private readonly sessions: SessionRegistry
   private readonly inspector: { links: SessionLinks; trace: TraceRepository } | null
+  private readonly memory: RepoMemory | null
   private readonly cancelled = new Set<string>()
 
   private readonly stageReviewer: StageReviewer
@@ -89,8 +91,10 @@ export class Orchestrator {
     private readonly store: StateStore<TowerState>,
     private readonly runtimes: Runtimes,
     inspector: { links: SessionLinks; trace: TraceRepository } | null = null,
+    memory: RepoMemory | null = null,
   ) {
     this.inspector = inspector
+    this.memory = memory
     this.sessions = new SessionRegistry(inspector?.links ?? null, (sessionId, owner) => {
       if (!inspector || !owner.bindingId) return
       try {
@@ -737,12 +741,21 @@ export class Orchestrator {
 
       let output = ''
       let observedModel: string | null = null
+      const memorySection = this.memory ? memorySectionOf(this.memory.approved(binding.id)) : null
       const context = composeStageContext(
         run,
         stage,
         binding.budgets.maxRepairAttempts,
         binding.budgets.maxContextChars,
+        memorySection?.text ?? null,
       )
+      if (memorySection) {
+        // Which approved entries a run saw is part of its record.
+        await this.store.update((state) => {
+          const target = state.runs.find((entry) => entry.id === runId)
+          if (target) target.memory = { ids: memorySection.ids, hash: memorySection.hash }
+        })
+      }
       try {
         const reply = await driver.prompt(binding.repositoryPath, session.id, {
           agent: stageRun.agentId,
@@ -777,6 +790,13 @@ export class Orchestrator {
       if (this.cancelled.has(runId)) return false
 
       const evidence = await driver.collect(binding.repositoryPath, session.id)
+      if (this.memory && stage === 'execute') {
+        try {
+          this.memory.propose(binding.id, deriveProposals(runId, evidence.commands, this.memory, binding.id))
+        } catch (error) {
+          console.error('[orchestrator] could not record repo memory proposals:', error)
+        }
+      }
       const files = evidence.changedFiles.map((file) => ({
         file: toRepoPath(binding.repositoryPath, file.file),
         status: file.status,

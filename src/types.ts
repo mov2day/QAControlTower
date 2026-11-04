@@ -772,6 +772,8 @@ export interface Run {
   launch?: LaunchContext
   /** Superseded stage attempts, oldest first. The current attempt is in `stages`. */
   attempts?: StageAttempt[]
+  /** Approved repo-memory entries this run was shown; absent when none applied. */
+  memory?: { ids: string[]; hash: string }
   repairs: RepairRecord[]
   escalation: Escalation | null
   startedAt: string
@@ -1438,4 +1440,17 @@ export interface RunLedger {
   scope: RunScope | null
   usage: RunUsageSummary
   entries: LedgerEntry[]
+}
+
+export interface RepoMemoryEntry {
+  id: string
+  bindingId: string
+  kind: 'command' | 'convention' | 'flaky_test' | 'finding' | 'note'
+  content: string
+  sourceRunId: string | null
+  evidenceRef: string | null
+  status: 'proposed' | 'approved' | 'rejected'
+  createdAt: string
+  expiresAt: string | null
+  decidedBy: string | null
 }

@@ -1,3 +1,4 @@
+import type { RepoMemoryEntry } from './types'
 import type { AgentRulesCheck } from './lib/rules'
 import type {
   AgentConfig,
@@ -305,6 +306,14 @@ export const api = {
       method: 'POST',
       body: '{}',
     }),
+  repoMemory: (bindingId: string) =>
+    call<{ entries: RepoMemoryEntry[]; counts: Record<'proposed' | 'approved' | 'rejected', number> }>(
+      `/api/bindings/${bindingId}/memory`,
+    ),
+  decideMemory: (bindingId: string, id: string, decision: 'approve' | 'reject') =>
+    call<RepoMemoryEntry>(`/api/bindings/${bindingId}/memory/${id}/${decision}`, { method: 'POST', body: '{}' }),
+  deleteMemory: (bindingId: string, id: string) =>
+    call(`/api/bindings/${bindingId}/memory/${id}`, { method: 'DELETE' }),
   downloadEvidence: (runId: string, format: 'json' | 'markdown' | 'v2') =>
     downloadFile(
       `/api/runs/${runId}/evidence?download=1${format === 'markdown' ? '&format=markdown' : format === 'v2' ? '&version=2' : ''}`,
