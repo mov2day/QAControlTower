@@ -426,6 +426,21 @@ test('bulk rollout republishes every repository the organisation policy has left
   expect(config.agent.research.permission.read).toMatchObject({ '**/customer-data/**': 'deny' })
 })
 
+test('learns from the repository, then an owner approves a memory entry', async ({ page }) => {
+  await openRepository(page)
+  await goTab(page, 'Gates & budgets')
+  const panel = page.getByRole('region', { name: 'Repo memory' })
+  await expect(panel).toContainText('Nothing learned yet')
+  await panel.getByRole('button', { name: 'Scan repository' }).click()
+  await expect(panel).toContainText('1 found, 1 new for review')
+  const entry = panel.getByRole('listitem').filter({ hasText: 'node --test' })
+  await expect(entry).toContainText('proposed')
+  await entry.getByRole('button', { name: 'Approve' }).click()
+  await expect(entry).toContainText('approved')
+  await page.goto('/repositories')
+  await expect(page.getByText('memory 1 approved, 0 to review')).toBeVisible()
+})
+
 test('revokes the binding with a reason and flips the in-repo policy', async ({ page }) => {
   await openRepository(page)
 

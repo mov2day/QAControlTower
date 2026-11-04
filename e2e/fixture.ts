@@ -26,6 +26,8 @@ export function buildFixture() {
     `---\nname: ${E2E_SKILL}\ndescription: Cart pricing rules for the governed shop.\n---\n\nTotals are the sum of line prices.\n`,
   )
 
+  writeFileSync(join(E2E_REPO, 'package.json'), JSON.stringify({ scripts: { test: 'node --test' } }))
+
   const git = (...args: string[]) => execFileSync('git', args, { cwd: E2E_REPO, stdio: 'ignore' })
   git('init', '-q')
   git('config', 'user.email', 'e2e@example.test')
@@ -97,6 +99,7 @@ export async function seedInspectorRun() {
       repairs: [],
       escalation: null,
       control: { revision: 0, pause: 'none', requests: [] },
+      memory: { ids: ['mem_e2e_approved'], hash: 'beef'.repeat(16) },
       snapshot: {
         schema: 1,
         hash: 'c0ffee'.repeat(10) + 'abcd',
@@ -141,6 +144,11 @@ export async function seedInspectorRun() {
   })
   const producer = new FakeProducer({ sessionId: 'ses_e2e', agentId: 'executer' })
   inspector.trace.ingest('bnd_e2e_seed', producer.batch(producer.scenario()))
+  // One approved entry the seeded run was shown, so the Inspector can resolve it.
+  const { RepoMemory } = await import('../server/repo-memory')
+  const memory = new RepoMemory(store.database)
+  const [entry] = memory.propose('bnd_e2e_seed', [{ kind: 'command', content: '`pnpm test` ran successfully (exit 0).' }])
+  store.database.prepare('UPDATE repo_memory SET id = ?, status = ? WHERE id = ?').run('mem_e2e_approved', 'approved', entry.id)
   store.close()
 }
 

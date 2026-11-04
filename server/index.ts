@@ -107,6 +107,7 @@ import { EvidenceRepository, type ProducerCredential } from './evidence-repo.js'
 import { buildEvidenceV2 } from './export-v2.js'
 import { buildFailures } from './failures.js'
 import { LIMITS, IngestionRejected, ingestReport, attemptIdsOf } from './ingestion/pipeline.js'
+import { seedProposals, syncMemoryFile } from './memory-files.js'
 import { createInspector } from './inspector.js'
 import { applyArtifactPolicy, retainUntilFor, sweepRetention } from './retention.js'
 import { SqliteTowerStore } from './sqlite-store.js'
@@ -1072,6 +1073,45 @@ const server = createServer(async (req, res) => {
     if (memorySummary) {
       if (!inspector) return send(res, 503, { error: memoryNeedsSqlite })
       return send(res, 200, inspector.memory.summary())
+    }
+
+    const memorySeed = route('POST', /^\/api\/bindings\/([^/]+)\/memory\/seed$/, url, method)
+    if (memorySeed) {
+      if (!inspector) return send(res, 503, { error: memoryNeedsSqlite })
+      const target = store.get().bindings.find((entry) => entry.id === memorySeed[1])
+      if (!target) return send(res, 404, { error: 'Binding not found.' })
+      const found = await seedProposals(target.repositoryPath)
+      const created = inspector.memory.propose(
+        target.id,
+        found.map((item) => ({ kind: item.kind, content: item.content, evidenceRef: item.evidenceRef })),
+      )
+      return send(res, 200, { found: found.length, proposed: created.length })
+    }
+
+    const memorySync = route('POST', /^\/api\/bindings\/([^/]+)\/memory\/sync$/, url, method)
+    if (memorySync) {
+      if (!inspector) return send(res, 503, { error: memoryNeedsSqlite })
+      const target = store.get().bindings.find((entry) => entry.id === memorySync[1])
+      if (!target) return send(res, 404, { error: 'Binding not found.' })
+      try {
+        const written = await syncMemoryFile(target.repositoryPath, target.runtime, inspector.memory.approved(target.id))
+        await store.update((state) => {
+          appendAudit(state, {
+            actor,
+            kind: 'system',
+            title: `Repo memory written to ${written.file}`,
+            detail: `${written.entries} approved entr${written.entries === 1 ? 'y' : 'ies'}, ${written.changed ? 'file updated' : 'file already current'}.`,
+            bindingId: target.id,
+            runId: null,
+            stage: null,
+            policyVersion: null,
+            ruleId: null,
+          })
+        })
+        return send(res, 200, written)
+      } catch (error) {
+        return send(res, 409, { error: error instanceof Error ? error.message : 'Could not write the memory file.' })
+      }
     }
 
     const memoryDecide = route('POST', /^\/api\/bindings\/([^/]+)\/memory\/([^/]+)\/(approve|reject)$/, url, method)

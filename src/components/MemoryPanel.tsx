@@ -10,6 +10,7 @@ interface Props {
 /** Facts learned from this repository's runs. Only approved entries are shown to agents, as hints. */
 export function MemoryPanel({ bindingId, guard }: Props) {
   const [entries, setEntries] = useState<RepoMemoryEntry[] | null>(null)
+  const [note, setNote] = useState('')
   const load = useCallback(
     () =>
       api
@@ -30,6 +31,35 @@ export function MemoryPanel({ bindingId, guard }: Props) {
       <h3>Repo memory</h3>
       <p className="hint">
         Learned from runs, proposed for review. Approved entries are sent to agents as hints; they never override policy.
+      </p>
+      <p>
+        <button
+          type="button"
+          onClick={() =>
+            act('scan', async () => {
+              const result = await api.seedMemory(bindingId)
+              setNote(`Scanned: ${result.found} found, ${result.proposed} new for review.`)
+            })
+          }
+        >
+          Scan repository
+        </button>{' '}
+        <button
+          type="button"
+          onClick={() =>
+            act('write', async () => {
+              const result = await api.syncMemory(bindingId)
+              setNote(
+                `${result.file}: ${result.entries} approved entr${result.entries === 1 ? 'y' : 'ies'}, ${result.changed ? 'updated' : 'already current'}.`,
+              )
+            })
+          }
+        >
+          Write approved to repo file
+        </button>{' '}
+        <span className="hint" role="status">
+          {note}
+        </span>
       </p>
       {entries.length === 0 && <p className="hint">Nothing learned yet. Entries appear after Execute stages and test imports.</p>}
       <ul>

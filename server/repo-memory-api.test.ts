@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,6 +13,7 @@ const ADMIN = 'ct_memory_admin'
 let child: ChildProcess
 let base = ''
 let ids: string[] = []
+let repoDir = ''
 
 const freePort = () =>
   new Promise<number>((resolve) => {
@@ -32,7 +33,11 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${port}`
   const dir = await mkdtemp(join(tmpdir(), 'ct-memory-'))
   const file = join(dir, 'tower.db')
-  const store = new SqliteTowerStore(file, (): TowerState => ({ bindings: [], runs: [], audit: [], settings: { repositoryRoots: [dir] } }))
+  repoDir = join(dir, 'repo')
+  await mkdir(repoDir)
+  await writeFile(join(repoDir, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run' } }))
+  const binding = { id: 'b1', repositoryName: 'repo', repositoryPath: repoDir, runtime: 'claude-code', status: 'published', policyVersion: 1, agents: [], pipeline: [], budgets: { maxRunMinutes: 5, maxRepairAttempts: 1 }, revokedSkills: [], createdAt: '', updatedAt: '', publishedAt: null, revocation: null, lastDeployment: null }
+  const store = new SqliteTowerStore(file, (): TowerState => ({ bindings: [binding as never], runs: [], audit: [], settings: { repositoryRoots: [dir] } }))
   await store.load()
   const memory = new RepoMemory(store.database)
   ids = memory
@@ -81,6 +86,16 @@ describe('repo memory API', () => {
 
     expect((await api(`/api/bindings/b1/memory/${ids[1]}`, { method: 'DELETE' })).status).toBe(200)
     expect((await api(`/api/bindings/b1/memory/${ids[1]}`, { method: 'DELETE' })).status).toBe(404)
+  })
+
+  it('seeds from the repository and writes approved entries to the runtime file', async () => {
+    const seeded = (await (await api('/api/bindings/b1/memory/seed', { method: 'POST', body: '{}' })).json()) as { found: number; proposed: number }
+    expect(seeded).toEqual({ found: 1, proposed: 1 })
+    expect(((await (await api('/api/bindings/b1/memory/seed', { method: 'POST', body: '{}' })).json()) as { proposed: number }).proposed).toBe(0)
+    const written = (await (await api('/api/bindings/b1/memory/sync', { method: 'POST', body: '{}' })).json()) as { file: string; entries: number; changed: boolean }
+    expect(written).toMatchObject({ file: 'CLAUDE.md', entries: 1, changed: true })
+    expect(await readFile(join(repoDir, 'CLAUDE.md'), 'utf8')).toContain('pnpm test')
+    expect((await api('/api/bindings/nope/memory/sync', { method: 'POST', body: '{}' })).status).toBe(404)
   })
 
   it('shows the entries a run was shown on its snapshot', async () => {

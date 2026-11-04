@@ -143,3 +143,11 @@ test('audit search finds the run’s events and opens the run', async ({ page })
     .click()
   await expect(page).toHaveURL(new RegExp(`/runs/${E2E_INSPECTOR_RUN}`))
 })
+
+test('shows the repo memory a run was shown on its policy snapshot', async ({ page }) => {
+  await page.goto(`/runs/${E2E_INSPECTOR_RUN}`)
+  await page.getByRole('tab', { name: 'Policy snapshot' }).click()
+  const snapshot = page.locator('.snapshot')
+  await expect(snapshot).toContainText('Repo memory')
+  await expect(snapshot).toContainText('1 approved entry shown')
+})
