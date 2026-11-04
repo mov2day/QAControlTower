@@ -3,6 +3,7 @@ import type { RetentionPolicy, TowerState } from '../src/types.js'
 import { appendAudit } from './audit.js'
 import type { ArtifactStore } from './artifact-store.js'
 import type { EvidenceRepository } from './evidence-repo.js'
+import { RepoMemory } from './repo-memory.js'
 import type { StateStore } from './store.js'
 
 export const DAY_MS = 24 * 60 * 60_000
@@ -19,6 +20,7 @@ export interface SweepResult {
   traceEventsRemoved: number
   runsAffected: string[]
   orphanFilesRemoved: number
+  memoryRemoved: number
 }
 
 interface SweepDeps {
@@ -54,6 +56,7 @@ export async function sweepRetention(deps: SweepDeps, now = new Date()): Promise
     traceEventsRemoved: 0,
     runsAffected: [],
     orphanFilesRemoved: 0,
+    memoryRemoved: 0,
   }
   const stamp = now.toISOString()
 
@@ -94,6 +97,9 @@ export async function sweepRetention(deps: SweepDeps, now = new Date()): Promise
       if (!result.runsAffected.includes(run.id)) result.runsAffected.push(run.id)
     }
   }
+
+  // Repo memory carries its own expiry; it is hints, not evidence, so it is simply removed when due.
+  result.memoryRemoved = new RepoMemory(db).purgeExpired(now)
 
   result.orphanFilesRemoved = await artifacts.sweepOrphans(
     (key) => evidence.storageReferences(key) > 0 || evidence.anyReference(key),

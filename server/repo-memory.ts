@@ -95,6 +95,35 @@ export class RepoMemory {
     return this.list(bindingId, 'approved').filter((entry) => !entry.expiresAt || entry.expiresAt > now.toISOString())
   }
 
+  byIds(bindingId: string, ids: string[]): MemoryEntry[] {
+    if (ids.length === 0) return []
+    const marks = ids.map(() => '?').join(',')
+    return this.db
+      .prepare(`SELECT * FROM repo_memory WHERE binding_id = ? AND id IN (${marks})`)
+      .all(bindingId, ...ids)
+      .map(fromRow)
+  }
+
+  /** Counts per binding, for the Repositories page. */
+  summary(): Record<string, Record<MemoryStatus, number>> {
+    const out: Record<string, Record<MemoryStatus, number>> = {}
+    for (const row of this.db
+      .prepare('SELECT binding_id, status, COUNT(*) AS n FROM repo_memory GROUP BY binding_id, status')
+      .all()) {
+      const entry = (out[String(row.binding_id)] ??= { proposed: 0, approved: 0, rejected: 0 })
+      entry[row.status as MemoryStatus] = Number(row.n)
+    }
+    return out
+  }
+
+  /** Removes entries past their expiry, whatever their status. Returns how many were removed. */
+  purgeExpired(now = new Date()): number {
+    return Number(
+      this.db.prepare('DELETE FROM repo_memory WHERE expires_at IS NOT NULL AND expires_at <= ?').run(now.toISOString())
+        .changes,
+    )
+  }
+
   counts(bindingId: string): Record<MemoryStatus, number> {
     const counts: Record<MemoryStatus, number> = { proposed: 0, approved: 0, rejected: 0 }
     for (const row of this.db

@@ -1183,6 +1183,8 @@ export interface RunDetail {
 export interface RunSnapshotResponse {
   available: boolean
   snapshot?: RunSnapshot
+  /** Approved repo-memory this run was shown; null when none applied. */
+  memory?: { hash: string; total: number; entries: RepoMemoryEntry[] } | null
   reason?: string
 }
 

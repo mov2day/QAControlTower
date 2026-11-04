@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
+import { api } from '../api'
 import type { Tower } from '../hooks/useTower'
 import { RUNTIME_NAMES } from '../lib/runtimes'
 import type { Repository, RuntimeId } from '../types'
@@ -10,6 +11,11 @@ export function RepositoriesPage({ tower }: { tower: Tower }) {
   const navigate = useNavigate()
   const { state, repositories, repositoriesLoaded, opening } = tower
   const [choosing, setChoosing] = useState<Repository | null>(null)
+  const [learned, setLearned] = useState<Record<string, Record<'proposed' | 'approved' | 'rejected', number>>>({})
+  // Memory needs the SQLite store; where it is missing the column is simply left out.
+  useEffect(() => {
+    void api.memorySummary().then(setLearned).catch(() => setLearned({}))
+  }, [state.bindings.length])
 
   const governed = state.bindings.filter((binding) => binding.status !== 'revoked')
   const available = repositories.filter(
@@ -61,6 +67,9 @@ export function RepositoriesPage({ tower }: { tower: Tower }) {
                       <small>
                         {binding.repositoryPath} · {RUNTIME_NAMES[binding.runtime ?? 'opencode']} · policy v
                         {binding.policyVersion}
+                        {learned[binding.id]
+                          ? ` · memory ${learned[binding.id].approved} approved, ${learned[binding.id].proposed} to review`
+                          : ''}
                       </small>
                     </span>
                     <span className={`badge ${binding.status}`}>

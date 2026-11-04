@@ -54,6 +54,14 @@ export function SnapshotPanel({ runId }: { runId: string }) {
             .map((gate) => gate.stage)
             .join(' → ') || 'none'}
         </dd>
+        <dt>Repo memory</dt>
+        <dd>
+          {data.memory
+            ? `${data.memory.total} approved entr${data.memory.total === 1 ? 'y' : 'ies'} shown (${data.memory.hash.slice(0, 12)})${
+                data.memory.entries.length < data.memory.total ? ', some since deleted' : ''
+              }`
+            : 'none applied'}
+        </dd>
         <dt>Agents</dt>
         <dd>
           {snapshot.agents.map((agent) => `${agent.id} (${agent.model ?? 'default'})`).join(', ') || 'none'}

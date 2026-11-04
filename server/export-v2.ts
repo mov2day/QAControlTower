@@ -49,6 +49,8 @@ export interface EvidenceBundleV2 {
   >
   /** Taken when the run started; absent for runs recorded before snapshots existed. */
   snapshot: { available: boolean; hash: string | null; value: RunSnapshot | null }
+  /** Approved repo-memory ids and content hash this run was shown; null when none applied. */
+  memory: Run['memory'] | null
   stages: Run['stages']
   attempts: StageAttempt[]
   /** Stages chosen, every attempt and review round, and runtime-reported token usage. */
@@ -164,6 +166,7 @@ export async function buildEvidenceV2(
       hash: run.snapshot?.hash ?? null,
       value: run.snapshot ?? null,
     },
+    memory: run.memory ?? null,
     stages: run.stages,
     attempts: run.attempts ?? [],
     ledger: buildRunLedger(run),

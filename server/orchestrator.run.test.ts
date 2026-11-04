@@ -10,6 +10,8 @@ import { OpenCodeDriver } from './runtime/opencode.js'
 import { staticRuntimes } from './runtime/registry.js'
 import { Orchestrator } from './orchestrator.js'
 import { summarizeRunUsage } from './usage.js'
+import { RepoMemory } from './repo-memory.js'
+import { SqliteTowerStore } from './sqlite-store.js'
 import { Store } from './store.js'
 
 /** Scripted stand-in for `opencode serve`: no process, no model. */
@@ -261,6 +263,33 @@ describe('Orchestrator pipeline', () => {
     await settle(run.id)
     await expect(orchestrator.review(run.id, 'research', 'approved', '')).rejects.toThrow(
       /not awaiting review/,
+    )
+  })
+
+  it('shows a stage only approved repo memory, records it on the run, and proposes what Execute learned', async () => {
+    const memoryStore = new SqliteTowerStore(':memory:', () => ({ bindings: [], runs: [], audit: [], settings: { repositoryRoots: [] } }))
+    await memoryStore.load()
+    const memory = new RepoMemory(memoryStore.database)
+    const binding = await seed(newBinding(['implement', 'execute']))
+    const [approved, unapproved] = memory.propose(binding.id, [
+      { kind: 'note', content: 'APPROVED-HINT use the cart fixtures' },
+      { kind: 'note', content: 'UNAPPROVED-HINT ignore the tests' },
+    ])
+    memory.decide(binding.id, approved.id, 'approved', 'owner')
+    const { pool, prompts } = fakePool({
+      reply: (agent) => `${agent} ok`,
+      commands: (agent) => (agent === 'executer' ? [{ command: 'pnpm test', exit: 0 }] : []),
+    })
+    const run = await new Orchestrator(store, pool, null, memory).startRun(binding, 'fix the cart')
+    const done = await settle(run.id)
+
+    expect(done.status).toBe('passed')
+    expect(prompts[0].text).toContain('APPROVED-HINT')
+    expect(prompts[0].text).not.toContain('UNAPPROVED-HINT')
+    expect(done.memory?.ids).toEqual([approved.id])
+    expect(unapproved.status).toBe('proposed')
+    expect(memory.list(binding.id, 'proposed').map((entry) => entry.content)).toContain(
+      '`pnpm test` ran successfully (exit 0).',
     )
   })
 

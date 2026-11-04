@@ -1068,6 +1068,12 @@ const server = createServer(async (req, res) => {
       })
     }
 
+    const memorySummary = route('GET', /^\/api\/memory\/summary$/, url, method)
+    if (memorySummary) {
+      if (!inspector) return send(res, 503, { error: memoryNeedsSqlite })
+      return send(res, 200, inspector.memory.summary())
+    }
+
     const memoryDecide = route('POST', /^\/api\/bindings\/([^/]+)\/memory\/([^/]+)\/(approve|reject)$/, url, method)
     if (memoryDecide) {
       if (!inspector) return send(res, 503, { error: memoryNeedsSqlite })
@@ -1568,11 +1574,20 @@ const server = createServer(async (req, res) => {
     if (runSnapshot) {
       const run = store.get().runs.find((entry) => entry.id === runSnapshot[1])
       if (!run) return send(res, 404, { error: 'Run not found.' })
+      // The entries a run was shown, resolved from their ids; an entry deleted since then is reported as missing.
+      const memoryOf = (target: typeof run) =>
+        target.memory
+          ? {
+              hash: target.memory.hash,
+              entries: inspector?.memory.byIds(target.bindingId, target.memory.ids) ?? [],
+              total: target.memory.ids.length,
+            }
+          : null
       return send(
         res,
         200,
         run.snapshot
-          ? { available: true, snapshot: run.snapshot }
+          ? { available: true, snapshot: run.snapshot, memory: memoryOf(run) }
           : {
               available: false,
               reason: 'This run predates configuration snapshots; its history was not captured.',

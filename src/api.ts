@@ -310,6 +310,7 @@ export const api = {
     call<{ entries: RepoMemoryEntry[]; counts: Record<'proposed' | 'approved' | 'rejected', number> }>(
       `/api/bindings/${bindingId}/memory`,
     ),
+  memorySummary: () => call<Record<string, Record<'proposed' | 'approved' | 'rejected', number>>>('/api/memory/summary'),
   decideMemory: (bindingId: string, id: string, decision: 'approve' | 'reject') =>
     call<RepoMemoryEntry>(`/api/bindings/${bindingId}/memory/${id}/${decision}`, { method: 'POST', body: '{}' }),
   deleteMemory: (bindingId: string, id: string) =>

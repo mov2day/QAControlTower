@@ -24,6 +24,8 @@ export interface EvidenceBundle {
     skills: { id: string; hash: string }[]
     verificationOk: boolean | null
   }
+  /** Approved repo-memory entries the run was shown (ids and content hash); null when none applied. */
+  memory: Run['memory'] | null
   stages: Run['stages']
   /** Superseded stage attempts (repairs, review revisions), oldest first. */
   attempts: StageAttempt[]
@@ -68,6 +70,7 @@ export function buildEvidence(state: TowerState, runId: string, now = new Date()
       skills: snapshot?.skills ?? [],
       verificationOk: snapshot?.verificationOk ?? null,
     },
+    memory: run.memory ?? null,
     stages: run.stages,
     attempts: run.attempts ?? [],
     ledger: buildRunLedger(run),

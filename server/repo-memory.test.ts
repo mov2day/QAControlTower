@@ -59,4 +59,16 @@ describe('repo memory', () => {
     expect(prompt).toContain('Repo memory')
     expect(prompt).toContain('pnpm test')
   })
+
+  it('purges expired entries, summarises per binding and resolves ids', async () => {
+    const { memory } = await setup()
+    const [a] = memory.propose('b1', [{ kind: 'note', content: 'old' }], new Date('2020-01-01'))
+    memory.propose('b1', [{ kind: 'note', content: 'fresh' }])
+    memory.propose('b2', [{ kind: 'note', content: 'other' }])
+    expect(memory.summary().b1.proposed).toBe(2)
+    expect(memory.byIds('b1', [a.id])).toHaveLength(1)
+    expect(memory.byIds('b2', [a.id])).toHaveLength(0)
+    expect(memory.purgeExpired()).toBe(1)
+    expect(memory.list('b1')).toHaveLength(1)
+  })
 })
