@@ -56,6 +56,15 @@ import { checkRules } from './rules.js'
 import { buildEvidence, evidenceMarkdown } from './evidence.js'
 import { traceBatch, MAX_BATCH_EVENTS } from './trace-events.js'
 import { discoverRepositories, discoverSkills } from './discovery.js'
+import {
+  STACK_SKILLS,
+  detectTestStacks,
+  importSkill,
+  seedBuiltInSkills,
+  skillsForAgent,
+  AUTHORING_AGENTS,
+  EXECUTION_AGENTS,
+} from './builtin-skills.js'
 import { InstancePool } from './opencode-server.js'
 import { claudeBindingFor, createClaudeCodeAdapter } from './runtime/claude-code/adapter.js'
 import { createCodexAdapter } from './runtime/codex/adapter.js'
@@ -76,6 +85,7 @@ import {
   emergencyDenyBody,
   orgPolicyBody,
   applyTemplateBody,
+  importSkillBody,
   probeBody,
   webhookBody,
   rolloutBody,
@@ -710,8 +720,62 @@ const server = createServer(async (req, res) => {
       return send(res, 200, repositories)
     }
 
+    // Only repositories the Tower already knows about: a stack probe or an import reads that folder.
+    const knownRepository = (path: string | null): boolean => {
+      if (!path) return true
+      const state = store.get()
+      return (
+        state.bindings.some((binding) => binding.repositoryPath === path) ||
+        state.settings.repositoryRoots.some((root) => dirname(path) === root)
+      )
+    }
+
     if (route('GET', /^\/api\/skills$/, url, method)) {
       return send(res, 200, await discoverSkills(url.searchParams.get('repositoryPath')))
+    }
+
+    // Which test stacks a repository uses, and the built-in skills each would mount on which agents.
+    if (route('GET', /^\/api\/stacks$/, url, method)) {
+      const repositoryPath = url.searchParams.get('repositoryPath')
+      if (!repositoryPath || !knownRepository(repositoryPath))
+        return send(res, 400, { error: 'Unknown repository.' })
+      const detected = await detectTestStacks(repositoryPath)
+      return send(
+        res,
+        200,
+        detected.map((entry) => ({
+          ...entry,
+          label: STACK_SKILLS[entry.stack].label,
+          skills: Object.fromEntries(
+            [...AUTHORING_AGENTS, ...EXECUTION_AGENTS].map((agent) => [
+              agent,
+              skillsForAgent(entry.stack, agent),
+            ]),
+          ),
+        })),
+      )
+    }
+
+    // Copies a discovered skill into the catalog as an editable one (also how a built-in is forked).
+    if (route('POST', /^\/api\/skills\/import$/, url, method)) {
+      const body = parseBody(importSkillBody, await readBody(req))
+      const repositoryPath = body.repositoryPath ?? null
+      if (!knownRepository(repositoryPath)) return send(res, 400, { error: 'Unknown repository.' })
+      const imported = await importSkill({ id: body.id, repositoryPath, as: body.as })
+      await store.update((state) => {
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: `Skill ${body.id} imported into the catalog as ${imported.id}`,
+          detail: `Content hash ${imported.hash}. Select it on an agent and publish to use it.`,
+          bindingId: null,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: null,
+        })
+      })
+      return send(res, 201, { id: imported.id, hash: imported.hash })
     }
 
     if (route('GET', /^\/api\/runtimes$/, url, method)) {
@@ -1094,7 +1158,11 @@ const server = createServer(async (req, res) => {
       const target = store.get().bindings.find((entry) => entry.id === memorySync[1])
       if (!target) return send(res, 404, { error: 'Binding not found.' })
       try {
-        const written = await syncMemoryFile(target.repositoryPath, target.runtime, inspector.memory.approved(target.id))
+        const written = await syncMemoryFile(
+          target.repositoryPath,
+          target.runtime,
+          inspector.memory.approved(target.id),
+        )
         await store.update((state) => {
           appendAudit(state, {
             actor,
@@ -1110,11 +1178,18 @@ const server = createServer(async (req, res) => {
         })
         return send(res, 200, written)
       } catch (error) {
-        return send(res, 409, { error: error instanceof Error ? error.message : 'Could not write the memory file.' })
+        return send(res, 409, {
+          error: error instanceof Error ? error.message : 'Could not write the memory file.',
+        })
       }
     }
 
-    const memoryDecide = route('POST', /^\/api\/bindings\/([^/]+)\/memory\/([^/]+)\/(approve|reject)$/, url, method)
+    const memoryDecide = route(
+      'POST',
+      /^\/api\/bindings\/([^/]+)\/memory\/([^/]+)\/(approve|reject)$/,
+      url,
+      method,
+    )
     if (memoryDecide) {
       if (!inspector) return send(res, 503, { error: memoryNeedsSqlite })
       const entry = inspector.memory.decide(
@@ -1389,7 +1464,8 @@ const server = createServer(async (req, res) => {
           actor,
           kind: 'system',
           title: `Template "${known.name}" applied to ${target.repositoryName}`,
-          detail: 'Authority, budgets, review policy and offline mode replaced. Publish to enforce.',
+          detail:
+            'Authority, budgets, review policy, offline mode and the stack skills replaced. Publish to enforce.',
           bindingId: target.id,
           runId: null,
           stage: null,
@@ -2216,6 +2292,17 @@ const server = createServer(async (req, res) => {
     return send(res, error instanceof BadRequest ? 400 : 400, { error: message })
   }
 })
+
+await seedBuiltInSkills()
+  .then((seeded) => {
+    const changed = [...seeded.installed, ...seeded.updated]
+    if (changed.length > 0) console.log(`[tower] built-in skills ready: ${changed.join(', ')}`)
+    if (seeded.skipped.length > 0)
+      console.warn(
+        `[tower] built-in skill ids already used by a catalog skill, left alone: ${seeded.skipped.join(', ')}`,
+      )
+  })
+  .catch((error) => console.warn('[tower] could not seed built-in skills', error))
 
 server.listen(PORT, HOST, () => console.log(`Control Tower API listening on http://${HOST}:${PORT}`))
 

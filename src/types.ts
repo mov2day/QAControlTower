@@ -156,6 +156,8 @@ export interface SkillRef {
   hash: string
   /** True when the skill lives outside the target repo and must be copied in to be usable. */
   external: boolean
+  /** Shipped with the Tower and read-only; fork it to customise. */
+  builtIn?: boolean
 }
 
 export interface Repository {
@@ -891,11 +893,19 @@ export type PolicyFileStatus =
     }
   | { state: 'missing' }
 
+export interface StackDetection {
+  stack: 'playwright' | 'karate' | 'mobile'
+  label: string
+  evidence: string[]
+  skills: Record<string, string[]>
+}
+
 export interface GovernanceTemplate {
   id: string
   name: string
   description: string
   defaults: { testPath: string; command: string; stagingHost: string }
+  stack: 'playwright' | 'karate' | 'mobile'
 }
 
 export interface ProbeResult {

@@ -3758,3 +3758,17 @@ button.primary {
   margin-top: 3px;
   overflow-wrap: anywhere;
 }
+
+.skill-catalog ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.skill-catalog li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  flex-wrap: wrap;
+}

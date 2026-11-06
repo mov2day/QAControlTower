@@ -7,6 +7,9 @@ import type { Repository, SkillRef, SkillSource } from '../src/types.js'
 
 export const TOWER_CATALOG_DIR = resolve('data', 'catalog', 'skills')
 
+/** Written into a seeded folder so the Tower can tell its own copies from skills people added. */
+export const BUILTIN_MARKER = '.tower-builtin'
+
 const exists = async (path: string) => {
   try {
     await access(path, constants.F_OK)
@@ -99,6 +102,9 @@ async function readSkillFolder(
       location,
       hash: createHash('sha256').update(content).digest('hex').slice(0, 16),
       external,
+      ...(source === 'tower-catalog' && (await exists(join(skillsDir, entry.name, BUILTIN_MARKER)))
+        ? { builtIn: true }
+        : {}),
     })
   }
   return skills

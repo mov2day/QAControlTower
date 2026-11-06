@@ -85,7 +85,10 @@ export async function installSkillsAt(
     if (skill.source !== 'tower-catalog') continue
     const target = join(repositoryPath, layout.dir, layout.skillsDir, skill.id)
     await mkdir(target, { recursive: true })
-    await cp(dirname(skill.location), target, { recursive: true })
+    await cp(dirname(skill.location), target, {
+      recursive: true,
+      filter: (path) => !path.endsWith('.tower-builtin'),
+    })
     written.push(join(layout.dir, layout.skillsDir, skill.id, 'SKILL.md'))
   }
   return written

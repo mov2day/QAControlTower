@@ -13,6 +13,7 @@ import { ProbePanel } from './ProbePanel'
 import { PipelinePanel } from './PipelinePanel'
 import { ReviewPolicyPanel } from './ReviewPolicyPanel'
 import { SkillGovernancePanel } from './SkillGovernancePanel'
+import { SkillCatalogPanel } from './SkillCatalogPanel'
 import { AgentEditor, type AgentSection } from './AgentEditor'
 import { EffectiveConfiguration } from './runtime/EffectiveConfiguration'
 import { PublishDialog } from './runtime/PublishDialog'
@@ -349,6 +350,7 @@ export function BindingPage({
         )}
         {tab === 'skills' && (
           <>
+            <SkillCatalogPanel binding={binding} skills={skills} busy={busy} guard={guard} />
             <SkillGovernancePanel binding={binding} skills={skills} busy={busy} guard={guard} />
             <McpAccessPanel
               repositoryPath={binding.repositoryPath}

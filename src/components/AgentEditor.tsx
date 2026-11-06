@@ -48,7 +48,9 @@ function SkillRow({
       <label>
         <input type="checkbox" disabled={revoked} checked={checked} onChange={onToggle} />
         <span className="skill-id">{skill.id}</span>
-        <span className={`source ${skill.source}`}>{revoked ? 'revoked' : skill.source}</span>
+        <span className={`source ${skill.source}`}>
+          {revoked ? 'revoked' : skill.builtIn ? 'built-in' : skill.source}
+        </span>
       </label>
       {skill.description && (
         <>

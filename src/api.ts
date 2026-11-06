@@ -2,6 +2,7 @@ import type { RepoMemoryEntry } from './types'
 import type { AgentRulesCheck } from './lib/rules'
 import type {
   AgentConfig,
+  StackDetection,
   RuntimesResponse,
   LaunchContext,
   RuntimeId,
@@ -310,16 +311,23 @@ export const api = {
     call<{ entries: RepoMemoryEntry[]; counts: Record<'proposed' | 'approved' | 'rejected', number> }>(
       `/api/bindings/${bindingId}/memory`,
     ),
-  memorySummary: () => call<Record<string, Record<'proposed' | 'approved' | 'rejected', number>>>('/api/memory/summary'),
+  memorySummary: () =>
+    call<Record<string, Record<'proposed' | 'approved' | 'rejected', number>>>('/api/memory/summary'),
   seedMemory: (bindingId: string) =>
-    call<{ found: number; proposed: number }>(`/api/bindings/${bindingId}/memory/seed`, { method: 'POST', body: '{}' }),
+    call<{ found: number; proposed: number }>(`/api/bindings/${bindingId}/memory/seed`, {
+      method: 'POST',
+      body: '{}',
+    }),
   syncMemory: (bindingId: string) =>
     call<{ file: string; entries: number; changed: boolean }>(`/api/bindings/${bindingId}/memory/sync`, {
       method: 'POST',
       body: '{}',
     }),
   decideMemory: (bindingId: string, id: string, decision: 'approve' | 'reject') =>
-    call<RepoMemoryEntry>(`/api/bindings/${bindingId}/memory/${id}/${decision}`, { method: 'POST', body: '{}' }),
+    call<RepoMemoryEntry>(`/api/bindings/${bindingId}/memory/${id}/${decision}`, {
+      method: 'POST',
+      body: '{}',
+    }),
   deleteMemory: (bindingId: string, id: string) =>
     call(`/api/bindings/${bindingId}/memory/${id}`, { method: 'DELETE' }),
   downloadEvidence: (runId: string, format: 'json' | 'markdown' | 'v2') =>
@@ -342,6 +350,13 @@ export const api = {
   repositories: () => call<Repository[]>('/api/repositories'),
   skills: (repositoryPath: string) =>
     call<SkillRef[]>(`/api/skills?repositoryPath=${encodeURIComponent(repositoryPath)}`),
+  stacks: (repositoryPath: string) =>
+    call<StackDetection[]>(`/api/stacks?repositoryPath=${encodeURIComponent(repositoryPath)}`),
+  importSkill: (id: string, repositoryPath: string | null, as?: string) =>
+    call<{ id: string; hash: string }>('/api/skills/import', {
+      method: 'POST',
+      body: JSON.stringify({ id, repositoryPath, ...(as ? { as } : {}) }),
+    }),
   runtimes: () => call<RuntimesResponse>('/api/runtimes'),
   models: (repositoryPath: string, runtime: RuntimeId = 'opencode') =>
     call<ProviderModel[]>(

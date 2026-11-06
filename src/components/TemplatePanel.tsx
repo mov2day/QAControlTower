@@ -28,7 +28,32 @@ export function TemplatePanel({ binding, tower }: { binding: Binding; tower: Tow
   return (
     <details className="panel template-panel">
       <summary>Start from a template</summary>
+      {templates.length > 1 && (
+        <label>
+          Template
+          <select
+            aria-label="Template"
+            value={selected}
+            onChange={(event) => {
+              const next = templates.find((entry) => entry.id === event.target.value)
+              if (!next) return
+              setSelected(next.id)
+              setParams(next.defaults)
+            }}
+          >
+            {templates.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <p className="hint">{template.description}</p>
+      <p className="hint">
+        Also mounts the built-in {template.stack} skills: the authoring skill on research, planner,
+        implementer, verifier and reviewer, and a trimmed execution skill on the executer.
+      </p>
       <label>
         Generated tests may be written to
         <input
@@ -58,7 +83,7 @@ export function TemplatePanel({ binding, tower }: { binding: Binding; tower: Tow
         onClick={() => {
           if (
             !window.confirm(
-              'This replaces the authority of the implementer, executer and web reader, plus budgets, review policy and offline mode.',
+              'This replaces the authority of the implementer, executer and web reader, plus budgets, review policy, offline mode and the built-in test skills.',
             )
           )
             return

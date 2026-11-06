@@ -1,4 +1,5 @@
 import type { Binding, Budgets, OfflineConfig, ReviewPolicy } from '../src/types.js'
+import { BUILTIN_SKILL_IDS, skillsForAgent, type TestStack } from './builtin-skills.js'
 
 export interface TemplateParams {
   /** Where generated tests may be written. */
@@ -14,6 +15,8 @@ export interface GovernanceTemplate {
   name: string
   description: string
   defaults: TemplateParams
+  /** The test stack whose built-in skills this template mounts. */
+  stack: TestStack
 }
 
 export const TEMPLATES: GovernanceTemplate[] = [
@@ -23,10 +26,37 @@ export const TEMPLATES: GovernanceTemplate[] = [
     description:
       'Writes only under the generated-tests folder, runs one approved command, reads one staging host, ' +
       'repairs at most twice, and forces human review for checkout and payment changes or changed assertions.',
+    stack: 'playwright',
     defaults: {
       testPath: 'tests/generated/**',
       command: 'npm run test:e2e -- cart-remove-item',
       stagingHost: 'staging.example.test',
+    },
+  },
+  {
+    id: 'karate-api-test-generator',
+    name: 'Karate API test generator (Gradle)',
+    description:
+      'Writes only Karate features under the allowed folder, runs one approved Gradle command, reads one ' +
+      'staging API host, repairs at most twice, and forces human review for payment changes or changed assertions.',
+    stack: 'karate',
+    defaults: {
+      testPath: 'src/test/java/**',
+      command: './gradlew test --tests UsersRunner',
+      stagingHost: 'api.staging.example.test',
+    },
+  },
+  {
+    id: 'mobile-test-generator',
+    name: 'Mobile test generator (Appium, Maestro)',
+    description:
+      'Writes only mobile tests or flows under the allowed folder, runs one approved command on a simulator ' +
+      'or emulator, has no web access, repairs at most twice, and forces human review for changed assertions.',
+    stack: 'mobile',
+    defaults: {
+      testPath: '.maestro/**',
+      command: 'maestro test .maestro --format junit --output build/maestro-report.xml',
+      stagingHost: '',
     },
   },
 ]
@@ -62,7 +92,8 @@ export interface TemplateResult {
 
 /**
  * Applies a template's authority to a binding's agents. Instructions are left alone so applying a
- * template never creates an unreviewed prompt change; skills are chosen per repository.
+ * template never creates an unreviewed prompt change. It mounts the stack's built-in skills and leaves
+ * any other skill the owner chose.
  */
 export function applyTemplate(binding: Binding, templateId: string, params: TemplateParams): TemplateResult {
   if (!TEMPLATES.some((template) => template.id === templateId)) throw new Error('Unknown template.')
@@ -78,6 +109,14 @@ export function applyTemplate(binding: Binding, templateId: string, params: Temp
     implementer.authority.bash = { ...implementer.authority.bash, default: 'deny', allow: [] }
     implementer.authority.webfetch = { default: 'deny', allow: [], deny: [] }
     implementer.authority.delegation = { enabled: false, allowedAgents: [], maxDepth: 1 }
+  }
+  // Skills: replace any built-in test skill with this stack's, and leave every other skill alone.
+  const template = TEMPLATES.find((entry) => entry.id === templateId)!
+  for (const agent of agents) {
+    agent.skills = [
+      ...agent.skills.filter((id) => !BUILTIN_SKILL_IDS.includes(id)),
+      ...skillsForAgent(template.stack, agent.id),
+    ]
   }
   const executer = get('executer')
   if (executer) {

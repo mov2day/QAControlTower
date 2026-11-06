@@ -207,6 +207,12 @@ export const applyTemplateBody = z.object({
     .default({}),
 })
 
+export const importSkillBody = z.object({
+  id: z.string().regex(SKILL_ID).max(100),
+  repositoryPath: z.string().max(500).nullable().optional(),
+  as: z.string().regex(SKILL_ID).max(100).optional(),
+})
+
 export const probeBody = z.object({
   agentId: z.string().min(1).max(100),
   tool: z.string().regex(/^[A-Za-z0-9_.:-]{1,100}$/),

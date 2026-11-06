@@ -82,6 +82,27 @@ describe('Playwright adapter (checked against a real 1.63 report)', () => {
   })
 })
 
+describe('JUnit adapter on Karate (Gradle) and Maestro reports', () => {
+  it('reads a Karate scenario failure with its status mismatch', () => {
+    const report = parseReport('junit', fixture('junit-karate-gradle.xml'))
+    expect(report.tests.map((t) => [t.name, t.status])).toEqual([
+      ['[1:5] lists users', 'passed'],
+      ['[1:12] creates a user', 'passed'],
+      ['[1:20] returns 404 for a missing user', 'failed'],
+    ])
+    expect(report.tests[2].errorMessage).toContain('status code was: 500, expected: 404')
+  })
+
+  it('reads a Maestro flow failure', () => {
+    const report = parseReport('junit', fixture('junit-maestro.xml'))
+    expect(report.tests.map((t) => [t.name, t.status])).toEqual([
+      ['login', 'passed'],
+      ['checkout', 'failed'],
+    ])
+    expect(report.tests[1].errorMessage).toContain('Order confirmed')
+  })
+})
+
 describe('JUnit adapter', () => {
   const report = parseReport('junit', fixture('junit-basic.xml'))
 
