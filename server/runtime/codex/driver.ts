@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import type { CommandRecord, LaunchContext, Usage } from '../../../src/types.js'
+import type { Binding, CommandRecord, LaunchContext, Usage } from '../../../src/types.js'
 import type { PluginPolicy } from '../../policy.js'
 import { decideToolCall, runAllowlistedCommand } from '../decision.js'
 import { childEnvironment } from '../env.js'
@@ -20,6 +20,7 @@ import type {
   TurnResult,
 } from '../types.js'
 import { AppServerClient, spawnAppServer, type Transport } from './app-server.js'
+import { codexAgentInstructions } from './compile.js'
 import { codexSignIn, towerCodexHome, type CodexSignIn } from './driver-home.js'
 import { codexConfigToml, profileId, stageSandbox } from './driver-profile.js'
 import type { AskForApproval } from './protocol/v2/AskForApproval.js'
@@ -54,6 +55,9 @@ import type { TurnStartResponse } from './protocol/v2/TurnStartResponse.js'
 
 export const RUN_COMMAND_TOOL = 'ct_run_command'
 
+/** Added to an Execute agent's instructions, which speak of running commands without naming a tool. */
+export const RUN_COMMAND_NOTE = `Run each command with the ${RUN_COMMAND_TOOL} tool, one command per call and without shell operators. It runs the command in the Tower's sandbox and returns the real exit code; commands run in your own shell do not count.`
+
 /** Ask for every category, so requests reach the Tower rather than being settled by Codex. */
 export const APPROVALS: AskForApproval = {
   granular: {
@@ -75,6 +79,11 @@ export const MAX_DECLINE_EXPLANATIONS = 3
 export interface CodexDriverOptions {
   /** The signed policy deployed in the repository; null means nothing was published, and nothing runs. */
   policyFor(repositoryPath: string): Promise<PluginPolicy | null>
+  /**
+   * The binding a repository is governed by. The policy carries rules only, so each stage's instructions come
+   * from here; a stage without a binding does not start.
+   */
+  binding(repositoryPath: string): Binding | null | undefined
   /**
    * The Tower's own Codex home, signed in once by the person (`driver-home.ts`); defaults to
    * `towerCodexHome()`. The driver rewrites its `config.toml`. Never `~/.codex`, and there is no fallback to it.
@@ -350,7 +359,23 @@ export class CodexDriver implements RuntimeDriver {
 
   private async startThread(server: Server, session: Session, agent: string, model: string | null) {
     const execute = this.executeAgents.has(agent)
-    const instructions = editInstructions(server.policy.agents[agent]?.edit)
+    const binding = this.options.binding(session.repositoryPath)
+    if (!binding) {
+      throw new Error(`No binding governs ${session.repositoryPath}, so no Codex stage can run there.`)
+    }
+    const prompt = codexAgentInstructions(binding, agent)
+    if (prompt === null) {
+      throw new Error(`Agent "${agent}" is not active in this binding; nothing was sent to Codex.`)
+    }
+    // A stage thread is not a Codex subagent, so `.codex/agents/<id>.toml` is never applied to it: the agent's
+    // instructions have to travel with the thread.
+    const instructions = [
+      prompt,
+      execute ? RUN_COMMAND_NOTE : null,
+      editInstructions(server.policy.agents[agent]?.edit),
+    ]
+      .filter(Boolean)
+      .join('\n\n')
     const params: ThreadStartParams = {
       cwd: session.repositoryPath,
       approvalPolicy: APPROVALS,

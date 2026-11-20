@@ -84,6 +84,21 @@ const allows = (policy: { default: string; allow: string[] }) =>
   policy.default === 'allow' || policy.allow.length > 0
 const unique = (items: string[]) => [...new Set(items)]
 
+/** An agent's instructions as Codex gets them: its agent file, and the stage thread of a Tower-driven run. */
+export const codexInstructions = (agent: AgentConfig): string => agent.prompt.trimEnd()
+
+/**
+ * The instructions of one active agent, as `compileCodex` writes them to `.codex/agents/<id>.toml`; null when
+ * the binding is revoked or the agent is not active in it. Codex agents get no reader note: quarantined
+ * readers are not delegated to in Codex (MCP tools run in the session itself).
+ */
+export function codexAgentInstructions(source: Binding, agentId: string): string | null {
+  const binding = effectiveBinding(source)
+  if (binding.status === 'revoked' || !activeAgentIds(binding).has(agentId)) return null
+  const agent = binding.agents.find((entry) => entry.id === agentId)
+  return agent ? codexInstructions(agent) : null
+}
+
 function agentFile(agent: AgentConfig, model: string | null): string {
   const lines = ['# Written by the Control Tower; republishing replaces it.']
   if (model) lines.push(`model = ${JSON.stringify(model)}`)
@@ -91,7 +106,7 @@ function agentFile(agent: AgentConfig, model: string | null): string {
     `sandbox_mode = ${JSON.stringify(allows(agent.authority.edit) ? 'workspace-write' : 'read-only')}`,
   )
   return editToml(`${lines.join('\n')}\n`, {
-    set: [{ path: ['developer_instructions'], value: agent.prompt.trimEnd() }],
+    set: [{ path: ['developer_instructions'], value: codexInstructions(agent) }],
     remove: [],
   })
 }

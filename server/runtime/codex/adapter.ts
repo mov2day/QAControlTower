@@ -1,4 +1,5 @@
-import type { McpServerInfo } from '../../../src/types.js'
+import { resolve } from 'node:path'
+import type { Binding, McpServerInfo } from '../../../src/types.js'
 import { mcpReaderId } from '../../mcp.js'
 import { describeLaunch, whichBinary } from '../launch.js'
 import type { RuntimeAdapter, RuntimeDriver, RuntimeIntrospection, RuntimeModel } from '../types.js'
@@ -14,6 +15,21 @@ export interface CodexAdapterOptions {
   codexHome?: string
   command?: string
   driver?: RuntimeDriver
+  /** The binding a repository is governed by; the driver takes each stage's instructions from it. */
+  binding?(repositoryPath: string): Binding | null | undefined
+}
+
+/** The live Codex binding for a repository, if any. */
+export function codexBindingFor(bindings: Binding[], repositoryPath: string): Binding | null {
+  const target = resolve(repositoryPath)
+  return (
+    bindings.find(
+      (binding) =>
+        binding.runtime === 'codex' &&
+        binding.status !== 'revoked' &&
+        resolve(binding.repositoryPath) === target,
+    ) ?? null
+  )
 }
 
 export const codexHomeOf = (options: CodexAdapterOptions = {}) => options.codexHome ?? towerCodexHome()
@@ -91,7 +107,10 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): RuntimeAd
     // organisation narrowing and an emergency deny reach Tower-driven runs the same way.
     driver:
       options.driver ??
-      createCodexDriver({ policyFor: (repositoryPath) => materializer.readPolicy(repositoryPath) }),
+      createCodexDriver({
+        policyFor: (repositoryPath) => materializer.readPolicy(repositoryPath),
+        binding: options.binding ?? (() => null),
+      }),
     materializer,
     introspection: createCodexIntrospection(options),
   }

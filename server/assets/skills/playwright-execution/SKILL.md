@@ -23,3 +23,5 @@ You run one approved command and report. You do not edit files and you do not fi
 
 ## Report
 Exact command, exit code, counts, then one line per failure: `title | file | class | first error line`. Never claim success when the exit code is non-zero or a test is flaky.
+
+When the `qa-failure-triage` skill is available, use its rules to classify and to quote the evidence for each class.

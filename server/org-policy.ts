@@ -1,4 +1,11 @@
-import type { AgentConfig, Baseline, Binding, OrgPolicy, PatternPolicy } from '../src/types.js'
+import type {
+  AgentConfig,
+  Baseline,
+  Binding,
+  OrgPolicy,
+  PatternPolicy,
+  PublishedConfig,
+} from '../src/types.js'
 import { canonicalJson, sha256 } from './hash.js'
 
 export const EMPTY_ORG_POLICY: OrgPolicy = { denyRead: [], denyEdit: [], denyCommands: [], allowedHosts: [] }
@@ -93,22 +100,44 @@ export function applyBaseline(binding: Binding): Binding {
 export const narrowForDeploy = (binding: Binding, org: OrgPolicy | null | undefined): Binding =>
   applyOrgPolicy(applyBaseline(binding), org)
 
+/** Everything an agent runs under, as one value: what is hashed, kept at publish and restored on discard. */
+export const configSnapshot = (binding: Binding): PublishedConfig => ({
+  agents: binding.agents,
+  pipeline: binding.pipeline,
+  budgets: binding.budgets,
+  reviewPolicy: binding.reviewPolicy,
+  mcpAccess: binding.mcpAccess ?? [],
+  baseline: binding.baseline ?? null,
+  defaultModel: binding.defaultModel,
+  revokedSkills: (binding.revokedSkills ?? []).map((entry) => entry.id),
+  offline: binding.offline ?? null,
+  // Only when set, so bindings from before required guarantees keep their hash.
+  ...(binding.requiredGuarantees?.length
+    ? { requiredGuarantees: [...binding.requiredGuarantees].sort() }
+    : {}),
+})
+
 /** Identity of everything an agent runs under, so unpublished edits can be told from what is enforced. */
 export const configHash = (binding: Binding): string =>
-  sha256(
-    canonicalJson({
-      agents: binding.agents,
-      pipeline: binding.pipeline,
-      budgets: binding.budgets,
-      reviewPolicy: binding.reviewPolicy,
-      mcpAccess: binding.mcpAccess ?? [],
-      baseline: binding.baseline ?? null,
-      defaultModel: binding.defaultModel,
-      revokedSkills: (binding.revokedSkills ?? []).map((entry) => entry.id),
-      offline: binding.offline ?? null,
-      // Only when set, so bindings from before required guarantees keep their hash.
-      ...(binding.requiredGuarantees?.length
-        ? { requiredGuarantees: [...binding.requiredGuarantees].sort() }
-        : {}),
-    }),
-  ).slice(0, 16)
+  sha256(canonicalJson(configSnapshot(binding))).slice(0, 16)
+
+/**
+ * Puts a binding's editable configuration back to what was published. Skill revocations are their own
+ * audited action and stay as they are, so a skill revoked since then is dropped from the restored agents.
+ */
+export function restorePublishedConfig(binding: Binding, config: PublishedConfig): void {
+  const revoked = new Set((binding.revokedSkills ?? []).map((entry) => entry.id))
+  const copy = structuredClone(config)
+  binding.agents = copy.agents.map((agent) => ({
+    ...agent,
+    skills: agent.skills.filter((id) => !revoked.has(id)),
+  }))
+  binding.pipeline = copy.pipeline
+  binding.budgets = copy.budgets
+  binding.reviewPolicy = copy.reviewPolicy
+  binding.mcpAccess = copy.mcpAccess
+  binding.baseline = copy.baseline ?? undefined
+  binding.defaultModel = copy.defaultModel
+  binding.offline = copy.offline ?? undefined
+  binding.requiredGuarantees = copy.requiredGuarantees?.length ? copy.requiredGuarantees : undefined
+}

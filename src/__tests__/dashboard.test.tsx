@@ -93,7 +93,10 @@ describe('Dashboard', () => {
       </MemoryRouter>,
     )
     expect(screen.getByRole('link', { name: 'Review checkout' })).toHaveAttribute('href', '/runs/run-1')
-    expect(screen.getByRole('link', { name: 'new-repo' })).toHaveAttribute('href', '/bindings/binding-1')
+    expect(screen.getByRole('link', { name: 'new-repo' })).toHaveAttribute(
+      'href',
+      '/bindings/binding-1/setup',
+    )
   })
 
   it('identifies an untrusted Codex project as a publish-time observation', () => {
@@ -148,7 +151,7 @@ describe('Dashboard', () => {
     expect(await screen.findByText('Published skill changed: checkout')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'shop' })).toHaveAttribute(
       'href',
-      '/bindings/shop-binding?tab=skills',
+      '/bindings/shop-binding/policy/skills',
     )
   })
 

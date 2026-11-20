@@ -4,6 +4,7 @@ import type {
   ArtifactAvailability,
   ArtifactRecord,
   FailureCategory,
+  FailureCluster,
   FailureRecord,
   IngestionReceipt,
   TestAttachment,
@@ -11,6 +12,7 @@ import type {
   TestResult,
   TestStatus,
 } from '../src/types.js'
+import type { HistoryRow } from './test-history.js'
 
 type Row = Record<string, unknown>
 const text = (value: unknown) => (value === null || value === undefined ? null : String(value))
@@ -392,6 +394,53 @@ export class EvidenceRepository {
       .prepare('SELECT * FROM failure_records WHERE run_id = ? ORDER BY at, id')
       .all(runId)
       .map(failureOf)
+  }
+
+  /** Every result of the given runs, lightest columns only: the raw material for history across runs. */
+  resultsForRuns(runIds: string[]): HistoryRow[] {
+    if (runIds.length === 0) return []
+    return this.db
+      .prepare(
+        `SELECT run_id, identity, suite, name, file, retry, status, duration_ms FROM test_results
+         WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY run_id, identity, retry`,
+      )
+      .all(JSON.stringify(runIds))
+      .map((row) => ({
+        runId: String(row.run_id),
+        identity: String(row.identity),
+        suite: String(row.suite),
+        name: String(row.name),
+        file: text(row.file),
+        retry: Number(row.retry),
+        status: String(row.status),
+        durationMs: row.duration_ms === null ? null : Number(row.duration_ms),
+      }))
+  }
+
+  /** Failures of one repository grouped by fingerprint, the most widespread first. */
+  failureClusters(bindingId: string, limit = 20): FailureCluster[] {
+    const latest = this.db.prepare(
+      'SELECT title, category, run_id FROM failure_records WHERE binding_id = ? AND fingerprint = ? ORDER BY at DESC, id DESC LIMIT 1',
+    )
+    return this.db
+      .prepare(
+        `SELECT fingerprint, COUNT(*) AS n, COUNT(DISTINCT run_id) AS runs, MIN(at) AS first_seen, MAX(at) AS last_seen
+         FROM failure_records WHERE binding_id = ? GROUP BY fingerprint ORDER BY runs DESC, last_seen DESC LIMIT ?`,
+      )
+      .all(bindingId, limit)
+      .map((row) => {
+        const newest = latest.get(bindingId, String(row.fingerprint))
+        return {
+          fingerprint: String(row.fingerprint),
+          category: String(newest?.category ?? 'unknown'),
+          title: String(newest?.title ?? ''),
+          occurrences: Number(row.n),
+          runs: Number(row.runs),
+          firstSeen: String(row.first_seen),
+          lastSeen: String(row.last_seen),
+          lastRunId: String(newest?.run_id ?? ''),
+        }
+      })
   }
 
   /** Other runs of the same repository that failed the same way. */

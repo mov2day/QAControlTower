@@ -158,6 +158,31 @@ describe('Orchestrator pipeline', () => {
     expect((await settle(run.id)).launch).toEqual(launch)
   })
 
+  it('refuses a second run in a repository while one is still active', async () => {
+    let release = () => {}
+    const held = new Promise<void>((done) => (release = done))
+    const { pool } = fakePool({ reply: (agent) => `${agent} finished` })
+    const binding = await seed(newBinding(['research']))
+    const driver = pool.forBinding(binding).driver
+    const prompt = driver.prompt.bind(driver)
+    driver.prompt = async (...args: Parameters<typeof prompt>) => (await held, prompt(...args))
+    const orchestrator = new Orchestrator(store, pool)
+
+    const first = await orchestrator.startRun(binding, 'Explain the cart')
+    await expect(orchestrator.startRun(binding, 'Explain the checkout')).rejects.toMatchObject({
+      status: 409,
+      code: 'run_active',
+      message: expect.stringContaining(first.id),
+    })
+    expect(store.get().runs).toHaveLength(1)
+
+    release()
+    await settle(first.id)
+    const second = await orchestrator.startRun(binding, 'Explain the checkout')
+    expect(second.id).not.toBe(first.id)
+    await settle(second.id)
+  })
+
   it('still starts a run when the runtime cannot be described, and records the gap', async () => {
     const { pool } = fakePool({ reply: (agent) => `${agent} finished` })
     const binding = await seed(newBinding(['research']))
@@ -267,7 +292,12 @@ describe('Orchestrator pipeline', () => {
   })
 
   it('shows a stage only approved repo memory, records it on the run, and proposes what Execute learned', async () => {
-    const memoryStore = new SqliteTowerStore(':memory:', () => ({ bindings: [], runs: [], audit: [], settings: { repositoryRoots: [] } }))
+    const memoryStore = new SqliteTowerStore(':memory:', () => ({
+      bindings: [],
+      runs: [],
+      audit: [],
+      settings: { repositoryRoots: [] },
+    }))
     await memoryStore.load()
     const memory = new RepoMemory(memoryStore.database)
     const binding = await seed(newBinding(['implement', 'execute']))
@@ -359,6 +389,29 @@ describe('Orchestrator pipeline', () => {
     expect(done.status).toBe('awaiting_review')
     expect(done.escalation).toMatchObject({ reason: 'repair_budget_exhausted', stage: 'execute' })
     expect(done.repairs).toHaveLength(1)
+  })
+
+  it('carries a failing run on to Verify when the pipeline investigates failures', async () => {
+    const { pool } = fakePool({
+      reply: () => 'ok',
+      commands: (agent) => (agent === 'executer' ? [{ command: 'npm test', exit: 1 }] : []),
+    })
+    const binding = await seed(
+      newBinding(['research', 'execute', 'verify'], {
+        budgets: { maxRunMinutes: 5, maxRepairAttempts: 1, maxReviewRounds: 1, onTestFailure: 'report' },
+      }),
+    )
+    // "investigate why" would narrow a change pipeline to research alone.
+    const run = await new Orchestrator(store, pool).startRun(binding, 'investigate why the cart test fails')
+    const done = await settle(run.id)
+
+    expect(done.escalation).toBeNull()
+    expect(done.repairs).toHaveLength(0)
+    expect(done.stages.map((stage) => `${stage.stage}:${stage.status}`)).toEqual([
+      'research:passed',
+      'execute:passed',
+      'verify:passed',
+    ])
   })
 
   it('escalates when Execute produced no evidence at all', async () => {

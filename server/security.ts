@@ -21,7 +21,8 @@ export function requiredPermission(method: string, pathname: string): Permission
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/probe$/.test(pathname)) return 'read'
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/(rules-check|pattern-counts)$/.test(pathname))
     return 'read'
-  if (method === 'POST' && /^\/api\/bindings\/[^/]+\/apply-template$/.test(pathname)) return 'bindings:write'
+  if (method === 'POST' && /^\/api\/bindings\/[^/]+\/(apply-template|discard-draft)$/.test(pathname))
+    return 'bindings:write'
   if (
     method === 'POST' &&
     /^\/api\/bindings\/[^/]+\/(revoke|skills\/[^/]+\/(revoke|restore))$/.test(pathname)
@@ -30,6 +31,10 @@ export function requiredPermission(method: string, pathname: string): Permission
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/reinstate\/request$/.test(pathname)) return 'revoke'
   if (method === 'DELETE' && /^\/api\/bindings\/[^/]+\/reinstate$/.test(pathname)) return 'revoke'
   if (method === 'POST' && pathname === '/api/runs') return 'run:start'
+  // A trigger starts runs on its owner's behalf, so creating or changing one needs the same right.
+  if (pathname === '/api/triggers' || /^\/api\/triggers\/[^/]+(\/(fire|token))?$/.test(pathname))
+    return 'run:start'
+  if (method === 'DELETE' && /^\/api\/queue\/[^/]+$/.test(pathname)) return 'run:cancel'
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/instructions\/[^/]+\/approve$/.test(pathname))
     return 'instruction:approve'
   if (method === 'POST' && /^\/api\/runs\/[^/]+\/review$/.test(pathname)) return 'run:review'
@@ -56,6 +61,50 @@ export interface Principal {
 interface TokenRecord extends Principal {
   hash: string
   createdAt: string
+  /** After this moment the token no longer signs in; absent means it does not expire. */
+  expiresAt?: string | null
+  /** Last successful use, written at most every few minutes. */
+  lastUsedAt?: string | null
+}
+
+/** How stale the stored `lastUsedAt` may get before it is written again. */
+const LAST_USED_WRITE_MS = 5 * 60_000
+
+const expired = (record: TokenRecord, now: number) =>
+  Boolean(record.expiresAt) && Date.parse(record.expiresAt!) <= now
+
+/**
+ * Slows guessing of a bearer token: after too many wrong tokens from one address, that address is
+ * refused outright until the window ends. Random tokens cannot be guessed anyway; a chosen
+ * `CT_API_TOKEN` might be.
+ */
+export class FailedAuthThrottle {
+  private readonly failures = new Map<string, { count: number; resetAt: number }>()
+
+  constructor(
+    private readonly limit = 20,
+    private readonly windowMs = 60_000,
+  ) {}
+
+  /** Seconds until this address may try again, or 0 when it is not blocked. */
+  retryAfter(address: string, now = Date.now()): number {
+    const entry = this.failures.get(address)
+    if (!entry) return 0
+    if (entry.resetAt <= now) {
+      this.failures.delete(address)
+      return 0
+    }
+    return entry.count >= this.limit ? Math.ceil((entry.resetAt - now) / 1000) : 0
+  }
+
+  fail(address: string, now = Date.now()): void {
+    const entry = this.failures.get(address)
+    if (!entry || entry.resetAt <= now) {
+      // Addresses that failed once and never returned must not pile up.
+      if (this.failures.size > 10_000) this.failures.clear()
+      this.failures.set(address, { count: 1, resetAt: now + this.windowMs })
+    } else entry.count += 1
+  }
 }
 
 interface AuthFile {
@@ -105,46 +154,70 @@ export class AuthStore {
     return null
   }
 
-  private async save() {
-    await mkdir(dirname(this.path), { recursive: true })
-    const temporary = `${this.path}.tmp`
-    await writeFile(temporary, JSON.stringify(this.file, null, 2), { encoding: 'utf8', mode: 0o600 })
-    await rename(temporary, this.path)
+  /** One write at a time: they share a temporary file. */
+  private saving: Promise<void> = Promise.resolve()
+
+  private save(): Promise<void> {
+    const next = this.saving.then(async () => {
+      await mkdir(dirname(this.path), { recursive: true })
+      const temporary = `${this.path}.tmp`
+      await writeFile(temporary, JSON.stringify(this.file, null, 2), { encoding: 'utf8', mode: 0o600 })
+      await rename(temporary, this.path)
+    })
+    this.saving = next.catch(() => undefined)
+    return next
   }
 
-  authenticate(token: string | null): Principal | null {
+  authenticate(token: string | null, now = Date.now()): Principal | null {
     if (!token) return null
     const hash = sha256(token)
     if (this.envAdmin && equal(hash, this.envAdmin.hash)) return this.envAdmin.principal
     const match = this.file.tokens.find((record) => equal(hash, record.hash))
-    return match ? { id: match.id, name: match.name, role: match.role } : null
+    if (!match || expired(match, now)) return null
+    if (!match.lastUsedAt || now - Date.parse(match.lastUsedAt) >= LAST_USED_WRITE_MS) {
+      match.lastUsedAt = new Date(now).toISOString()
+      // Bookkeeping only: a failed write must not refuse a valid token.
+      void this.save().catch((error) => console.error('[auth] could not record token use:', error))
+    }
+    return { id: match.id, name: match.name, role: match.role }
   }
 
   list() {
-    return this.file.tokens.map(({ id, name, role, createdAt }) => ({ id, name, role, createdAt }))
+    return this.file.tokens.map(({ id, name, role, createdAt, expiresAt, lastUsedAt }) => ({
+      id,
+      name,
+      role,
+      createdAt,
+      expiresAt: expiresAt ?? null,
+      lastUsedAt: lastUsedAt ?? null,
+    }))
   }
 
-  async createToken(name: string, role: Role) {
+  async createToken(name: string, role: Role, expiresInDays?: number) {
     const token = `ct_${randomBytes(32).toString('base64url')}`
+    const created = Date.now()
     const record: TokenRecord = {
       id: `tok_${randomUUID().slice(0, 8)}`,
       name,
       role,
       hash: sha256(token),
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(created).toISOString(),
+      expiresAt: expiresInDays ? new Date(created + expiresInDays * 86_400_000).toISOString() : null,
+      lastUsedAt: null,
     }
     this.file.tokens.push(record)
     await this.save()
-    return { token, record: { id: record.id, name, role, createdAt: record.createdAt } }
+    return {
+      token,
+      record: { id: record.id, name, role, createdAt: record.createdAt, expiresAt: record.expiresAt ?? null },
+    }
   }
 
-  async revokeToken(id: string): Promise<boolean> {
+  async revokeToken(id: string, now = Date.now()): Promise<boolean> {
     const target = this.file.tokens.find((record) => record.id === id)
     if (!target) return false
-    if (
-      target.role === 'admin' &&
-      this.file.tokens.filter((record) => record.role === 'admin').length === 1
-    ) {
+    const liveAdmins = this.file.tokens.filter((record) => record.role === 'admin' && !expired(record, now))
+    if (liveAdmins.length === 1 && liveAdmins[0] === target) {
       throw new Error('The last admin token cannot be revoked.')
     }
     this.file.tokens = this.file.tokens.filter((record) => record.id !== id)
@@ -154,7 +227,11 @@ export class AuthStore {
 
   /** Secret shared with the plugin deployed for one binding. */
   adminCount(): number {
-    return this.file.tokens.filter((record) => record.role === 'admin').length + (this.envAdmin ? 1 : 0)
+    const now = Date.now()
+    return (
+      this.file.tokens.filter((record) => record.role === 'admin' && !expired(record, now)).length +
+      (this.envAdmin ? 1 : 0)
+    )
   }
 
   pluginSecret(bindingId: string): string {
@@ -202,6 +279,8 @@ export function allowedRequestOrigins(
   extraOrigins: string[],
 ): RequestOrigins {
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, ...extraHosts])
-  const origins = new Set(['http://127.0.0.1:5173', 'http://localhost:5173', ...extraOrigins])
+  // The Tower's own pages (the built UI it serves) and the Vite dev server.
+  const own = [...hosts].map((host) => `http://${host}`)
+  const origins = new Set([...own, 'http://127.0.0.1:5173', 'http://localhost:5173', ...extraOrigins])
   return { hosts, origins }
 }

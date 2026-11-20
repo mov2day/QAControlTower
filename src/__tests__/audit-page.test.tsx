@@ -165,6 +165,6 @@ describe('Audit page', () => {
     fail = true
     open()
     expect(await screen.findByRole('alert')).toHaveTextContent('database busy')
-    expect(screen.getByRole('heading', { name: 'Audit search' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Audit' })).toBeInTheDocument()
   })
 })

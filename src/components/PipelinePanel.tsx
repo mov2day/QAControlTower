@@ -39,8 +39,8 @@ export function PipelinePanel({ binding, models, patch }: Props) {
             return (
               <tr key={stage}>
                 <td>{stage}</td>
-                <td>{gate.agentId}</td>
-                <td>
+                <td data-label="Agent">{gate.agentId}</td>
+                <td data-label="Enabled">
                   <input
                     type="checkbox"
                     aria-label={`Enable ${stage}`}
@@ -48,7 +48,7 @@ export function PipelinePanel({ binding, models, patch }: Props) {
                     onChange={(event) => update({ enabled: event.target.checked })}
                   />
                 </td>
-                <td>
+                <td data-label="Auto review">
                   <input
                     type="checkbox"
                     aria-label={`Auto review ${stage}`}
@@ -56,7 +56,7 @@ export function PipelinePanel({ binding, models, patch }: Props) {
                     onChange={(event) => update({ autoReview: event.target.checked })}
                   />
                 </td>
-                <td>
+                <td data-label="Human review">
                   <select
                     aria-label={`Review mode for ${stage}`}
                     value={gate.review}
@@ -66,7 +66,7 @@ export function PipelinePanel({ binding, models, patch }: Props) {
                     <option value="off">off</option>
                   </select>
                 </td>
-                <td>
+                <td data-label="Rework rounds">
                   <input
                     type="number"
                     min={0}

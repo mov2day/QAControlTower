@@ -42,5 +42,8 @@ Instructions only. They never widen what you are allowed to edit or run: the pol
 - Fix a failing scenario by correcting the request, the data or the schema marker.
 - **Never remove or loosen a `match` or status assertion to get a pass.** Changing an expectation is a product decision for a person.
 
+## Going deeper
+See `references/patterns.md` for schema reuse, auth, owned test data, negative and permission cases, retries and reading a failure. For what to test and how deeply, use the `qa-test-design` skill when it is available.
+
 ## Anti-patterns
 - Asserting only the status, `match response contains` where an exact schema is known, copy-pasted scenarios, hard-coded IDs from staging, tests that depend on run order.

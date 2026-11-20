@@ -1,0 +1,1479 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>QA Control Tower — Product concept</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --ink: #1b3028;
+        --muted: #73837a;
+        --line: #e1e9e2;
+        --green: #17684d;
+        --pale: #eaf4ea;
+        --canvas: #f4f7f3;
+        --amber: #9c6a14;
+        --red: #a44840;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--canvas);
+        color: var(--ink);
+        font:
+          13px/1.5 'DM Sans',
+          sans-serif;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:focus-visible,
+      a:focus-visible,
+      input:focus-visible,
+      select:focus-visible,
+      textarea:focus-visible {
+        outline: 3px solid #77ae86;
+        outline-offset: 2px;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: 230px minmax(0, 1fr);
+        min-height: 100vh;
+      }
+      .side {
+        background: #fff;
+        border-right: 1px solid var(--line);
+        padding: 22px 14px;
+        display: flex;
+        flex-direction: column;
+      }
+      .brand {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 0 8px 30px;
+        font:
+          800 14px Manrope,
+          sans-serif;
+        letter-spacing: -0.04em;
+      }
+      .logo {
+        width: 33px;
+        height: 33px;
+        display: grid;
+        place-items: center;
+        border-radius: 10px;
+        background: #173b2c;
+        color: #c8ee76;
+        font-size: 20px;
+      }
+      .section-label {
+        color: #9aaa9e;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        font-size: 10px;
+        font-weight: 700;
+        margin: 22px 10px 8px;
+      }
+      .nav button,
+      .repo-link {
+        border: 0;
+        width: 100%;
+        background: none;
+        text-align: left;
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        color: #708178;
+        font-weight: 600;
+        padding: 10px;
+        border-radius: 7px;
+      }
+      .nav button:hover,
+      .repo-link:hover {
+        background: #f5f8f4;
+      }
+      .nav button.active,
+      .repo-link.active {
+        background: #eaf4e9;
+        color: #1e6a4a;
+      }
+      .ico {
+        width: 18px;
+        text-align: center;
+        font-size: 16px;
+      }
+      .count {
+        margin-left: auto;
+        background: #f9edcf;
+        color: #956715;
+        border-radius: 5px;
+        font-size: 10px;
+        padding: 1px 6px;
+      }
+      .repo-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #69a978;
+        margin: 0 5px;
+      }
+      .side-bottom {
+        margin-top: auto;
+        padding: 24px 10px 0;
+        color: #99a89d;
+        font-size: 11px;
+      }
+      .workspace {
+        min-width: 0;
+      }
+      .topbar {
+        height: 65px;
+        background: #fff;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 34px;
+        color: #86958a;
+      }
+      .topbar strong {
+        color: #365044;
+      }
+      .top-right {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      .demo {
+        font-size: 10px;
+        letter-spacing: 0.05em;
+        font-weight: 700;
+        color: #66806f;
+        background: #edf4eb;
+        padding: 6px 9px;
+        border-radius: 5px;
+      }
+      .avatar {
+        width: 30px;
+        height: 30px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        background: #dcebd9;
+        color: #315d43;
+        font-weight: 700;
+      }
+      .content {
+        padding: 34px;
+        max-width: 1500px;
+        margin: auto;
+      }
+      .page-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        gap: 20px;
+        margin-bottom: 26px;
+      }
+      .eyebrow {
+        text-transform: uppercase;
+        font-size: 10px;
+        letter-spacing: 0.1em;
+        font-weight: 700;
+        color: #6b9878;
+      }
+      .page-head h1 {
+        font:
+          700 clamp(25px, 3vw, 32px)/1.15 Manrope,
+          sans-serif;
+        letter-spacing: -0.055em;
+        margin: 7px 0;
+      }
+      .page-head p,
+      .sub {
+        color: var(--muted);
+        margin: 0;
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .btn {
+        border: 1px solid #dbe6dc;
+        background: #fff;
+        border-radius: 7px;
+        padding: 9px 13px;
+        color: #405c49;
+        font-weight: 700;
+        font-size: 11px;
+      }
+      .btn:hover {
+        border-color: #95b99b;
+      }
+      .btn.primary {
+        background: #1d684b;
+        border-color: #1d684b;
+        color: #fff;
+      }
+      .btn.danger {
+        color: #9b4d43;
+      }
+      .btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 12px;
+        margin-bottom: 18px;
+      }
+      .stat,
+      .panel {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+      }
+      .stat {
+        padding: 17px 18px;
+      }
+      .stat label {
+        display: block;
+        color: #819187;
+        font-size: 11px;
+      }
+      .stat strong {
+        display: block;
+        font:
+          700 27px Manrope,
+          sans-serif;
+        letter-spacing: -0.05em;
+        margin: 7px 0 1px;
+      }
+      .stat small {
+        color: #91a095;
+        font-size: 11px;
+      }
+      .stat small.warn {
+        color: var(--amber);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr);
+        gap: 15px;
+        align-items: start;
+      }
+      .stack {
+        display: grid;
+        gap: 15px;
+      }
+      .panel-head {
+        padding: 19px 21px;
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        align-items: start;
+      }
+      .panel h2,
+      .panel h3 {
+        font:
+          700 15px Manrope,
+          sans-serif;
+        letter-spacing: -0.035em;
+        margin: 0 0 4px;
+      }
+      .panel-head p,
+      .panel p.hint {
+        color: #89998e;
+        font-size: 11px;
+        margin: 0;
+      }
+      .panel-body {
+        padding: 0 21px 21px;
+      }
+      .link {
+        border: 0;
+        background: none;
+        color: #287352;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 0;
+      }
+      .tabs {
+        display: flex;
+        gap: 4px;
+        overflow: auto;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 20px;
+      }
+      .tabs button {
+        white-space: nowrap;
+        background: none;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        padding: 12px 14px;
+        color: #819187;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      .tabs button.active {
+        border-color: #277958;
+        color: #216a4b;
+      }
+      .filters {
+        display: flex;
+        gap: 6px;
+        padding: 0 21px 14px;
+        flex-wrap: wrap;
+      }
+      .filter {
+        border: 0;
+        background: transparent;
+        color: #849489;
+        padding: 6px 9px;
+        border-radius: 5px;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      .filter.active {
+        background: #eaf4e9;
+        color: #286b4d;
+      }
+      .row {
+        width: 100%;
+        border: 0;
+        border-top: 1px solid #edf2ed;
+        background: #fff;
+        text-align: left;
+        padding: 14px 21px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 12px;
+        color: inherit;
+      }
+      .row:hover {
+        background: #f8fbf8;
+      }
+      .row b {
+        display: block;
+        font-size: 12px;
+      }
+      .row small {
+        display: block;
+        color: #97a69b;
+        margin-top: 3px;
+        font-size: 11px;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        white-space: nowrap;
+        border-radius: 20px;
+        padding: 4px 8px;
+        font-size: 10px;
+        font-weight: 700;
+        background: #edf2ef;
+        color: #6e8274;
+      }
+      .badge.green {
+        background: #e8f4e8;
+        color: #347b50;
+      }
+      .badge.amber {
+        background: #fff2d9;
+        color: #9c6d19;
+      }
+      .badge.red {
+        background: #fcece9;
+        color: #9d5148;
+      }
+      .notice {
+        padding: 13px 15px;
+        border-radius: 7px;
+        background: #f4f8ef;
+        border: 1px solid #e1eddb;
+        color: #59725a;
+        font-size: 11px;
+      }
+      .notice.warn {
+        background: #fff9e9;
+        border-color: #f0e3bf;
+        color: #876a35;
+      }
+      .notice strong {
+        display: block;
+        color: #344d3a;
+        margin-bottom: 3px;
+      }
+      .divider {
+        border: 0;
+        border-top: 1px solid #edf2ed;
+        margin: 18px 0;
+      }
+      .detail-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        margin: 11px 0;
+        color: #8a9a8f;
+        font-size: 11px;
+      }
+      .detail-row b {
+        color: #40574a;
+        text-align: right;
+      }
+      .stepbar {
+        display: flex;
+        gap: 4px;
+        margin: 20px 0 7px;
+      }
+      .stepbar i {
+        flex: 1;
+        height: 5px;
+        background: #dfeadf;
+        border-radius: 5px;
+      }
+      .stepbar i.done {
+        background: #72af7d;
+      }
+      .stepbar i.current {
+        background: #e4b65c;
+      }
+      .step-label {
+        display: flex;
+        justify-content: space-between;
+        color: #93a197;
+        font-size: 10px;
+      }
+      .field {
+        display: grid;
+        gap: 6px;
+        color: #667c6e;
+        font-size: 11px;
+        font-weight: 700;
+        margin: 12px 0;
+      }
+      .field input,
+      .field select,
+      .field textarea,
+      .search {
+        width: 100%;
+        border: 1px solid #dce6dd;
+        border-radius: 6px;
+        background: white;
+        color: #354e40;
+        padding: 10px;
+        font-size: 12px;
+      }
+      .field textarea {
+        min-height: 74px;
+        resize: vertical;
+      }
+      .fields {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 0 14px;
+      }
+      .setting {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 15px;
+        padding: 14px 0;
+        border-top: 1px solid #edf2ed;
+      }
+      .setting b {
+        display: block;
+        font-size: 12px;
+      }
+      .setting small {
+        display: block;
+        color: #8c9d91;
+        font-size: 11px;
+        margin-top: 3px;
+      }
+      .setting span.value {
+        color: #538566;
+        font-size: 11px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+      .mini-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+      }
+      .mini {
+        padding: 13px;
+        border: 1px solid #e7eee7;
+        border-radius: 7px;
+      }
+      .mini small {
+        color: #91a095;
+        display: block;
+      }
+      .mini b {
+        display: block;
+        margin-top: 4px;
+      }
+      .timeline {
+        border-left: 1px solid #d6e6d8;
+        margin-left: 5px;
+      }
+      .event {
+        position: relative;
+        padding: 0 0 19px 20px;
+      }
+      .event:before {
+        content: '';
+        position: absolute;
+        width: 9px;
+        height: 9px;
+        left: -5px;
+        top: 4px;
+        background: #77b083;
+        border: 2px solid white;
+        border-radius: 50%;
+      }
+      .event small {
+        color: #9aa99f;
+        display: block;
+      }
+      .event b {
+        font-size: 12px;
+      }
+      .event p {
+        font-size: 11px;
+        color: #819287;
+        margin: 3px 0 0;
+      }
+      .table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+        font-size: 11px;
+      }
+      .table th {
+        color: #9aa99e;
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .table td,
+      .table th {
+        padding: 12px 8px;
+        border-bottom: 1px solid #edf2ed;
+      }
+      .table td {
+        color: #61766a;
+      }
+      .table td:first-child {
+        color: #314b3b;
+        font-weight: 700;
+      }
+      .note {
+        margin-top: 24px;
+        color: #94a398;
+        font-size: 11px;
+      }
+      .note a {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .toast {
+        position: fixed;
+        bottom: 24px;
+        right: 24px;
+        padding: 12px 16px;
+        background: #193c2d;
+        color: white;
+        border-radius: 7px;
+        box-shadow: 0 8px 30px #16372726;
+        z-index: 4;
+      }
+      .mobile-toggle {
+        display: none;
+      }
+      .empty {
+        padding: 20px;
+        color: #829388;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 14px;
+      }
+      @media (max-width: 950px) {
+        .shell {
+          grid-template-columns: 68px minmax(0, 1fr);
+        }
+        .side {
+          padding: 20px 10px;
+        }
+        .brand {
+          padding: 0 7px 25px;
+        }
+        .brand-text,
+        .section-label,
+        .nav button span:not(.ico),
+        .repo-list,
+        .side-bottom {
+          display: none;
+        }
+        .nav button {
+          justify-content: center;
+        }
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .content {
+          padding: 28px 22px;
+        }
+        .topbar {
+          padding: 0 22px;
+        }
+      }
+      @media (max-width: 600px) {
+        .shell {
+          display: block;
+        }
+        .side {
+          height: auto;
+          display: block;
+          padding: 8px 12px;
+          border-right: 0;
+          border-bottom: 1px solid var(--line);
+        }
+        .brand {
+          padding: 0;
+          display: inline-flex;
+        }
+        .brand-text {
+          display: inline;
+        }
+        .nav {
+          display: flex;
+          margin-top: 8px;
+          overflow: auto;
+        }
+        .nav button {
+          min-width: 48px;
+          padding: 8px;
+        }
+        .topbar {
+          height: 49px;
+          padding: 0 16px;
+        }
+        .topbar .avatar {
+          display: none;
+        }
+        .content {
+          padding: 25px 16px;
+        }
+        .page-head {
+          display: block;
+        }
+        .page-head .actions {
+          margin-top: 16px;
+        }
+        .stats {
+          grid-template-columns: repeat(2, 1fr);
+          gap: 8px;
+        }
+        .stat {
+          padding: 13px;
+        }
+        .fields,
+        .mini-grid {
+          grid-template-columns: 1fr;
+        }
+        .table-wrap {
+          overflow: auto;
+        }
+        .table {
+          min-width: 600px;
+        }
+        .demo {
+          font-size: 9px;
+        }
+        .panel-head,
+        .row {
+          padding-left: 15px;
+          padding-right: 15px;
+        }
+        .panel-body {
+          padding-left: 15px;
+          padding-right: 15px;
+        }
+        .tabs button {
+          padding: 10px;
+        }
+        .filters {
+          padding-left: 15px;
+        }
+      }
+
+      /* Operational canvas: dark navigation, light work surfaces, and a single alert accent. */
+      :root {
+        --ink: #172d27;
+        --muted: #70827a;
+        --line: #e0e8e1;
+        --green: #176b50;
+        --canvas: #f1f5f1;
+      }
+      body {
+        font-size: 13px;
+        background: var(--canvas);
+      }
+      .shell {
+        grid-template-columns: 242px minmax(0, 1fr);
+      }
+      .side {
+        background: #18382d;
+        border: 0;
+        padding: 25px 15px;
+        color: #dcebe0;
+      }
+      .brand {
+        font-size: 15px;
+        color: #fff;
+        padding: 0 9px 34px;
+        letter-spacing: -0.045em;
+      }
+      .logo {
+        background: #c7ee79;
+        color: #173b2c;
+        border-radius: 10px;
+        font-weight: 800;
+      }
+      .section-label {
+        color: #77998a;
+        font-size: 9px;
+        letter-spacing: 0.13em;
+        margin-top: 25px;
+      }
+      .nav button,
+      .repo-link {
+        color: #adbfaf;
+        padding: 11px 12px;
+        border-radius: 7px;
+      }
+      .nav button:hover,
+      .repo-link:hover {
+        background: #254b3c;
+        color: #fff;
+      }
+      .nav button.active,
+      .repo-link.active {
+        background: #325b46;
+        color: #fff;
+        box-shadow: inset 3px 0 #c7ee79;
+      }
+      .nav .ico {
+        color: #9cc1a6;
+      }
+      .nav button.active .ico {
+        color: #c7ee79;
+      }
+      .repo-dot {
+        background: #a4d989;
+        box-shadow: 0 0 0 3px #345b46;
+      }
+      .side-bottom {
+        color: #90ad9a;
+        border-top: 1px solid #345344;
+        line-height: 1.8;
+      }
+      .side-bottom a {
+        color: #d7e8d9;
+      }
+      .topbar {
+        height: 69px;
+        padding: 0 38px;
+        background: #fbfcfa;
+        color: #84958a;
+      }
+      .topbar strong {
+        font-weight: 700;
+      }
+      .content {
+        padding: 37px 38px 64px;
+        max-width: 1520px;
+      }
+      .page-head {
+        margin-bottom: 27px;
+      }
+      .page-head h1 {
+        font-size: clamp(27px, 3vw, 36px);
+        letter-spacing: -0.06em;
+        color: #173328;
+      }
+      .page-head p {
+        font-size: 13px;
+      }
+      .eyebrow {
+        color: #57866b;
+        letter-spacing: 0.13em;
+      }
+      .demo {
+        background: #ecf4e8;
+        color: #598266;
+        border: 1px solid #dcebd9;
+      }
+      .avatar {
+        background: #d4e9d5;
+        border: 2px solid white;
+        box-shadow: 0 0 0 1px #d4e5d5;
+      }
+      .btn {
+        padding: 10px 15px;
+        border-radius: 7px;
+        transition:
+          background 0.18s,
+          border-color 0.18s,
+          transform 0.18s;
+      }
+      .btn:hover {
+        transform: translateY(-1px);
+      }
+      .btn.primary {
+        background: #1a654a;
+        border-color: #1a654a;
+        box-shadow: 0 3px 8px #2867491b;
+      }
+      .stats {
+        gap: 12px;
+        margin-bottom: 20px;
+      }
+      .stat {
+        min-height: 130px;
+        position: relative;
+        padding: 19px 20px;
+        background: #fff;
+        box-shadow: 0 3px 12px #234a2f08;
+      }
+      .stat:after {
+        content: '↗';
+        position: absolute;
+        right: 18px;
+        top: 17px;
+        color: #8bab96;
+        background: #f1f7ef;
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
+        display: grid;
+        place-items: center;
+      }
+      .stat:has(.warn):after {
+        content: '!';
+        background: #fff3dc;
+        color: #a47420;
+        font-weight: 700;
+      }
+      .stat label {
+        color: #71857a;
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .stat strong {
+        font-size: 32px;
+        line-height: 1;
+        margin: 16px 0 8px;
+      }
+      .stat small {
+        font-size: 11px;
+      }
+      .grid {
+        grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
+        gap: 16px;
+      }
+      .stack {
+        gap: 16px;
+      }
+      .panel {
+        overflow: hidden;
+        box-shadow: 0 3px 14px #234a2f08;
+      }
+      .panel-head {
+        padding: 21px 22px 18px;
+      }
+      .panel h2,
+      .panel h3 {
+        font-size: 15px;
+      }
+      .panel-head p {
+        margin-top: 4px;
+      }
+      .panel-body {
+        padding: 0 22px 22px;
+      }
+      .row {
+        padding: 16px 22px;
+        transition: background 0.16s;
+      }
+      .row b {
+        font-size: 12px;
+        color: #233f31;
+      }
+      .row small {
+        margin-top: 5px;
+      }
+      .row:hover {
+        background: #f5faf4;
+      }
+      .badge {
+        font-size: 10px;
+        padding: 5px 9px;
+        letter-spacing: 0.01em;
+      }
+      .badge:before {
+        content: '';
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+      .setting {
+        padding: 15px 0;
+      }
+      .setting .value {
+        color: #3f8059;
+      }
+      .notice {
+        border-radius: 8px;
+        padding: 15px 16px;
+        line-height: 1.6;
+      }
+      .tabs {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 0 7px;
+        margin-bottom: 18px;
+      }
+      .tabs button {
+        padding: 15px 13px;
+      }
+      .tabs button.active {
+        color: #17694d;
+      }
+      .filter.active {
+        background: #e6f2e5;
+      }
+      .table th {
+        background: #f8faf7;
+      }
+      .table td,
+      .table th {
+        padding: 13px 10px;
+      }
+      .overview-band {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        background: #dcecdf;
+        border: 1px solid #d0e3d2;
+        border-radius: 9px;
+        padding: 17px 20px;
+        margin-bottom: 20px;
+      }
+      .overview-band-main {
+        display: flex;
+        align-items: center;
+        gap: 13px;
+      }
+      .overview-band-icon {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
+        background: #fff;
+        color: #367957;
+        font-size: 18px;
+      }
+      .overview-band b {
+        display: block;
+        color: #254c37;
+        font-size: 12px;
+      }
+      .overview-band small {
+        display: block;
+        color: #718d78;
+        font-size: 11px;
+        margin-top: 2px;
+      }
+      .overview-band .link {
+        white-space: nowrap;
+      }
+      .activity-topline {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        color: #72937b;
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        margin-bottom: 17px;
+      }
+      .activity-topline:before {
+        content: '';
+        width: 7px;
+        height: 7px;
+        background: #67ae76;
+        border-radius: 50%;
+      }
+      .timeline {
+        border-left-color: #d6e8d9;
+      }
+      .event {
+        padding-bottom: 20px;
+      }
+      .event:before {
+        box-shadow: 0 0 0 3px #f0f7ef;
+      }
+      .event b {
+        color: #3b5645;
+      }
+      .note {
+        margin-top: 28px;
+      }
+      .toast {
+        background: #183d2d;
+      }
+      @media (max-width: 950px) {
+        .shell {
+          grid-template-columns: 68px minmax(0, 1fr);
+        }
+        .side {
+          padding: 20px 10px;
+        }
+        .brand {
+          padding: 0 7px 25px;
+        }
+        .content {
+          padding: 28px 22px;
+        }
+        .topbar {
+          padding: 0 22px;
+        }
+        .grid {
+          grid-template-columns: 1fr;
+        }
+      }
+      @media (max-width: 600px) {
+        .shell {
+          display: block;
+        }
+        .side {
+          padding: 9px 12px;
+        }
+        .brand {
+          padding: 0;
+        }
+        .nav {
+          margin-top: 8px;
+        }
+        .content {
+          padding: 25px 16px;
+        }
+        .topbar {
+          padding: 0 16px;
+        }
+        .stats {
+          gap: 8px;
+        }
+        .stat {
+          min-height: 112px;
+          padding: 14px;
+        }
+        .stat strong {
+          font-size: 27px;
+          margin: 12px 0 6px;
+        }
+        .stat:after {
+          right: 12px;
+          top: 12px;
+        }
+        .overview-band {
+          padding: 14px;
+        }
+        .overview-band-icon {
+          display: none;
+        }
+        .overview-band small {
+          line-height: 1.4;
+        }
+        .panel-head,
+        .row {
+          padding-left: 16px;
+          padding-right: 16px;
+        }
+        .panel-body {
+          padding-left: 16px;
+          padding-right: 16px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *:before,
+        *:after {
+          transition: none !important;
+          scroll-behavior: auto !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="side">
+        <a class="brand" href="index.html"
+          ><span class="logo">⌁</span><span class="brand-text">QA Control Tower</span></a
+        >
+        <div class="section-label">Workspace</div>
+        <nav class="nav" aria-label="Main navigation">
+          <button data-page="overview"><span class="ico">◫</span><span>Overview</span></button
+          ><button data-page="repositories"><span class="ico">▦</span><span>Repositories</span></button
+          ><button data-page="runs">
+            <span class="ico">↗</span><span>Runs</span><span class="count">3</span></button
+          ><button data-page="audit"><span class="ico">≡</span><span>Audit</span></button
+          ><button data-page="admin"><span class="ico">⚙</span><span>Admin</span></button>
+        </nav>
+        <div class="repo-list">
+          <div class="section-label">Governed repositories</div>
+          <button class="repo-link" data-page="repository"><span class="repo-dot"></span>storefront</button
+          ><button class="repo-link" data-page="repository"><span class="repo-dot"></span>payments-api</button
+          ><button class="repo-link" data-page="repository"><span class="repo-dot"></span>web-app</button>
+        </div>
+        <div class="side-bottom">
+          Design concept · illustrative data<br /><a href="index.html">← Back to project</a>
+        </div>
+      </aside>
+      <div class="workspace">
+        <header class="topbar">
+          <span>Workspace &nbsp; / &nbsp; <strong id="crumb">Overview</strong></span>
+          <div class="top-right">
+            <span class="demo">CONCEPT · SAMPLE DATA</span
+            ><button class="link" data-page="audit">Activity ↗</button><span class="avatar">AM</span>
+          </div>
+        </header>
+        <main class="content" id="content"></main>
+      </div>
+    </div>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <script>
+      const runs = [
+        {
+          id: 'CT-1042',
+          name: 'Checkout accessibility update',
+          repo: 'storefront',
+          stage: 'Implement',
+          status: 'review',
+          label: 'Needs review',
+          time: '12 min ago',
+        },
+        {
+          id: 'CT-1041',
+          name: 'API contract validation',
+          repo: 'payments-api',
+          stage: 'Verify',
+          status: 'passed',
+          label: 'Passed',
+          time: '38 min ago',
+        },
+        {
+          id: 'CT-1040',
+          name: 'Update account settings',
+          repo: 'web-app',
+          stage: 'Plan',
+          status: 'progress',
+          label: 'In progress',
+          time: '1 hour ago',
+        },
+        {
+          id: 'CT-1039',
+          name: 'Improve order retry handling',
+          repo: 'orders-api',
+          stage: 'Implement',
+          status: 'progress',
+          label: 'In progress',
+          time: '2 hours ago',
+        },
+        {
+          id: 'CT-1038',
+          name: 'Refresh test fixtures',
+          repo: 'storefront',
+          stage: 'Verify',
+          status: 'passed',
+          label: 'Passed',
+          time: '3 hours ago',
+        },
+      ]
+      let page = 'overview',
+        repoTab = 'Overview',
+        recordTab = 'Attempts',
+        filter = 'All runs',
+        selected = runs[0],
+        agent = 'Implementer',
+        timer
+      const content = document.querySelector('#content')
+      const badge = (text, tone = 'green') => `<span class="badge ${tone}">${text}</span>`
+      const btn = (text, action = '', style = '') =>
+        `<button class="btn ${style}" ${action ? `data-action="${action}"` : ''}>${text}</button>`
+      const head = (eyebrow, title, desc, actions = '') =>
+        `<div class="page-head"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1><p>${desc}</p></div><div class="actions">${actions}</div></div>`
+      const panel = (title, desc, body, extra = '') =>
+        `<section class="panel"><div class="panel-head"><div><h2>${title}</h2><p>${desc}</p></div>${extra}</div><div class="panel-body">${body}</div></section>`
+      const setting = (title, desc, value) =>
+        `<div class="setting"><div><b>${title}</b><small>${desc}</small></div><span class="value">${value}</span></div>`
+      const stat = (label, value, caption, warn = false) =>
+        `<div class="stat"><label>${label}</label><strong>${value}</strong><small class="${warn ? 'warn' : ''}">${caption}</small></div>`
+      const tabs = (items, active, attr) =>
+        `<div class="tabs" role="tablist">${items.map((t) => `<button role="tab" aria-selected="${t === active}" class="${t === active ? 'active' : ''}" data-${attr}="${t}">${t}</button>`).join('')}</div>`
+      const runRows = (items) =>
+        items
+          .map(
+            (r) =>
+              `<button class="row" data-run="${r.id}"><span><b>${r.name}</b><small>${r.repo} · ${r.id} · ${r.stage} · ${r.time}</small></span>${badge(r.label, r.status === 'review' ? 'amber' : r.status === 'passed' ? 'green' : '')}</button>`,
+          )
+          .join('')
+      const sampleNote = `<p class="note">Interactive design concept using illustrative data. Controls preview workflows; no changes are made. <a href="index.html">Back to the landing page</a> · <a href="demo.md">Actual project demo</a></p>`
+      function overview() {
+        return (
+          head(
+            'Workspace overview',
+            'A clear view of the work.',
+            'See what needs a person, what is running, and where governance stands.',
+            btn('View all runs', 'go-runs', 'primary'),
+          ) +
+          `<div class="overview-band"><div class="overview-band-main"><span class="overview-band-icon">✳</span><div><b>Your control plane is looking healthy</b><small>Policies are enforced across 6 repositories. 3 runs are waiting for review.</small></div></div><button class="link" data-page="repositories">View repositories →</button></div><div class="stats">${stat('Runs in progress', '08', 'Across 4 repositories')}${stat('Waiting for review', '03', 'Human decision needed', true)}${stat('Passed this week', '24', 'Last 7 days')}${stat('Governed repositories', '06', 'Policy published')}</div><div class="grid"><div class="stack"><section class="panel"><div class="panel-head"><div><h2>Needs your attention</h2><p>Review the work before it moves forward.</p></div><button class="link" data-action="go-runs">All runs →</button></div>${runRows(runs.slice(0, 1))}<button class="row" data-page="repository"><span><b>Policy update ready to publish</b><small>storefront · changes have not been enforced yet</small></span>${badge('Review changes', 'amber')}</button></section><section class="panel"><div class="panel-head"><div><h2>Recent runs</h2><p>Latest work across your repositories.</p></div></div>${runRows(runs.slice(1, 4))}</section></div><div class="stack">${panel('Governance health', 'A quick read on your workspace.', setting('Published and verified', 'Repositories with an enforced policy', '6 / 6') + setting('Runtime readiness', 'Checks passed on this machine', '3 runtimes') + setting('Organization policy', 'Applied across governed repositories', 'In force'), '<button class="link" data-page="admin">Manage →</button>')}${panel('Activity', 'Recent decisions and changes.', `<div class="activity-topline">Latest activity</div><div class="timeline"><div class="event"><b>Review requested</b><small>storefront · 12 min ago</small><p>Implement stage is waiting for a person.</p></div><div class="event"><b>Verification passed</b><small>payments-api · 38 min ago</small></div><div class="event"><b>Policy published</b><small>web-app · Yesterday</small></div></div>`, '<button class="link" data-page="audit">Open audit →</button>')}</div></div>` +
+          sampleNote
+        )
+      }
+      function repositories() {
+        return (
+          head(
+            'Workspace',
+            'Repositories',
+            'Choose a repository to manage agents, policies, and runs.',
+            btn('Find a repository', 'search-repos'),
+          ) +
+          `<div class="grid"><section class="panel"><div class="panel-head"><div><h2>Governed repositories</h2><p>Policy and enforcement status at a glance.</p></div>${badge('6 governed')}</div>${['storefront', 'payments-api', 'web-app', 'orders-api'].map((r, i) => `<button class="row" data-page="repository"><span><b>${r}</b><small>~/projects/${r} · ${i === 1 ? 'Claude Code' : 'OpenCode'} · policy v${i + 4}</small></span>${badge(i === 0 ? 'Changes pending' : 'Enforced', i === 0 ? 'amber' : 'green')}</button>`).join('')}</section>${panel('Bring a repository under governance', 'Start with a runtime and a default pipeline.', `<div class="notice"><strong>Not governed yet</strong>Select a repository to configure its runtime, agents and policy before publishing.</div><div class="controls">${btn('Choose repository', 'choose-repo')}</div>`)}</div>` +
+          sampleNote
+        )
+      }
+      function repository() {
+        const names = ['Overview', 'Agents', 'Gates & budgets', 'Skills & tools', 'Runtime', 'Checks']
+        let body = ''
+        if (repoTab === 'Overview')
+          body = `<div class="grid"><div class="stack">${panel('Run a task', 'A published, verified policy is required before starting.', `<label class="field">Task for the pipeline<textarea placeholder="Describe the task you want the agents to work on"></textarea></label><div class="controls">${btn('Start run', 'preview', 'primary')}</div>`)}<section class="panel"><div class="panel-head"><div><h2>Recent repository runs</h2><p>Stages, review gates and evidence in one place.</p></div></div>${runRows(runs.filter((r) => r.repo === 'storefront'))}</section></div>${panel('Readiness', 'What is needed to run safely.', setting('Policy', 'Published and enforced', 'v7') + setting('Runtime', 'OpenCode ready', 'Ready') + setting('Verification', 'Configuration resolved', 'Passed') + `<div class="notice warn"><strong>Unpublished changes</strong>Review your changes before publishing a new policy.</div>`)}</div>`
+        if (repoTab === 'Agents')
+          body = `<div class="grid">${panel('Agents', 'Select an agent to inspect its configuration.', `<div class="filters" style="padding:0">${['Orchestrator', 'Research', 'Planner', 'Implementer', 'Executer', 'Verifier', 'Reviewer', 'Web reader'].map((a) => `<button class="filter ${agent === a ? 'active' : ''}" data-agent="${a}">${a}</button>`).join('')}</div><hr class="divider"><h3>${agent}</h3><p class="hint">Model, skills, access rules and versioned instructions for this agent.</p><div class="fields"><label class="field">Model<select><option>Configured model</option><option>Default model</option></select></label><label class="field">Mode<select><option>Subagent</option><option>Primary</option></select></label></div>${setting('Skills', 'Governed skills available to this agent', '2 allowed')}${setting('Access rules', 'File, shell, web and delegation permissions', 'View rules')}${setting('Instruction', 'Versioned guidance and revision history', 'Version 4')}<div class="controls">${btn('Inspect permissions', 'preview')}${btn('View instruction history', 'preview')}</div>`)}${panel('Effective permissions', 'A readable summary of the resulting access.', setting('Read files', 'Repository files', 'Allowed') + setting('Edit files', 'Configured paths only', 'Restricted') + setting('Run commands', 'Shell access', 'Denied') + setting('Delegation', 'Other agents', 'Denied') + `<div class="notice"><strong>Policy is layered</strong>Organization and repository rules also apply to this agent.</div>`)}</div>`
+        if (repoTab === 'Gates & budgets')
+          body = `<div class="grid"><div class="stack">${panel('Pipeline and review gates', 'Control which stages run and when a person decides.', `<div class="table-wrap"><table class="table"><tr><th>Stage</th><th>Enabled</th><th>Review</th><th>Rework rounds</th></tr>${['Research', 'Plan', 'Implement', 'Execute', 'Verify'].map((s, i) => `<tr><td>${s}</td><td>Enabled</td><td>${i === 2 ? 'Human gate' : 'Automated'}</td><td>${i === 2 ? '2' : '1'}</td></tr>`).join('')}</table></div><div class="controls">${btn('Edit pipeline', 'preview')}</div>`)}${panel('Rules for every agent', 'Repository-wide baseline permissions.', setting('Protected paths', 'Credentials, .git and policy files', 'Denied') + setting('Allowed commands', 'Explicit command allowlist', 'Configured') + setting('Review policy', 'Sensitive paths and second-person review', 'Enabled'))}</div>${panel('Budgets & offline behavior', 'Bound rework, usage and policy lifetime.', setting('Token budget per run', 'Warn at 80%; pause at the limit', 'Configured') + setting('When rounds run out', 'What happens after bounded rework', 'Ask a person') + setting('Offline mode', 'Behavior when the Tower is unavailable', 'Fail closed') + setting('Policy lifetime', 'Maximum age of cached policy', '60 minutes') + `<div class="controls">${btn('Edit settings', 'preview')}</div>`)}</div>`
+        if (repoTab === 'Skills & tools')
+          body = `<div class="grid">${panel('Skill governance', 'Manage which skills agents may use.', setting('test-design', 'Available to configured agents', 'Allowed') + setting('code-review', 'Available to configured agents', 'Allowed') + setting('release-management', 'Not approved for this repository', 'Denied') + `<div class="controls">${btn('Manage skills', 'preview')}</div>`)}${panel('MCP access', 'Grant server tools and restrict them by stage.', setting('Documentation reader', 'Read-only tools · Research, Plan', 'Allowed') + setting('Issue tracker', 'Read-only tools · Research', 'Allowed') + setting('Write-capable tools', 'Human review required when used', 'Review') + `<div class="controls">${btn('Configure MCP access', 'preview')}</div>`)}</div>`
+        if (repoTab === 'Runtime')
+          body = `<div class="grid">${panel('OpenCode on this machine', 'Runtime readiness and setup details.', `<div class="notice"><strong>Ready to run</strong>Runtime, sign-in and project configuration checks passed.</div>` + setting('Installed version', 'Runtime detected on this machine', '1.18.23') + setting('Authentication', 'Runtime sign-in', 'Ready') + setting('Project configuration', 'Published policy and plugin', 'Verified') + `<div class="controls">${btn('Run readiness checks', 'preview')}</div>`)}${panel('What the runtime guarantees', 'Inspect the evidence and limits for each guarantee.', setting('Tower-driven runs', 'Policy and stage controls', 'View guarantees') + setting('Sessions people started', 'Runtime-specific coverage', 'View guarantees') + setting('Effective configuration', 'What the runtime actually resolved', 'View details'))}</div>`
+        if (repoTab === 'Checks')
+          body = `<div class="grid">${panel('Effective configuration', 'Results from the last publish verification.', setting('Agent configuration', 'Runtime-resolved agents and models', 'Verified') + setting('Plugin and policy', 'Loaded and enforced', 'Verified') + setting('Sessions people started', 'Observed configuration and overrides', 'View sessions'))}${panel('Policy dry run', 'Try a decision before you publish.', `<label class="field">Action<select><option>Write a file</option><option>Read a file</option><option>Run a command</option><option>Fetch a URL</option><option>Load a skill</option><option>Delegate to an agent</option></select></label><label class="field">Target<input placeholder="src/cart/pricing.ts"></label>${btn('Test policy', 'test-policy')}<p id="policy-result" class="hint" style="margin-top:12px"></p>`)}</div>`
+        return (
+          head(
+            'Repository / governed',
+            'storefront',
+            '~/projects/storefront · OpenCode · Policy v7',
+            btn('Revoke', 'preview', 'danger') +
+              btn('Publish and enforce', 'preview') +
+              btn('Start a run', 'repo-overview', 'primary'),
+          ) +
+          `<div class="notice" style="margin-bottom:14px"><strong>Enforced v7 · Ready to run</strong>Policy published, runtime ready, and verification passed. Configuration has unpublished changes.</div>` +
+          tabs(names, repoTab, 'repo-tab') +
+          body +
+          sampleNote
+        )
+      }
+      function runsPage() {
+        const shown = runs.filter(
+          (r) =>
+            filter === 'All runs' ||
+            (filter === 'Needs review' && r.status === 'review') ||
+            (filter === 'In progress' && r.status === 'progress') ||
+            (filter === 'Passed' && r.status === 'passed'),
+        )
+        return (
+          head('Workspace', 'Runs', 'Follow agent work across repositories, stages, and review gates.') +
+          `<section class="panel"><div class="panel-head"><div><h2>All runs</h2><p>Select a run to inspect its trace, decisions, and evidence.</p></div>${badge('Illustrative')}</div><div class="filters">${['All runs', 'Needs review', 'In progress', 'Passed'].map((f) => `<button class="filter ${filter === f ? 'active' : ''}" data-filter="${f}" aria-pressed="${filter === f}">${f}</button>`).join('')}</div>${shown.length ? runRows(shown) : '<div class="empty">No runs match this filter.</div>'}</section>` +
+          sampleNote
+        )
+      }
+      function inspector() {
+        const records = [
+          'Attempts',
+          'Usage and ledger',
+          'Test evidence',
+          'Policy snapshot',
+          'Evidence coverage',
+        ]
+        const record = {
+          Attempts:
+            setting('Research · attempt 1', 'Completed · output and diff available', 'Passed') +
+            setting('Plan · attempt 1', 'Completed · review recorded', 'Passed') +
+            setting('Implement · attempt 1', 'Waiting for human review', 'Review'),
+          'Usage and ledger':
+            setting('Stage decisions', 'Scope, attempts and review rounds', 'Recorded') +
+            setting('Token usage', 'Runtime-reported usage', '18.4k tokens') +
+            setting('Budget events', 'Warnings and operator controls', 'None'),
+          'Test evidence':
+            setting('Test results', 'JUnit, Playwright and generic JSON imports', 'Browse tests') +
+            setting('Artifacts and attempts', 'Files and results linked to this run', 'View artifacts') +
+            setting('CI credentials', 'Issue or revoke import credentials', 'Manage') +
+            `<div class="controls">${btn('Import test results', 'preview')}</div>`,
+          'Policy snapshot':
+            setting('Policy version', 'Configuration used for this run', 'v7') +
+            setting('Policy hash', 'Immutable run snapshot', '4a91…d20c') +
+            setting('Effective permissions', 'Agent rules at run start', 'Inspect'),
+          'Evidence coverage':
+            setting('Trace events', 'Recorded events and coverage', '18 events') +
+            setting('Incomplete calls', 'Calls without a matching result', '1 incomplete') +
+            setting('Artifacts', 'Manifest and hashes', 'Available'),
+        }[recordTab]
+        return (
+          head(
+            `${selected.repo} / Run ${selected.id}`,
+            selected.name,
+            `${selected.id} · Started by Alex Morgan · OpenCode · Tower-driven`,
+            btn('Evidence .md', 'preview') +
+              btn('Evidence .json', 'preview') +
+              btn('Verifiable export', 'preview'),
+          ) +
+          `<div class="stats">${stat('Outcome', selected.label, 'Current run status', selected.status === 'review')}${stat('Current stage', selected.stage, 'Pipeline stage')}${stat('Elapsed', '12 min', 'Since start')}${stat('Policy', 'v7', 'Snapshot 4a91…d20c')}</div>${selected.status === 'review' ? `<div class="notice warn" style="margin-bottom:16px"><strong>Human review requested</strong>Review the implementation and provide a reason for your decision before the run continues.</div>` : `<div class="notice" style="margin-bottom:16px"><strong>${selected.label}</strong>This run is ${selected.status === 'passed' ? 'complete' : 'underway'}. The timeline below illustrates the inspector layout.</div>`}<div class="grid"><div class="stack">${panel('Run timeline', 'A correlated trace of tool calls, decisions and reviews.', `<div class="filters" style="padding:0 0 18px"><button class="filter active">All events</button><button class="filter" data-action="preview">Policy decisions</button><button class="filter" data-action="preview">Tool calls</button></div><div class="timeline"><div class="event"><b>Review gate opened</b><small>14:32:18 · Implement</small><p>A human decision is required.</p></div><div class="event"><b>Command completed · pnpm test</b><small>14:32:11 · Execute</small><p>Exit code 0 · results recorded.</p></div><div class="event"><b>File access allowed</b><small>14:32:08 · Implement</small><p>src/cart/checkout.ts · policy v7</p></div></div>`)}<section class="panel"><div class="panel-head"><div><h2>Run records</h2><p>Explore the complete record and its supporting evidence.</p></div></div><div style="padding:0 21px">${tabs(records, recordTab, 'record-tab')}</div><div class="panel-body">${record}</div></section></div><div class="stack">${selected.status === 'review' ? panel('Review checkpoint', 'A reason is recorded with the decision.', `<label class="field">Reviewer reason<textarea placeholder="Describe the decision and any context"></textarea></label><div class="controls">${btn('Approve stage', 'preview', 'primary')}${btn('Request changes', 'preview')}</div>`) : ''}${panel('Run controls', 'Operator interventions are recorded in the audit trail.', `<label class="field">Reason for intervention<input placeholder="Explain why this action is needed"></label><div class="controls">${btn('Pause', 'preview')}${btn('Resume', 'preview')}${btn('Cancel run', 'preview', 'danger')}</div><p class="hint" style="margin-top:14px">Available actions depend on run state and your role.</p>`)}${panel('Selected event', 'Source, policy decision and related events.', `<div class="notice"><strong>Review gate opened</strong>Implement stage · human decision required</div><div class="detail-row"><span>Policy</span><b>v7 · 4a91…d20c</b></div><div class="detail-row"><span>Source</span><b>Orchestrator</b></div><div class="detail-row"><span>Related events</span><b>2 events</b></div>`)}</div></div>` +
+          sampleNote
+        )
+      }
+      function audit() {
+        return (
+          head(
+            'Workspace',
+            'Audit search',
+            'Find decisions, changes and interventions across repositories.',
+            btn('Verify audit chain', 'preview'),
+          ) +
+          `<div class="grid">${panel('Search the audit trail', 'Narrow the record by repository, actor, event or time.', `<div class="fields"><label class="field">Search<input placeholder="Search audit events"></label><label class="field">Repository<select><option>All repositories</option><option>storefront</option></select></label><label class="field">Event type<select><option>All events</option><option>Policy decision</option><option>Review</option><option>Operator control</option></select></label><label class="field">Actor<input placeholder="All actors"></label><label class="field">From<input type="date"></label><label class="field">To<input type="date"></label></div><div class="controls">${btn('Apply filters', 'preview', 'primary')}${btn('Clear', 'clear-filters')}</div><hr class="divider"><div class="timeline"><div class="event"><b>Review gate opened</b><small>storefront · CT-1042 · 12 min ago</small><p>Implement stage requested human review.</p></div><div class="event"><b>Command allowed</b><small>storefront · CT-1042 · 18 min ago</small><p>Policy decision recorded with the run.</p></div><div class="event"><b>Policy published</b><small>web-app · Alex Morgan · Yesterday</small></div></div>`)}${panel('Audit integrity', 'Check the continuity of the recorded chain.', `<div class="notice"><strong>Chain verified</strong>Most recent verification completed successfully.</div>` + setting('Events checked', 'Recorded audit entries', '1,284') + setting('Last checked', 'Sample verification', 'Today') + `<div class="controls">${btn('Verify again', 'preview')}</div>`)}</div>` +
+          sampleNote
+        )
+      }
+      function admin() {
+        return (
+          head(
+            'Workspace settings',
+            'Administration',
+            'Organization-wide policy, access, notifications and safety controls.',
+          ) +
+          `<div class="grid"><div class="stack">${panel('Organization policy', 'Rules applied across every governed repository.', setting('Protected paths', 'Organization-wide deny rules', 'In force') + setting('Tool restrictions', 'Baseline permissions and constraints', 'Configured') + setting('Policy version', 'Changes require a rollout', 'v12') + `<div class="controls">${btn('Edit organization policy', 'preview')}</div>`)}${panel('Rollout', 'Keep repositories aligned with organization policy.', setting('Up to date', 'Repositories on the latest policy', '5 repositories') + setting('Out of date', 'Changes need to be rolled out', '1 repository') + `<div class="controls">${btn('Review rollout', 'preview')}</div>`)}</div><div class="stack">${panel('People and tokens', 'Roles control who can view and operate the Tower.', setting('Alex Morgan', 'Administrator', 'Admin') + setting('CI integration', 'Scoped access token', 'Active') + `<div class="controls">${btn('Manage access', 'preview')}</div>`)}${panel('Notifications', 'Deliver selected events to webhooks.', setting('Engineering webhook', 'Review and budget events', 'Active') + `<div class="controls">${btn('Manage webhooks', 'preview')}</div>`)}${panel('Emergency deny', 'Stop governed agents from using tools across repositories.', `<div class="notice warn"><strong>Not active</strong>Emergency deny requires a reason and explicit confirmation. Its use is audited.</div><div class="controls">${btn('Review emergency controls', 'preview', 'danger')}</div>`)}</div></div>` +
+          sampleNote
+        )
+      }
+      function render() {
+        document
+          .querySelectorAll('[data-page]')
+          .forEach((el) => el.classList.toggle('active', el.dataset.page === page))
+        document.querySelector('#crumb').textContent = {
+          overview: 'Overview',
+          repositories: 'Repositories',
+          repository: 'Repositories / storefront',
+          runs: 'Runs',
+          inspector: 'Runs / Inspector',
+          audit: 'Audit',
+          admin: 'Admin',
+        }[page]
+        content.innerHTML = { overview, repositories, repository, runs: runsPage, inspector, audit, admin }[
+          page
+        ]()
+        window.scrollTo(0, 0)
+      }
+      function toast(message = 'Concept preview only — no changes were made.') {
+        const el = document.querySelector('#toast')
+        el.textContent = message
+        el.hidden = false
+        clearTimeout(timer)
+        timer = setTimeout(() => (el.hidden = true), 3500)
+      }
+      document.addEventListener('click', (e) => {
+        const el = e.target.closest('button')
+        if (!el) return
+        if (el.dataset.page) {
+          page = el.dataset.page
+          render()
+          return
+        }
+        if (el.dataset.repoTab) {
+          repoTab = el.dataset.repoTab
+          render()
+          return
+        }
+        if (el.dataset.recordTab) {
+          recordTab = el.dataset.recordTab
+          render()
+          return
+        }
+        if (el.dataset.agent) {
+          agent = el.dataset.agent
+          render()
+          return
+        }
+        if (el.dataset.filter) {
+          filter = el.dataset.filter
+          render()
+          return
+        }
+        if (el.dataset.run) {
+          selected = runs.find((r) => r.id === el.dataset.run)
+          page = 'inspector'
+          render()
+          return
+        }
+        if (el.dataset.action === 'go-runs') {
+          page = 'runs'
+          render()
+        } else if (el.dataset.action === 'repo-overview') {
+          repoTab = 'Overview'
+          render()
+          document.querySelector('textarea')?.focus()
+        } else if (el.dataset.action === 'test-policy') {
+          document.querySelector('#policy-result').textContent =
+            'Sample result: allowed for the configured path. Actual decisions depend on published policy.'
+        } else if (el.dataset.action === 'clear-filters') {
+          document.querySelectorAll('.field input').forEach((i) => (i.value = ''))
+          toast('Sample filters cleared.')
+        } else if (el.dataset.action) toast()
+      })
+      render()
+    </script>
+  </body>
+</html>

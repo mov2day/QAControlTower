@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   AuthStore,
+  FailedAuthThrottle,
   bearerToken,
   can,
   requiredPermission,
@@ -22,6 +23,8 @@ describe('roles', () => {
     expect(requiredPermission('GET', '/api/state')).toBe('read')
     expect(requiredPermission('PUT', '/api/bindings/bnd_1')).toBe('bindings:write')
     expect(requiredPermission('POST', '/api/bindings/bnd_1/publish')).toBe('publish')
+    expect(requiredPermission('POST', '/api/bindings/bnd_1/discard-draft')).toBe('bindings:write')
+    expect(requiredPermission('GET', '/api/bindings/bnd_1/published-config')).toBe('read')
     expect(requiredPermission('POST', '/api/bindings/bnd_1/revoke')).toBe('revoke')
     expect(requiredPermission('POST', '/api/bindings/bnd_1/skills/a-b/restore')).toBe('revoke')
     expect(requiredPermission('POST', '/api/bindings/bnd_1/reinstate/request')).toBe('revoke')
@@ -80,6 +83,52 @@ describe('AuthStore', () => {
     const adminId = store.list().find((entry) => entry.role === 'admin')!.id
     await expect(store.revokeToken(adminId)).rejects.toThrow(/last admin/)
     expect(store.authenticate(bootstrap)).not.toBeNull()
+  })
+
+  it('stops accepting a token once it expires, and says when it was last used', async () => {
+    const { store, file } = await freshStore()
+    const { token, record } = await store.createToken('ci', 'viewer', 30)
+    const created = Date.parse(record.createdAt)
+    expect(Date.parse(record.expiresAt!) - created).toBe(30 * 86_400_000)
+    expect(store.list().find((entry) => entry.id === record.id)).toMatchObject({ lastUsedAt: null })
+
+    expect(store.authenticate(token, created + 29 * 86_400_000)).toMatchObject({ name: 'ci' })
+    expect(store.authenticate(token, created + 30 * 86_400_000)).toBeNull()
+    expect(store.list().find((entry) => entry.id === record.id)?.lastUsedAt).toBe(
+      new Date(created + 29 * 86_400_000).toISOString(),
+    )
+
+    // The use is written to disk, and a token issued without an expiry never expires.
+    await store.createToken('forever', 'viewer')
+    const reloaded = new AuthStore(file)
+    await reloaded.load()
+    expect(reloaded.list().find((entry) => entry.id === record.id)?.lastUsedAt).not.toBeNull()
+    expect(reloaded.list().find((entry) => entry.name === 'forever')).toMatchObject({ expiresAt: null })
+  })
+
+  it('does not count an expired admin token as the last admin', async () => {
+    const { store, bootstrap } = await freshStore()
+    const { record } = await store.createToken('temp admin', 'admin', 1)
+    const bootstrapId = store.list().find((entry) => entry.name === 'admin')!.id
+    const later = Date.parse(record.createdAt) + 2 * 86_400_000
+    // The temporary admin has lapsed, so the bootstrap token is the only one that still signs in.
+    await expect(store.revokeToken(bootstrapId, later)).rejects.toThrow(/last admin/)
+    expect(await store.revokeToken(record.id, later)).toBe(true)
+    expect(store.authenticate(bootstrap, later)).not.toBeNull()
+  })
+
+  it('blocks an address after repeated wrong tokens, until the window ends', () => {
+    const throttle = new FailedAuthThrottle(3, 60_000)
+    const at = 1_000_000
+    throttle.fail('10.0.0.1', at)
+    throttle.fail('10.0.0.1', at + 1)
+    expect(throttle.retryAfter('10.0.0.1', at + 2)).toBe(0)
+    throttle.fail('10.0.0.1', at + 2)
+    expect(throttle.retryAfter('10.0.0.1', at + 3)).toBe(60)
+    expect(throttle.retryAfter('10.0.0.2', at + 3)).toBe(0)
+    expect(throttle.retryAfter('10.0.0.1', at + 60_000)).toBe(0)
+    throttle.fail('10.0.0.1', at + 60_001)
+    expect(throttle.retryAfter('10.0.0.1', at + 60_002)).toBe(0)
   })
 
   it('honours CT_API_TOKEN without creating a bootstrap token', async () => {

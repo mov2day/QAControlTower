@@ -149,15 +149,13 @@ export function AuditPage({ bindings }: { bindings: Binding[] }) {
 
   return (
     <div className="audit-page">
-      <h2>Audit search</h2>
-      <p className="hint">
-        The full durable log, not just the recent activity feed. Filters are applied by the server and are in
-        the address, so a filtered view can be shared.
-      </p>
-      <p className="hint">
-        Runtime and launch path come from the associated run. Events without a recorded run context appear
-        under “not recorded.”
-      </p>
+      <header className="page-head">
+        <h2>Audit</h2>
+        <p className="meta">
+          The full durable log, not just the recent activity feed. Filters are in the address, so a filtered
+          view can be shared.
+        </p>
+      </header>
       <Verification refreshKey={total ?? 0} />
       <form className="trace-filters" onSubmit={(event) => event.preventDefault()} aria-label="Audit filters">
         <label>
@@ -251,6 +249,10 @@ export function AuditPage({ bindings }: { bindings: Binding[] }) {
           />
         </label>
       </form>
+      <p className="hint">
+        Runtime and launch path come from the associated run. Events without a recorded run context appear
+        under “not recorded.”
+      </p>
 
       {error && (
         <p className="banner error" role="alert">

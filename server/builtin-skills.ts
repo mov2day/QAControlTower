@@ -18,10 +18,22 @@ export const STACK_SKILLS: Record<TestStack, { authoring: string; execution: str
   mobile: { authoring: 'mobile-testing', execution: 'mobile-execution', label: 'Mobile (Appium, Maestro)' },
 }
 
-export const BUILTIN_SKILL_IDS: string[] = Object.values(STACK_SKILLS).flatMap((entry) => [
-  entry.authoring,
-  entry.execution,
-])
+/**
+ * QA craft skills that apply to any stack, and the agents that take each. They hold the reasoning a
+ * principal QA engineer brings (what to test, what a failure means, whether a test can be trusted);
+ * the stack skills hold how to write it in one framework.
+ */
+export const CRAFT_SKILLS: Record<string, string[]> = {
+  'qa-test-design': ['research', 'planner', 'implementer', 'reviewer'],
+  'qa-failure-triage': ['implementer', 'executer', 'verifier', 'reviewer'],
+  'qa-test-review': ['verifier', 'reviewer'],
+  'qa-non-functional': ['planner', 'implementer', 'reviewer'],
+}
+
+export const BUILTIN_SKILL_IDS: string[] = [
+  ...Object.values(STACK_SKILLS).flatMap((entry) => [entry.authoring, entry.execution]),
+  ...Object.keys(CRAFT_SKILLS),
+]
 
 /** Which agents get which kind of skill. The executer only needs to run and read results. */
 export const AUTHORING_AGENTS = ['research', 'planner', 'implementer', 'verifier', 'reviewer']
@@ -144,6 +156,13 @@ export function skillsForAgent(stack: TestStack, agentId: string): string[] {
   if (AUTHORING_AGENTS.includes(agentId)) return [STACK_SKILLS[stack].authoring]
   if (EXECUTION_AGENTS.includes(agentId)) return [STACK_SKILLS[stack].execution]
   return []
+}
+
+/** The stack-agnostic QA craft skills an agent takes, or none. */
+export function craftSkillsForAgent(agentId: string): string[] {
+  return Object.entries(CRAFT_SKILLS)
+    .filter(([, agents]) => agents.includes(agentId))
+    .map(([id]) => id)
 }
 
 export interface ImportRequest {

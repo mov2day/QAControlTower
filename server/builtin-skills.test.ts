@@ -7,7 +7,9 @@ import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
 import {
   BUILTIN_SKILLS_SOURCE,
   BUILTIN_SKILL_IDS,
+  CRAFT_SKILLS,
   STACK_SKILLS,
+  craftSkillsForAgent,
   detectTestStacks,
   importSkill,
   seedBuiltInSkills,
@@ -52,6 +54,40 @@ describe('shipped skills', () => {
       expect(skillsForAgent(stack, 'executer')).toEqual([STACK_SKILLS[stack].execution])
       expect(skillsForAgent(stack, 'orchestrator')).toEqual([])
       expect(skillsForAgent(stack, 'web-reader')).toEqual([])
+    }
+  })
+})
+
+describe('QA craft skills', () => {
+  it('are built in, apply to any stack, and ship their reference files', async () => {
+    expect(Object.keys(CRAFT_SKILLS).sort()).toEqual([
+      'qa-failure-triage',
+      'qa-non-functional',
+      'qa-test-design',
+      'qa-test-review',
+    ])
+    for (const id of Object.keys(CRAFT_SKILLS)) {
+      expect(BUILTIN_SKILL_IDS).toContain(id)
+      const body = await readFile(join(BUILTIN_SKILLS_SOURCE, id, 'SKILL.md'), 'utf8')
+      // Every reference a skill points at must ship with it.
+      const cited = [...body.matchAll(/`(references\/[\w.-]+\.md)`/g)].map((match) => match[1])
+      expect(cited.length, id).toBeGreaterThan(0)
+      for (const file of cited) expect(await exists(join(BUILTIN_SKILLS_SOURCE, id, file)), file).toBe(true)
+    }
+  })
+
+  it('go to the agents whose stage uses them and to nobody else', () => {
+    expect(craftSkillsForAgent('planner')).toEqual(['qa-test-design', 'qa-non-functional'])
+    expect(craftSkillsForAgent('executer')).toEqual(['qa-failure-triage'])
+    expect(craftSkillsForAgent('verifier')).toEqual(['qa-failure-triage', 'qa-test-review'])
+    expect(craftSkillsForAgent('reviewer')).toEqual(Object.keys(CRAFT_SKILLS))
+    expect(craftSkillsForAgent('orchestrator')).toEqual([])
+    expect(craftSkillsForAgent('web-reader')).toEqual([])
+  })
+
+  it('point the stack skills at reference files that exist', async () => {
+    for (const id of Object.values(STACK_SKILLS).map((entry) => entry.authoring)) {
+      expect(await exists(join(BUILTIN_SKILLS_SOURCE, id, 'references', 'patterns.md')), id).toBe(true)
     }
   })
 })
@@ -162,15 +198,72 @@ describe('stack templates', () => {
       revokedSkills: [],
     }) as unknown as Binding
 
-  it('has a template for each stack and each one mounts that stack only', () => {
-    expect(TEMPLATES.map((entry) => entry.stack).sort()).toEqual(['karate', 'mobile', 'playwright'])
+  it('has a template for each stack and each one mounts that stack plus the QA craft skills', () => {
+    const stacks = TEMPLATES.flatMap((entry) => (entry.stack ? [entry.stack] : []))
+    expect(stacks.sort()).toEqual(['karate', 'mobile', 'playwright'])
     for (const template of TEMPLATES) {
+      if (!template.stack) continue
       const result = applyTemplate(binding(), template.id, template.defaults)
       const skills = (id: string) => result.agents.find((agent) => agent.id === id)!.skills
-      expect(skills('implementer')).toEqual([STACK_SKILLS[template.stack].authoring])
-      expect(skills('executer')).toEqual([STACK_SKILLS[template.stack].execution])
+      expect(skills('implementer')).toEqual([
+        STACK_SKILLS[template.stack].authoring,
+        ...craftSkillsForAgent('implementer'),
+      ])
+      expect(skills('executer')).toEqual([STACK_SKILLS[template.stack].execution, 'qa-failure-triage'])
       expect(skills('orchestrator')).toEqual([])
+      expect(result.pipeline.every((gate) => gate.enabled)).toBe(true)
+      expect(result.budgets.onTestFailure).toBeUndefined()
     }
+  })
+
+  it('offers a read-only test plan template that changes no code and runs nothing', () => {
+    const template = TEMPLATES.find((entry) => entry.id === 'qa-test-plan')!
+    // Values the template does not ask for grant nothing, whatever the caller sends.
+    const result = applyTemplate(binding(), template.id, {
+      testPath: 'src/**',
+      command: 'npm run deploy',
+      stagingHost: 'staging.example.test',
+    })
+    const get = (id: string) => result.agents.find((agent) => agent.id === id)!
+    expect(result.pipeline.filter((gate) => gate.enabled).map((gate) => gate.stage)).toEqual([
+      'research',
+      'plan',
+    ])
+    expect(get('implementer').authority.edit.allow).toEqual([])
+    expect(get('executer').authority.bash.allow).toEqual([])
+    expect(get('planner').authority.edit.allow).toEqual(['docs/plans/**'])
+    expect(get('web-reader').authority.webfetch.allow).toEqual(['https://staging.example.test/*'])
+    expect(get('planner').skills).toEqual(['qa-test-design', 'qa-non-functional'])
+    expect(get('research').skills).toEqual(['qa-test-design'])
+  })
+
+  it('offers a failure triage template that runs one command, edits nothing and reports failures', () => {
+    const template = TEMPLATES.find((entry) => entry.id === 'failure-triage')!
+    const result = applyTemplate(binding(), template.id, { ...template.defaults, testPath: 'tests/**' })
+    const get = (id: string) => result.agents.find((agent) => agent.id === id)!
+    expect(result.pipeline.filter((gate) => gate.enabled).map((gate) => gate.stage)).toEqual([
+      'research',
+      'execute',
+      'verify',
+    ])
+    expect(get('implementer').authority.edit.allow).toEqual([])
+    expect(get('executer').authority.bash.allow).toEqual(['npm test'])
+    expect(get('executer').skills).toEqual(['qa-failure-triage'])
+    expect(get('verifier').skills).toEqual(['qa-failure-triage', 'qa-test-review'])
+    expect(result.budgets.onTestFailure).toBe('report')
+    expect(() =>
+      applyTemplate(binding(), template.id, { ...template.defaults, command: 'npm test; rm -rf /' }),
+    ).toThrow(/single plain command/)
+  })
+
+  it('switches every stage back on when a stack template follows a narrower one', () => {
+    const b = binding()
+    const plan = TEMPLATES.find((entry) => entry.id === 'qa-test-plan')!
+    b.pipeline = applyTemplate(b, plan.id, plan.defaults).pipeline
+    const [playwright] = TEMPLATES
+    expect(applyTemplate(b, playwright.id, playwright.defaults).pipeline.every((gate) => gate.enabled)).toBe(
+      true,
+    )
   })
 
   it('swaps the old stack skills and keeps skills the owner chose', () => {
@@ -181,6 +274,7 @@ describe('stack templates', () => {
     expect(result.agents.find((agent) => agent.id === 'implementer')!.skills).toEqual([
       'my-own-skill',
       'karate-api-testing',
+      ...craftSkillsForAgent('implementer'),
     ])
   })
 

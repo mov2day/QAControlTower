@@ -6,10 +6,12 @@ import {
   applyBaseline,
   applyOrgPolicy,
   configHash,
+  configSnapshot,
   hostAllowed,
   hostOfPattern,
   narrowForDeploy,
   orgPolicyHash,
+  restorePublishedConfig,
 } from './org-policy.js'
 import { DEFAULT_PIPELINE } from './catalog.js'
 
@@ -223,5 +225,35 @@ describe('configHash', () => {
     expect(required).not.toBe(before)
     b.requiredGuarantees = ['G3', 'G6']
     expect(configHash(b)).toBe(required)
+  })
+})
+
+describe('published configuration', () => {
+  it('restores every edited field, so the hash matches what was published again', () => {
+    const b = binding()
+    const published = structuredClone(configSnapshot(b))
+    const before = configHash(b)
+    b.agents.find((a) => a.id === 'implementer')!.authority.edit.allow = ['anything/**']
+    b.baseline = { denyRead: ['secrets/**'], denyEdit: [], denyCommands: [] }
+    b.budgets = { ...b.budgets, maxRunMinutes: 99 }
+    b.defaultModel = 'other/model'
+    b.requiredGuarantees = ['G3']
+    expect(configHash(b)).not.toBe(before)
+    restorePublishedConfig(b, published)
+    expect(configHash(b)).toBe(before)
+    expect(b.baseline).toBeUndefined()
+    expect(b.requiredGuarantees).toBeUndefined()
+  })
+
+  it('does not alias the snapshot, and keeps a skill revoked since publishing off the restored agents', () => {
+    const b = binding()
+    b.agents[0].skills = ['kept', 'gone']
+    const published = structuredClone(configSnapshot(b))
+    b.revokedSkills = [{ id: 'gone', reason: 'unsafe', at: 'now' }] as Binding['revokedSkills']
+    restorePublishedConfig(b, published)
+    expect(b.agents[0].skills).toEqual(['kept'])
+    expect(b.revokedSkills.map((entry) => entry.id)).toEqual(['gone'])
+    b.agents[0].skills.push('later')
+    expect(published.agents[0].skills).toEqual(['kept', 'gone'])
   })
 })

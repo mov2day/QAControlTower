@@ -50,5 +50,8 @@ Instructions only. They never widen what you are allowed to edit or run: the pol
 ## Reporting contract
 Report the exact command, exit code, platform/device/OS, counts, and each failure with its screen or step. The Tower reads JUnit XML (Maestro: `--format junit --output <file>`; Appium runners: their JUnit reporter).
 
+## Going deeper
+See `references/patterns.md` for mobile-specific cases (lifecycle, interruptions, network, permissions, deep links), Maestro and Appium examples and flaky patterns. For what to test and how deeply, use the `qa-test-design` skill when it is available.
+
 ## Anti-patterns
 - Sleeps, coordinate taps, index-based XPath, tests that need the previous test's login, ignoring permission dialogs, treating an emulator boot failure as a test failure.

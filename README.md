@@ -192,6 +192,36 @@ OpenCode:
 Administrators can install the organisation's denies machine-wide from
 `GET /api/org-policy/claude-managed-settings` (Claude Code's managed settings).
 
+## One run per repository
+
+A run edits the repository's working tree, so the Tower refuses to start a second run in a
+repository (409, naming the active run) until the first has finished or been stopped.
+
+A run asked for while the repository is busy can wait instead (`"queue": true` on `POST /api/runs`,
+_Queue run_ in the UI): waiting runs start in order as each one finishes, up to 20 per repository.
+
+## Triggers and the command line
+
+A repository's **Triggers** tab starts runs without a person at the Tower. Every run a trigger starts
+passes the same publish checks, gates and reviews as any other.
+
+- **Schedule**: a time of day (the Tower's clock) on chosen weekdays. A schedule missed by more than an
+  hour because the Tower was off is skipped, not run late.
+- **Webhook**: `POST /api/triggers/<id>/fire` with the trigger's own `ctt_` token, which can fire that
+  trigger and nothing else. The task is fixed; `{{name}}` placeholders take values from the caller's
+  `params`, limited to letters, digits and `. _ / # @ : + -`, so a caller can name a branch or a pull
+  request but cannot add instructions.
+- **`pnpm ct`**: `ct run --binding <id or name> --task "…" [--queue] [--wait]`, `ct fire <triggerId>
+[--param name=value]`, `ct status <runId>`, using `CT_URL`, `CT_TOKEN` and `CT_TRIGGER_TOKEN`. With
+  `--wait` the exit code is 0 passed, 1 failed, 3 waiting for a person, 4 still running at the timeout.
+
+## Test history
+
+A repository's **Test history** tab follows each imported test across its last 30 runs: flaky (a retry
+went green within a run, or it changed between passing and failing at least twice), failing (its latest
+result failed) or stable, and the failures that recur by fingerprint
+(`GET /api/bindings/:id/test-history`). It reads the reports already imported per run.
+
 ## Review gates
 
 Gates sit **between stages**, never inside a session. A stage runs to completion, the
@@ -207,6 +237,36 @@ the same three locations under your home directory, and the Tower's own catalog 
 `data/catalog/skills`. Selecting a skill compiles to
 `skill: { "*": "deny", "<id>": "allow" }`; everything unselected is hidden from the
 agent. Tower-owned skills are copied into the repository on publish.
+
+### Built-in skills
+
+The Tower ships ten skills in `server/assets/skills` and copies them into its catalog at every start.
+They are read-only: fork one under a new id to change it. Skills are instructions, never authority.
+
+| Skill                                                          | What it gives the agent                                                                    | Mounted on                                |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------- |
+| `qa-test-design`                                               | Risk ranking, test design techniques, oracles, test level, traceability                    | research, planner, implementer, reviewer  |
+| `qa-failure-triage`                                            | Product, test or environment classification from evidence, flaky diagnosis, defect reports | implementer, executer, verifier, reviewer |
+| `qa-test-review`                                               | Whether a test can fail, asserts the right outcome and is isolated                         | verifier, reviewer                        |
+| `qa-non-functional`                                            | Accessibility, API contract, security negatives and performance smoke checks, by risk      | planner, implementer, reviewer            |
+| `playwright-testing`, `karate-api-testing`, `mobile-testing`   | How to write tests in that stack                                                           | every stage agent except the executer     |
+| `playwright-execution`, `karate-execution`, `mobile-execution` | How to run and read results in that stack                                                  | executer                                  |
+
+The four `qa-*` skills apply to any stack and are mounted by every template. Each skill keeps its
+`SKILL.md` short and puts worked examples and templates in `references/`, which the agent reads on demand.
+
+A change to a built-in `SKILL.md` reaches the catalog at the next start. A repository that already
+published that skill then shows skill drift and cannot start a run until it is published again.
+
+### Built-in agent instructions
+
+The default stage agents are written as a principal QA engineer would work: research inventories
+existing coverage and risk signals, the planner writes a risk-ranked test plan with an oracle per
+scenario and a traceability table, the implementer writes tests that can fail, the executer classifies
+each failure from evidence, and the verifier judges test quality, writes defect reports and states the
+residual risk before its PASS or FAIL line. The reviewer's rubric grades the same things. A repository
+still on an unedited earlier default is upgraded at the next start and recorded as a system update; an
+instruction someone edited is left alone. Publish again to enforce the new text.
 
 ## What the Tower adds around the agents
 
@@ -230,7 +290,12 @@ agent. Tower-owned skills are copied into the repository on publish.
 - **Access rules**: read, edit, shell and network rules are shown by where they come from (Tower protections, organisation, repository baseline, the agent), with live file counts, warnings for risky or ineffective patterns, a folder picker, starting points and an inline _Try a path_. A repository-wide baseline sets deny rules once for every agent.
 - **Policy dry run**: ask what an agent would be allowed to do, using the plugin's own decision code.
 - **Dashboard**, **webhook notifications** (Slack or signed JSON) and **bulk rollout** for many repositories.
-- **Templates**: _Playwright test generator (checkout)_ and `pnpm demo:seed` for the runbook's demo repository.
+- **Templates**: three test generators (_Playwright_, _Karate API with Gradle_, _Mobile with Appium or Maestro_)
+  and two that fit any stack: _QA analysis and test plan_ (research and plan only; changes no code and runs
+  nothing) and _Failure triage_ (runs one approved command, classifies each failure and writes defect
+  reports; edits nothing, and a failing command carries on to Verify instead of stopping the run). A template
+  sets authority, enabled stages, budgets and the built-in skills, and never changes instructions.
+  `pnpm demo:seed` prepares the runbook's demo repository.
 
 See [docs/demo.md](docs/demo.md) for a walkthrough and [docs/status.md](docs/status.md) for what is and is
 not built.
@@ -243,7 +308,9 @@ The Tower governs agents, so its own API is authenticated:
   the Tower prints an admin token once (only its hash is stored in `data/auth.json`), or set
   `CT_API_TOKEN` to choose one. Admins issue more tokens from the Access panel or
   `POST /api/tokens`. Roles: `viewer` (read), `reviewer` (+ approve/reject, cancel), `owner`
-  (+ edit, publish, revoke, start runs), `admin` (+ manage tokens). Lost the admin token? Stop
+  (+ edit, publish, revoke, start runs), `admin` (+ manage tokens). A token can be issued with an
+  expiry (`expiresInDays`), the Access panel shows when each was last used, and an address that sends
+  20 wrong tokens in a minute is refused (429) until the minute is up. Lost the admin token? Stop
   the Tower and delete `data/auth.json`.
 - **Network.** It binds to `127.0.0.1` (`CT_HOST` to change), rejects requests whose `Host` is
   not loopback (`CT_ALLOWED_HOSTS` to add) and answers CORS only for the Vite dev origins
@@ -264,6 +331,12 @@ The Tower governs agents, so its own API is authenticated:
 ```bash
 pnpm install
 pnpm run dev          # API on :8787, UI on :5173
+```
+
+To run it as one process, build the UI once and start the API, which then serves the UI itself:
+
+```bash
+pnpm build && pnpm start   # everything on :8787
 ```
 
 Configuration (environment): `PORT` (8787), `CT_DATA_FILE` (SQLite by default, `data/control-tower.db`; a `control-tower.json` beside it is imported once, and a `.json` path keeps the file store), and `CT_REPOSITORY_ROOTS` — a
@@ -312,7 +385,10 @@ server/
   mcp.ts                 MCP tool discovery over stdio and per-server readers
   deploy.ts              writes .opencode/ and verifies what resolved
   discovery.ts           repository and skill discovery
-  catalog.ts             built-in agents and their authority defaults
+  catalog.ts             built-in agents, their instructions and authority defaults
+  templates.ts           governance templates: authority, stages, budgets and skills in one step
+  builtin-skills.ts      the shipped skills, which agents take them, and seeding into the catalog
+  assets/skills/         the shipped skills (SKILL.md plus references/)
   orchestrator.ts        run lifecycle, blocking gates, budgets, plugin evidence
   stage-review.ts        independent automated review of a stage
   policy.ts              runtime-neutral policy: pipeline, plugin policy, signing

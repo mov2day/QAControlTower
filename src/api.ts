@@ -30,6 +30,7 @@ import type {
   GovernanceTemplate,
   InstructionVersion,
   PolicyFileStatus,
+  PublishedConfigAnswer,
   RolloutOutcome,
   StaleBinding,
   ProbeResult,
@@ -49,9 +50,17 @@ import type {
   SkillRef,
   Stage,
   TowerState,
+  QueuedRun,
+  RunTrigger,
+  TestHistory,
+  TriggerSchedule,
+  TriggersResponse,
 } from './types'
 
 const BASE = import.meta.env.DEV ? (import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8787') : ''
+
+/** Where the API answers, for showing someone a URL to call. */
+export const apiOrigin = () => BASE || location.origin
 
 const TOKEN_KEY = 'ct.token'
 
@@ -111,6 +120,28 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   if (response.status === 401) throw new AuthError(data?.error ?? 'Authentication required.')
   if (!response.ok) throw new Error(data?.error ?? `Request failed: ${response.status}`)
   return data as T
+}
+
+/** The last polled state and its tag: an unchanged poll costs a 304 and returns the same object. */
+let lastState: { etag: string; token: string | null; value: TowerState } | null = null
+
+async function pollState(): Promise<TowerState> {
+  const token = getToken()
+  const known = lastState?.token === token ? lastState : null
+  const response = await request(`${BASE}/api/state`, {
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(known ? { 'if-none-match': known.etag } : {}),
+    },
+  })
+  if (response.status === 304 && known) return known.value
+  const text = await response.text()
+  const data = text ? JSON.parse(text) : null
+  if (response.status === 401) throw new AuthError(data?.error ?? 'Authentication required.')
+  if (!response.ok) throw new Error(data?.error ?? `Request failed: ${response.status}`)
+  const etag = response.headers.get('etag')
+  lastState = etag ? { etag, token, value: data as TowerState } : null
+  return data as TowerState
 }
 
 /** Authenticated download: a plain link cannot carry the bearer token. */
@@ -340,13 +371,47 @@ export const api = {
   me: () => call<Principal>('/api/me'),
   auditVerify: () => call<AuditVerification>('/api/audit/verify'),
   tokens: () => call<TokenInfo[]>('/api/tokens'),
-  createToken: (name: string, role: Role) =>
+  triggers: (bindingId: string) =>
+    call<TriggersResponse>(`/api/triggers?bindingId=${encodeURIComponent(bindingId)}`),
+  createTrigger: (body: {
+    bindingId: string
+    name: string
+    kind: RunTrigger['kind']
+    task: string
+    schedule?: TriggerSchedule
+  }) =>
+    call<{ trigger: RunTrigger; token?: string }>('/api/triggers', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateTrigger: (id: string, changes: { enabled?: boolean }) =>
+    call<RunTrigger>(`/api/triggers/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(changes),
+    }),
+  removeTrigger: (id: string) =>
+    call<{ removed: string }>(`/api/triggers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  fireTrigger: (id: string, params: Record<string, string> = {}) =>
+    call<{ runId?: string; queuedId?: string; status: string }>(
+      `/api/triggers/${encodeURIComponent(id)}/fire`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ params }),
+      },
+    ),
+  replaceTriggerToken: (id: string) =>
+    call<{ token: string }>(`/api/triggers/${encodeURIComponent(id)}/token`, { method: 'POST', body: '{}' }),
+  removeQueued: (id: string) =>
+    call<{ removed: string }>(`/api/queue/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  testHistory: (bindingId: string) =>
+    call<TestHistory>(`/api/bindings/${encodeURIComponent(bindingId)}/test-history`),
+  createToken: (name: string, role: Role, expiresInDays?: number) =>
     call<TokenInfo & { token: string }>('/api/tokens', {
       method: 'POST',
-      body: JSON.stringify({ name, role }),
+      body: JSON.stringify({ name, role, ...(expiresInDays ? { expiresInDays } : {}) }),
     }),
   revokeToken: (id: string) => call<{ revoked: string }>(`/api/tokens/${id}`, { method: 'DELETE' }),
-  state: () => call<TowerState>('/api/state'),
+  state: pollState,
   repositories: () => call<Repository[]>('/api/repositories'),
   skills: (repositoryPath: string) =>
     call<SkillRef[]>(`/api/skills?repositoryPath=${encodeURIComponent(repositoryPath)}`),
@@ -377,6 +442,8 @@ export const api = {
   saveBinding: (id: string, patch: Partial<Binding>) =>
     call<Binding>(`/api/bindings/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
   publish: (id: string) => call<Binding>(`/api/bindings/${id}/publish`, { method: 'POST' }),
+  publishedConfig: (id: string) => call<PublishedConfigAnswer>(`/api/bindings/${id}/published-config`),
+  discardDraft: (id: string) => call<Binding>(`/api/bindings/${id}/discard-draft`, { method: 'POST' }),
   revoke: (id: string, reason: string) =>
     call<Binding>(`/api/bindings/${id}/revoke`, {
       method: 'POST',
@@ -393,8 +460,12 @@ export const api = {
       body: JSON.stringify({ reason }),
     }),
 
-  startRun: (bindingId: string, task: string) =>
-    call<Run>('/api/runs', { method: 'POST', body: JSON.stringify({ bindingId, task }) }),
+  /** With `queue`, a busy repository answers `{ queued }` instead of refusing. */
+  startRun: (bindingId: string, task: string, queue = false) =>
+    call<Run | { queued: QueuedRun }>('/api/runs', {
+      method: 'POST',
+      body: JSON.stringify({ bindingId, task, ...(queue ? { queue: true } : {}) }),
+    }),
   review: (
     runId: string,
     stage: Stage,

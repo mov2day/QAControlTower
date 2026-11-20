@@ -80,6 +80,10 @@ export class SqliteTowerStore implements StateStore<TowerState> {
     return structuredClone(this.state)
   }
 
+  read<R>(selector: (state: Readonly<TowerState>) => R): R {
+    return selector(this.state)
+  }
+
   /** Newest-first page of the audit log, straight from the database. */
   auditPage(limit: number, offset = 0): AuditEvent[] {
     return this.db

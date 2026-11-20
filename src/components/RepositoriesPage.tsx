@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api } from '../api'
 import type { Tower } from '../hooks/useTower'
+import { repoPath, repoStatus } from '../lib/readiness'
 import { RUNTIME_NAMES } from '../lib/runtimes'
 import type { Repository, RuntimeId } from '../types'
 import { GovernDialog } from './runtime/GovernDialog'
@@ -11,10 +12,15 @@ export function RepositoriesPage({ tower }: { tower: Tower }) {
   const navigate = useNavigate()
   const { state, repositories, repositoriesLoaded, opening } = tower
   const [choosing, setChoosing] = useState<Repository | null>(null)
-  const [learned, setLearned] = useState<Record<string, Record<'proposed' | 'approved' | 'rejected', number>>>({})
+  const [learned, setLearned] = useState<
+    Record<string, Record<'proposed' | 'approved' | 'rejected', number>>
+  >({})
   // Memory needs the SQLite store; where it is missing the column is simply left out.
   useEffect(() => {
-    void api.memorySummary().then(setLearned).catch(() => setLearned({}))
+    void api
+      .memorySummary()
+      .then(setLearned)
+      .catch(() => setLearned({}))
   }, [state.bindings.length])
 
   const governed = state.bindings.filter((binding) => binding.status !== 'revoked')
@@ -25,7 +31,7 @@ export function RepositoriesPage({ tower }: { tower: Tower }) {
   const open = async (repository: Repository, runtime: RuntimeId) => {
     setChoosing(null)
     const created = await tower.openRepository(repository, runtime)
-    if (created) navigate(`/bindings/${created.id}`)
+    if (created) navigate(repoPath.setup(created.id))
   }
 
   return (
@@ -37,9 +43,8 @@ export function RepositoriesPage({ tower }: { tower: Tower }) {
           onConfirm={(runtime) => void open(choosing, runtime)}
         />
       )}
-      <header className="page-head hero">
-        <p className="eyebrow">Repositories</p>
-        <h2>Where policy applies.</h2>
+      <header className="page-head">
+        <h2>Repositories</h2>
         <p className="meta">Governed repositories and the ones you can bring under governance.</p>
       </header>
       <div className="repo-columns">
@@ -65,15 +70,15 @@ export function RepositoriesPage({ tower }: { tower: Tower }) {
                     <span>
                       <b>{binding.repositoryName}</b>
                       <small>
-                        {binding.repositoryPath} · {RUNTIME_NAMES[binding.runtime ?? 'opencode']} · policy v
-                        {binding.policyVersion}
+                        {binding.repositoryPath} · {RUNTIME_NAMES[binding.runtime ?? 'opencode']}
                         {learned[binding.id]
                           ? ` · memory ${learned[binding.id].approved} approved, ${learned[binding.id].proposed} to review`
                           : ''}
                       </small>
                     </span>
-                    <span className={`badge ${binding.status}`}>
-                      {binding.status === 'published' ? 'Enforced' : 'Not enforced'}
+                    <span className={`status-pill ${repoStatus(binding).tone}`}>
+                      <span className="dot" aria-hidden="true" />
+                      {repoStatus(binding).label}
                     </span>
                   </Link>
                 </li>

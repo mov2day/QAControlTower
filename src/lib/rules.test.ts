@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-import { confirmPhrase, describeRule, folderGlob, isCatchAll } from './rules'
+import { describe, expect, it } from 'vitest'
+import { describeRule, folderGlob, isCatchAll } from './rules'
 
 describe('isCatchAll', () => {
   it('spots patterns that allow everything, per kind', () => {
@@ -27,18 +27,5 @@ describe('describeRule', () => {
     expect(describeRule('DEFAULT-DENY')).toMatch(/no allow rule matches/)
     expect(describeRule('OPENCODE-EDIT')).toMatch(/OpenCode/)
     expect(describeRule('SKILL-NOT-SELECTED')).toBe('SKILL-NOT-SELECTED')
-  })
-})
-
-describe('confirmPhrase', () => {
-  it('proceeds only when the exact word is typed, ignoring case and spaces', () => {
-    const ask = vi.fn()
-    ask.mockReturnValueOnce(' everything ')
-    expect(confirmPhrase('Allow all?', 'EVERYTHING', ask)).toBe(true)
-    expect(ask.mock.calls[0][0]).toContain('Type EVERYTHING to continue.')
-    ask.mockReturnValueOnce('yes')
-    expect(confirmPhrase('Allow all?', 'EVERYTHING', ask)).toBe(false)
-    ask.mockReturnValueOnce(null)
-    expect(confirmPhrase('Allow all?', 'EVERYTHING', ask)).toBe(false)
   })
 })

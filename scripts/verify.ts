@@ -71,7 +71,8 @@ async function poll(
   let last = ''
   do {
     await sleep(5000)
-    run = (await get('/api/state')).runs.find((r: Json) => r.id === runId)
+    // The polled state leaves stage output out; the run's own endpoint has it.
+    run = (await get(`/api/runs/${runId}`)).run
     const line = show?.(run)
     if (line && line !== last) (console.log(`  ${line}`), (last = line))
   } while (keepWaiting(run) && Date.now() < deadline)
@@ -268,7 +269,7 @@ const scenarios: Record<string, () => Promise<void>> = {
       note: 'Reviewed and approved by operator.',
     })
     await sleep(4000)
-    run = (await get('/api/state')).runs.find((r: Json) => r.id === run.id)
+    run = (await get(`/api/runs/${run.id}`)).run
     console.log(`after approval: [${run.status}] ${stageLine(run)}`)
     const plans = join(REPO, 'docs/plans')
     console.log(`docs/plans: ${existsSync(plans) ? readdirSync(plans).join(', ') : 'missing'}`)
@@ -458,8 +459,9 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   async 'show-run'() {
-    const run = (await get('/api/state')).runs[0]
-    if (!run) return void console.log('no runs recorded')
+    const latest = (await get('/api/state')).runs[0]
+    if (!latest) return void console.log('no runs recorded')
+    const run = (await get(`/api/runs/${latest.id}`)).run
     console.log(`run ${run.id}  status ${run.status}`)
     for (const s of run.stages) {
       console.log(`stage ${s.stage} = ${s.status} denials=${s.denials.length}`)

@@ -8,6 +8,11 @@ const delay = (ms: number) => new Promise((done) => setTimeout(done, ms))
 export interface StateStore<T> {
   load(): Promise<T>
   get(): T
+  /**
+   * Runs a selector on the live state without copying it, for hot read paths. The selector must not
+   * change the state or keep a reference to it; copy whatever outlives the call.
+   */
+  read<R>(selector: (state: Readonly<T>) => R): R
   /** Applies a mutation. A failed write is logged and the in-memory state stays authoritative. */
   update<R>(mutator: (state: T) => R): Promise<R>
   /**
@@ -61,6 +66,10 @@ export class Store<T> implements StateStore<T> {
 
   get(): T {
     return structuredClone(this.state)
+  }
+
+  read<R>(selector: (state: Readonly<T>) => R): R {
+    return selector(this.state)
   }
 
   /** Mutations are serialised so concurrent run events cannot interleave a save. */

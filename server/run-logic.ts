@@ -113,6 +113,7 @@ export function assessExecution(
   repairsUsed: number,
   maxRepairs: number,
   canRepair: boolean,
+  onFailure: 'repair' | 'report' = 'repair',
 ): ExecutionVerdict {
   if (commands.length === 0) {
     return {
@@ -123,6 +124,9 @@ export function assessExecution(
   }
   const failed = commands.filter((command) => command.exit !== 0)
   if (failed.length === 0) return { kind: 'pass' }
+  // Investigating failures: a failing command is the finding, so the run carries on and Verify
+  // classifies it. A run with no commands at all has no evidence and still stops above.
+  if (onFailure === 'report') return { kind: 'pass' }
   if (canRepair && repairsUsed < maxRepairs) return { kind: 'repair', failed }
   const summary = failed
     .map((command) => `"${command.command}" (exit ${command.exit ?? 'unknown'})`)
@@ -178,6 +182,23 @@ export function archiveAttempt(run: Run, stage: Stage, supersededBy: Exclude<Att
   }
   attempts.push(attempt)
 }
+
+const withoutBodies = (stage: StageRun): StageRun =>
+  stage.output || stage.diff
+    ? { ...stage, output: '', diff: '', omitted: { output: stage.output.length, diff: stage.diff.length } }
+    : stage
+
+/**
+ * A run as the polled state carries it: every stage and archived attempt without its output and diff,
+ * which are the bulk of a run and rarely looked at. `GET /api/runs/:id` returns them.
+ */
+export const runSummary = (run: Run): Run => ({
+  ...run,
+  stages: run.stages.map(withoutBodies),
+  ...(run.attempts
+    ? { attempts: run.attempts.map((attempt) => ({ ...attempt, stage: withoutBodies(attempt.stage) })) }
+    : {}),
+})
 
 export const freshStage = (stage: StageRun): StageRun => ({
   ...stage,

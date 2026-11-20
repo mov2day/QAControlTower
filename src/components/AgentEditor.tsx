@@ -3,6 +3,7 @@ import { api } from '../api'
 import { PRESETS, type AgentRulesCheck } from '../lib/rules'
 import type { AgentConfig, ProviderModel, SkillRef } from '../types'
 import { RulesEditor } from './RulesEditor'
+import { ConfirmDialog } from './ui/ConfirmDialog'
 
 interface Props {
   bindingId: string
@@ -116,6 +117,8 @@ export function AgentEditor({
   children,
 }: Props) {
   const check = useRulesCheck(bindingId, agent, layerKey)
+  // The agent whose rules are about to replace this one's, while the person confirms.
+  const [copying, setCopying] = useState<string | null>(null)
   const set = (patch: Partial<AgentConfig>) => onChange({ ...agent, ...patch })
   // A model this runtime does not offer (an alias, or one kept from another runtime) stays visible, with why.
   const foreignModel =
@@ -126,7 +129,6 @@ export function AgentEditor({
   const copyFrom = (peerId: string) => {
     const peer = peers.find((entry) => entry.id === peerId)
     if (!peer) return
-    if (!window.confirm(`Replace ${agent.name}'s access rules with ${peer.name}'s?`)) return
     // The Tower's own protections stay on this agent whatever the other agent had.
     const protectedBy = (kind: 'read' | 'edit' | 'bash') =>
       new Set(
@@ -155,8 +157,26 @@ export function AgentEditor({
       skills: agent.skills.includes(id) ? agent.skills.filter((item) => item !== id) : [...agent.skills, id],
     })
 
+  const copySource = peers.find((entry) => entry.id === copying)
+
   return (
     <div className="agent-editor">
+      {copySource && (
+        <ConfirmDialog
+          title={`Replace ${agent.name}'s access rules?`}
+          confirmLabel={`Copy from ${copySource.name}`}
+          onClose={() => setCopying(null)}
+          onConfirm={() => {
+            copyFrom(copySource.id)
+            setCopying(null)
+          }}
+        >
+          <p>
+            {agent.name} gets {copySource.name}'s read, edit, command and web rules. The Tower's own
+            protections on {agent.name} stay.
+          </p>
+        </ConfirmDialog>
+      )}
       <header>
         <h3>{agent.name}</h3>
         <p>{agent.description}</p>
@@ -253,8 +273,8 @@ export function AgentEditor({
               <div className="row">
                 <select
                   id={`copy-${agent.id}`}
-                  defaultValue=""
-                  onChange={(event) => copyFrom(event.target.value)}
+                  value=""
+                  onChange={(event) => setCopying(event.target.value || null)}
                 >
                   <option value="">Choose an agent…</option>
                   {peers

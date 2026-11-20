@@ -95,6 +95,36 @@ describe('API security', () => {
     expect(await res.json()).toHaveProperty('bindings')
   })
 
+  it('answers an unchanged state poll with 304 and a changed one in full', async () => {
+    const first = await api('/api/state')
+    const etag = first.headers.get('etag')
+    expect(first.status).toBe(200)
+    expect(etag).toMatch(/^W\/"/)
+
+    const again = await api('/api/state', { headers: { 'if-none-match': etag! } })
+    expect(again.status).toBe(304)
+    expect(await again.text()).toBe('')
+
+    const other = await api('/api/state?runLimit=1', { headers: { 'if-none-match': 'W/"stale"' } })
+    expect(other.status).toBe(200)
+    expect(((await other.json()) as { bindings: unknown[] }).bindings).toBeInstanceOf(Array)
+
+    // A page on an allowed origin must be able to send the tag and read it back.
+    const preflight = await api('/api/state', {
+      method: 'OPTIONS',
+      headers: { origin: 'http://localhost:5173' },
+    })
+    expect(preflight.headers.get('access-control-allow-headers')).toContain('if-none-match')
+    const cross = await api('/api/state', { headers: { origin: 'http://localhost:5173' } })
+    expect(cross.headers.get('access-control-expose-headers')).toBe('etag')
+  })
+
+  it('answers 404 for a binding that does not exist', async () => {
+    const res = await api('/api/bindings/bnd_missing/policy-status')
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ error: 'Binding not found.' })
+  })
+
   it('validates runtime and launch path metric filters', async () => {
     const tower = await api('/api/metrics?runtime=codex&launchPath=tower')
     expect(tower.status).toBe(200)
@@ -281,7 +311,7 @@ describe('API security', () => {
       method: 'POST',
       body: JSON.stringify({ bindingId: 'missing', task: 'a long enough task' }),
     })
-    expect(made.status).toBe(400)
+    expect(made.status).toBe(404)
     const verify = await (await api('/api/audit/verify')).json()
     expect(verify).toMatchObject({ ok: true })
     const state = (await (await api('/api/state')).json()) as { audit: { actor?: string; title: string }[] }
@@ -648,6 +678,26 @@ describe('access rules', () => {
     })
     expect(asViewer.status).toBe(403)
     expect((await api(`/api/bindings/${binding.id}/files`, { token: viewer })).status).toBe(200)
+  })
+})
+
+describe('published configuration', () => {
+  it('has nothing to show or discard before the first publish, and a viewer cannot discard', async () => {
+    const state = (await (await api('/api/state')).json()) as { bindings: { id: string }[] }
+    const id = state.bindings[0].id
+    const published = await api(`/api/bindings/${id}/published-config`)
+    expect(published.status).toBe(200)
+    expect(await published.json()).toEqual({ available: false })
+    expect((await api(`/api/bindings/${id}/discard-draft`, { method: 'POST' })).status).toBe(409)
+
+    const viewer = (
+      (await (
+        await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name: 'v2', role: 'viewer' }) })
+      ).json()) as { token: string }
+    ).token
+    expect((await api(`/api/bindings/${id}/discard-draft`, { method: 'POST', token: viewer })).status).toBe(
+      403,
+    )
   })
 })
 

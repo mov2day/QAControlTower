@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '../api'
 import { useRuntimes } from '../hooks/useRuntimes'
+import { hasUnpublishedChanges, repoPath } from '../lib/readiness'
 import { RUNTIME_NAMES } from '../lib/runtimes'
 import type { Binding, Metrics, Run } from '../types'
 
@@ -227,36 +228,96 @@ export function Dashboard({
     return runtime?.version?.status === 'untested' || runtime?.version?.status === 'below-minimum'
   })
 
+  const edited = bindings.filter(hasUnpublishedChanges)
+
   const needsAttention =
-    attentionRuns.length + unpublished.length + untrusted.length + untested.length + drift.length
+    attentionRuns.length +
+    unpublished.length +
+    edited.length +
+    untrusted.length +
+    untested.length +
+    drift.length
 
   return (
     <section className="dashboard" aria-label="Dashboard">
-      <header className="page-head hero">
-        <p className="eyebrow">Workspace overview</p>
-        <h2>A clear view of the work.</h2>
-        <p className="meta">See what needs a person, what is running, and where governance stands.</p>
+      <header className="page-head">
+        <h2>Overview</h2>
+        <p className="meta">What needs a person, what is running, and where policy is enforced.</p>
       </header>
+      <section className="panel" aria-labelledby="attention-heading">
+        <div className="panel-head">
+          <div>
+            <h3 id="attention-heading">
+              Needs your attention
+              {loaded && needsAttention > 0 && (
+                <span className="change-count" aria-label={`${needsAttention} items`}>
+                  {needsAttention}
+                </span>
+              )}
+            </h3>
+            <p>Runs waiting for a decision, policies that are not enforced, and runtime checks.</p>
+          </div>
+          <Link to="/runs">All runs →</Link>
+        </div>
+        {!loaded ? (
+          <p className="hint">Loading attention items…</p>
+        ) : needsAttention === 0 ? (
+          <p className="hint">
+            No runs await a decision, and no repositories are waiting for their first publish or a trust
+            check.
+          </p>
+        ) : (
+          <ul className="attention-list">
+            {attentionRuns.map((run) => (
+              <li key={run.id}>
+                <Link to={`/runs/${run.id}`}>{run.task}</Link>
+                <span>
+                  {run.repositoryName} · {run.status.replace(/_/g, ' ')}
+                </span>
+              </li>
+            ))}
+            {unpublished.map((binding) => (
+              <li key={binding.id}>
+                <Link to={repoPath.setup(binding.id)}>{binding.repositoryName}</Link>
+                <span>No policy is enforced yet. Set one up.</span>
+              </li>
+            ))}
+            {edited.map((binding) => (
+              <li key={`edited-${binding.id}`}>
+                <Link to={repoPath.policy(binding.id)}>{binding.repositoryName}</Link>
+                <span>Saved policy changes are not enforced until published</span>
+              </li>
+            ))}
+            {untrusted.map((binding) => (
+              <li key={`trust-${binding.id}`}>
+                <Link to={`/bindings/${binding.id}`}>{binding.repositoryName}</Link>
+                <span>Codex project was untrusted in the Tower home at the last publish check</span>
+              </li>
+            ))}
+            {untested.map((binding) => (
+              <li key={`version-${binding.id}`}>
+                <Link to={`/bindings/${binding.id}`}>{binding.repositoryName}</Link>
+                <span>{RUNTIME_NAMES[binding.runtime ?? 'opencode']} version needs attention</span>
+              </li>
+            ))}
+            {drift.map((item) => {
+              const binding = bindings.find((candidate) => candidate.id === item.bindingId)
+              return binding ? (
+                <li key={`drift-${binding.id}`}>
+                  <Link to={`/bindings/${binding.id}/policy/skills`}>{binding.repositoryName}</Link>
+                  <span>
+                    {item.unavailable
+                      ? 'Could not check published skills'
+                      : `Published skill changed: ${item.names.join(', ')}`}
+                  </span>
+                </li>
+              ) : null
+            })}
+          </ul>
+        )}
+      </section>
       {loaded && (
         <>
-          <div className={`overview-band${needsAttention > 0 ? ' warn' : ''}`}>
-            <span className="overview-band-icon" aria-hidden="true">
-              {needsAttention > 0 ? '!' : '✳'}
-            </span>
-            <div>
-              <b>
-                {needsAttention > 0
-                  ? `${needsAttention} ${needsAttention === 1 ? 'item needs' : 'items need'} a person`
-                  : 'Nothing is waiting on you'}
-              </b>
-              <small>
-                {governed.length === 0
-                  ? 'No repository is governed yet. Choose one from the sidebar to begin.'
-                  : `${governed.length} ${governed.length === 1 ? 'repository has' : 'repositories have'} a published policy.`}
-              </small>
-            </div>
-            <Link to="/runs">View all runs →</Link>
-          </div>
           <ul className="stat-grid" aria-label="Summary">
             <li className="stat">
               <span>Runs in progress</span>
@@ -281,69 +342,6 @@ export function Dashboard({
           </ul>
         </>
       )}
-      <section className="panel" aria-labelledby="attention-heading">
-        <div className="panel-head">
-          <div>
-            <h3 id="attention-heading">Needs your attention</h3>
-            <p>Review waiting work, unpublished policies, and runtime checks.</p>
-          </div>
-          <Link to="/runs">All runs →</Link>
-        </div>
-        {!loaded ? (
-          <p className="hint">Loading attention items…</p>
-        ) : attentionRuns.length === 0 &&
-          unpublished.length === 0 &&
-          untrusted.length === 0 &&
-          untested.length === 0 &&
-          drift.length === 0 ? (
-          <p className="hint">
-            No runs await a decision, and no repositories are waiting for their first publish or a trust
-            check.
-          </p>
-        ) : (
-          <ul className="attention-list">
-            {attentionRuns.map((run) => (
-              <li key={run.id}>
-                <Link to={`/runs/${run.id}`}>{run.task}</Link>
-                <span>
-                  {run.repositoryName} · {run.status.replace(/_/g, ' ')}
-                </span>
-              </li>
-            ))}
-            {unpublished.map((binding) => (
-              <li key={binding.id}>
-                <Link to={`/bindings/${binding.id}`}>{binding.repositoryName}</Link>
-                <span>Policy has not been published</span>
-              </li>
-            ))}
-            {untrusted.map((binding) => (
-              <li key={`trust-${binding.id}`}>
-                <Link to={`/bindings/${binding.id}`}>{binding.repositoryName}</Link>
-                <span>Codex project was untrusted in the Tower home at the last publish check</span>
-              </li>
-            ))}
-            {untested.map((binding) => (
-              <li key={`version-${binding.id}`}>
-                <Link to={`/bindings/${binding.id}`}>{binding.repositoryName}</Link>
-                <span>{RUNTIME_NAMES[binding.runtime ?? 'opencode']} version needs attention</span>
-              </li>
-            ))}
-            {drift.map((item) => {
-              const binding = bindings.find((candidate) => candidate.id === item.bindingId)
-              return binding ? (
-                <li key={`drift-${binding.id}`}>
-                  <Link to={`/bindings/${binding.id}?tab=skills`}>{binding.repositoryName}</Link>
-                  <span>
-                    {item.unavailable
-                      ? 'Could not check published skills'
-                      : `Published skill changed: ${item.names.join(', ')}`}
-                  </span>
-                </li>
-              ) : null
-            })}
-          </ul>
-        )}
-      </section>
       {metrics &&
         (metrics.runs.total > 0 || (metrics.usage.manual?.tokens ?? 0) > 0 || runtime || launchPath) && (
           <DashboardMetrics

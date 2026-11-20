@@ -198,6 +198,10 @@ export class NotifyingStore<T extends TowerState> implements StateStore<T> {
     return this.inner.get()
   }
 
+  read<R>(selector: (state: Readonly<T>) => R): R {
+    return this.inner.read(selector)
+  }
+
   health() {
     return this.inner.health()
   }

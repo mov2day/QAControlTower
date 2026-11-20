@@ -18,28 +18,32 @@ describe('StatusStrip', () => {
 
   it('lists each lamp with its state spelled out for screen readers, not colour alone', () => {
     render(
-      <StatusStrip
-        lamps={[...lamps]}
-        next={{ text: 'Review it.', tab: null }}
-        current="overview"
-        onGo={() => undefined}
-      />,
+      <MemoryRouter>
+        <StatusStrip
+          lamps={[...lamps]}
+          next={{ text: 'Review it.', section: null }}
+          toSection={(id) => `/p/${id}`}
+        />
+      </MemoryRouter>,
     )
     const list = screen.getByRole('list')
     expect(within(list).getByText('Good:')).toBeInTheDocument()
     expect(within(list).getByText('Needs attention:')).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Review it.')
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 
-  it('offers to open the tab where the next step happens, unless already there', async () => {
-    const onGo = vi.fn()
-    const next = { text: 'A skill changed.', tab: 'skills' as const }
-    const { rerender } = render(<StatusStrip lamps={[...lamps]} next={next} current="overview" onGo={onGo} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Open Skills & tools' }))
-    expect(onGo).toHaveBeenCalledWith('skills')
-
-    rerender(<StatusStrip lamps={[...lamps]} next={next} current="skills" onGo={onGo} />)
-    expect(screen.queryByRole('button', { name: /Open/ })).not.toBeInTheDocument()
+  it('links to the policy section where the next step happens', () => {
+    render(
+      <MemoryRouter>
+        <StatusStrip
+          lamps={[...lamps]}
+          next={{ text: 'A skill changed.', section: 'skills' }}
+          toSection={(id) => `/p/${id}`}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('link', { name: 'Open Skills and tools' })).toHaveAttribute('href', '/p/skills')
   })
 })
 

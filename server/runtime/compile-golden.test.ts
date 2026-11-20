@@ -58,16 +58,16 @@ const hashOf = (value: unknown) => sha256(canonicalJson(value))
 
 const GOLDEN: Record<string, { config: string; policy: string }> = {
   default: {
-    config: '6beb1911bb74382799a35b4a8cc16176e0380af5d0687d9f1dc6e944f793eba5',
-    policy: '5178adc55b28d1000a9b18d9cc28d2dfd81baccf07801ee841bacd366fbc7613',
+    config: '308204a48327b2373060a283ca4461545e037af7a31318dd0b465a58df2b11c1',
+    policy: '8145a19e81e97b3cad33090df7b57c1e76163bfb4977f85c5843f0d049681db9',
   },
   mcp: {
-    config: 'c1d953cf02417458df595718ea87727230f92b5870117613229ab562ee824f7f',
-    policy: '3c6340856c77c989b01e2764a19af135ed18bc13dee483ee06984504cd0beedb',
+    config: '9831084c1d9cb788bc8290a7eba4a441326f51508e3fa60f15ba0c8449ccdb09',
+    policy: 'c5aeecc577cf50e09aaf816326539eb0db1aa3c3481a3180068667cffd0fbd1b',
   },
   revoked: {
-    config: '0b6eea3b9e80ea062a1e255fceb73934e0ddd88adf8b90c843b7f7142740dfd8',
-    policy: 'dfa5060bc0ee95d4695b483f248fd624ca0da6a68a6578a4f1c99e9a55fe1aa1',
+    config: '702958189344b14c19074d3341cf388ab7fb72b65b992accd0e6a7fcd0f318bd',
+    policy: '8ed0bc61372e12871d493e383ad836acdca95813b7bac3bfa8d2b4e44f8c7f04',
   },
 }
 

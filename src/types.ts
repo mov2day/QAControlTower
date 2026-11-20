@@ -200,6 +200,12 @@ export interface Budgets {
    * flagged. Opt-in and limited to read-mostly stages; the skip is recorded on the stage and in the audit log.
    */
   skipReviewWhenClean?: Array<'research' | 'plan'>
+  /**
+   * What a failing test command means. `repair` (the default) sends the run back to Implement, or stops
+   * for a person when it cannot. `report` is for investigating failures: the run carries on to Verify,
+   * which classifies them, and every enabled stage runs whatever the request's wording.
+   */
+  onTestFailure?: 'repair' | 'report'
 }
 
 export type BindingStatus = 'draft' | 'published' | 'revoked'
@@ -381,7 +387,30 @@ export interface DeploymentResult {
   orgPolicyHash?: string
   /** Hash of the binding's configuration when it was published, to spot unpublished changes. */
   configHash?: string
+  /**
+   * The configuration that was published. Kept server-side and served by /published-config, never in the
+   * polled state; absent on deployments made before it was recorded.
+   */
+  config?: PublishedConfig
 }
+
+/** The part of a binding that publishing enforces; the same fields its config hash covers. */
+export interface PublishedConfig {
+  agents: AgentConfig[]
+  pipeline: StageGate[]
+  budgets: Budgets
+  reviewPolicy: ReviewPolicy
+  mcpAccess: McpAccess[]
+  baseline: Baseline | null
+  defaultModel: string | null
+  /** Ids only: who revoked a skill and why is not configuration. */
+  revokedSkills: string[]
+  offline: OfflineConfig | null
+  requiredGuarantees?: GuaranteeId[]
+}
+
+export type PublishedConfigAnswer =
+  { available: true; policyVersion: number; config: PublishedConfig } | { available: false }
 
 export const NOTIFY_EVENTS = [
   'review.needed',
@@ -577,6 +606,11 @@ export interface StageRun {
   endedAt: string | null
   output: string
   diff: string
+  /**
+   * Present where output and diff were left out, as in the polled state: their sizes in characters.
+   * The full stage is in `GET /api/runs/:id`.
+   */
+  omitted?: { output: number; diff: number }
   denials: DenialRecord[]
   commands: CommandRecord[]
   flags: ReviewFlag[]
@@ -739,6 +773,102 @@ export interface RunControl {
 /** How much of the pipeline a request needs. */
 export type ScopeIntent = 'analysis' | 'plan' | 'change'
 
+/** A time of day ("HH:MM", the Tower's local time) on some weekdays (0 = Sunday); no days means every day. */
+export interface TriggerSchedule {
+  time: string
+  days: number[]
+}
+
+export type TriggerOutcome = 'started' | 'queued' | 'skipped' | 'refused'
+
+/** Something other than a person at the UI that starts a run: a schedule or an inbound webhook. */
+export interface RunTrigger {
+  id: string
+  bindingId: string
+  name: string
+  kind: 'schedule' | 'webhook'
+  /** The task to run. A webhook's task may hold `{{name}}` placeholders its caller fills. */
+  task: string
+  scope?: ScopeIntent
+  enabled: boolean
+  schedule?: TriggerSchedule
+  nextRunAt?: string | null
+  /** Webhook only, and never sent to the UI. */
+  tokenHash?: string
+  /** Set on what the API returns in place of the hash. */
+  hasToken?: boolean
+  createdAt: string
+  createdBy: string
+  /** What happened the last time it fired. */
+  last?: { at: string; outcome: TriggerOutcome; runId: string | null; detail: string } | null
+}
+
+export type RunSource = 'manual' | 'schedule' | 'webhook'
+
+/** A run that was asked for while its repository was busy. */
+export interface QueuedRun {
+  id: string
+  bindingId: string
+  task: string
+  scope?: ScopeIntent
+  source: RunSource
+  triggerId: string | null
+  requestedBy: string
+  requestedAt: string
+}
+
+export type TestOutcome = 'passed' | 'failed' | 'flaky' | 'skipped'
+export type TestVerdict = 'flaky' | 'failing' | 'stable'
+
+/** One test across a repository's recent runs. */
+export interface TestHistoryEntry {
+  identity: string
+  suite: string
+  name: string
+  file: string | null
+  verdict: TestVerdict
+  /** Runs that reported this test. */
+  runs: number
+  passed: number
+  failed: number
+  /** Runs in which it both failed and passed (a retry went green). */
+  flakyRuns: number
+  /** Changes between passing and failing from one run to the next. */
+  flips: number
+  /** Newest first. */
+  history: { runId: string; outcome: TestOutcome }[]
+  /** The most recent run in which it did not simply pass. */
+  lastFailedRunId: string | null
+  meanDurationMs: number | null
+}
+
+/** The same failure, by fingerprint, seen across runs of one repository. */
+export interface FailureCluster {
+  fingerprint: string
+  category: string
+  title: string
+  occurrences: number
+  runs: number
+  firstSeen: string
+  lastSeen: string
+  lastRunId: string
+}
+
+export interface TestHistory {
+  /** False when the Tower has no evidence store (the JSON file store). */
+  available: boolean
+  runsConsidered: number
+  runsWithResults: number
+  totals: { tests: number; flaky: number; failing: number; stable: number }
+  tests: TestHistoryEntry[]
+  clusters: FailureCluster[]
+}
+
+export interface TriggersResponse {
+  triggers: RunTrigger[]
+  queue: QueuedRun[]
+}
+
 /** Which stages a run was given, and why; recorded so a narrow run is never unexplained. */
 export interface RunScope {
   intent: ScopeIntent
@@ -847,6 +977,10 @@ export interface TowerState {
     retention?: RetentionPolicy | null
     orgPolicy?: OrgPolicy | null
     webhooks?: Webhook[]
+    /** Schedules and inbound webhooks that start runs. */
+    triggers?: RunTrigger[]
+    /** Runs waiting for their repository to be free, oldest first. */
+    runQueue?: QueuedRun[]
     /** Hash of the org policy in force; a deployment made under a different one must be republished. */
     orgPolicyHash?: string
   }
@@ -876,6 +1010,10 @@ export interface TokenInfo {
   name: string
   role: Role
   createdAt: string
+  /** Null: the token does not expire. */
+  expiresAt?: string | null
+  /** Null: never used. Recorded to within a few minutes. */
+  lastUsedAt?: string | null
 }
 
 export interface AuditVerification {
@@ -905,7 +1043,12 @@ export interface GovernanceTemplate {
   name: string
   description: string
   defaults: { testPath: string; command: string; stagingHost: string }
-  stack: 'playwright' | 'karate' | 'mobile'
+  /** The test stack whose skills it mounts, or null for work that fits any stack. */
+  stack: 'playwright' | 'karate' | 'mobile' | null
+  /** The pipeline stages it leaves enabled. */
+  stages: Stage[]
+  /** The values it asks the owner for. */
+  fields: Array<'testPath' | 'command' | 'stagingHost'>
 }
 
 export interface ProbeResult {

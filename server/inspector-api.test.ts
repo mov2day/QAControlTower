@@ -6,7 +6,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { Binding, Run, StageRun, TowerState } from '../src/types.js'
+import type { TestHistory, Binding, Run, StageRun, TowerState } from '../src/types.js'
 import { appendAudit } from './audit.js'
 import type { EvidenceBundleV2 } from './export-v2.js'
 import { createInspector } from './inspector.js'
@@ -391,7 +391,7 @@ describe('trace ingestion endpoint', () => {
     const stored = unresolved.events.find((e) => e.eventId === 'manual-leak')!
     expect(stored).toMatchObject({ unresolved: true, runId: null })
     expect(JSON.stringify(stored)).not.toMatch(/abcdef123456|hunter2/)
-    expect((await api('/api/bindings/missing/unresolved-events')).status).toBe(400)
+    expect((await api('/api/bindings/missing/unresolved-events')).status).toBe(404)
   })
 })
 
@@ -637,6 +637,39 @@ describe('test evidence API', () => {
       { 'idempotency-key': 'import-key-001' },
     )
     expect(conflict.status).toBe(409)
+  })
+
+  it('follows a test across the runs of a repository and groups recurring failures', async () => {
+    const second = await importReport('run_legacy', {
+      format: 'generic',
+      report: report([
+        { suite: 'cart', name: 'adds', status: 'passed' },
+        { suite: 'cart', name: 'discount', status: 'passed' },
+      ]),
+    })
+    expect(second.status).toBe(201)
+
+    const history = (await (await api('/api/bindings/bnd_seed/test-history')).json()) as TestHistory
+    expect(history.available).toBe(true)
+    expect(history.runsWithResults).toBeGreaterThanOrEqual(2)
+    const discount = history.tests.find((test) => test.name === 'discount')!
+    expect(discount.runs).toBeGreaterThanOrEqual(2)
+    expect(discount.failed).toBeGreaterThanOrEqual(1)
+    expect(discount.passed).toBeGreaterThanOrEqual(1)
+    expect(discount.history.map((entry) => entry.runId)).toEqual(
+      expect.arrayContaining(['run_seed', 'run_legacy']),
+    )
+    expect(history.tests.find((test) => test.name === 'adds')).toMatchObject({ verdict: 'stable', failed: 0 })
+    expect(history.clusters.length).toBeGreaterThanOrEqual(1)
+    expect(history.clusters[0]).toMatchObject({
+      runs: expect.any(Number),
+      lastRunId: expect.stringMatching(/^run_/),
+    })
+
+    // Another repository's runs reported nothing, and an unknown one does not exist.
+    const other = (await (await api('/api/bindings/bnd_other/test-history')).json()) as TestHistory
+    expect(other.totals.tests).toBe(0)
+    expect((await api('/api/bindings/bnd_none/test-history')).status).toBe(404)
   })
 
   it('records a rejection as a receipt and answers 422', async () => {

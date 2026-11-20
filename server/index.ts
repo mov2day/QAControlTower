@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -18,6 +18,12 @@ import {
   type RuntimeId,
   type Stage,
   type TowerState,
+  type QueuedRun,
+  type Run,
+  type RunSource,
+  type RunTrigger,
+  type ScopeIntent,
+  type TriggerOutcome,
 } from '../src/types.js'
 import { appendAudit, verifyAuditChain } from './audit.js'
 import { runtimePublishAudit } from './runtime/audit.js'
@@ -47,7 +53,14 @@ import { buildRunLedger } from './ledger.js'
 import { computeMetrics } from './metrics.js'
 import { probePolicy } from './probe.js'
 import { TEMPLATES, applyTemplate } from './templates.js'
-import { EMPTY_ORG_POLICY, configHash, narrowForDeploy, orgPolicyHash } from './org-policy.js'
+import {
+  EMPTY_ORG_POLICY,
+  configHash,
+  configSnapshot,
+  narrowForDeploy,
+  orgPolicyHash,
+  restorePublishedConfig,
+} from './org-policy.js'
 import { managedSettingsFor } from './runtime/claude-code/managed-settings.js'
 import { runtimeReadiness } from './runtime/readiness.js'
 import { HARD_DENY_BASH, HARD_DENY_EDIT, HARD_DENY_READ } from './catalog.js'
@@ -67,18 +80,35 @@ import {
 } from './builtin-skills.js'
 import { InstancePool } from './opencode-server.js'
 import { claudeBindingFor, createClaudeCodeAdapter } from './runtime/claude-code/adapter.js'
-import { createCodexAdapter } from './runtime/codex/adapter.js'
+import { codexBindingFor, createCodexAdapter } from './runtime/codex/adapter.js'
 import { createOpenCodeAdapter } from './runtime/opencode.js'
 import { availableExecutors } from './runtime/executor.js'
 import { createRuntimes, runtimeOf } from './runtime/registry.js'
 import { applyRuntimeChecks, DESCRIBED_RUNTIMES, runtimeView } from './runtime/runtime-checks.js'
 import { TESTED_VERSIONS, versionCheck } from './runtime/versions.js'
 import { Orchestrator, type ControlOptions } from './orchestrator.js'
+import { runSummary } from './run-logic.js'
+import { createStaticUi } from './static-ui.js'
+import { summarizeTestHistory } from './test-history.js'
+import {
+  QUEUE_LIMIT_PER_BINDING,
+  headsOfQueue,
+  newQueueId,
+  newTriggerId,
+  newTriggerToken,
+  nextOccurrence,
+  placeholdersOf,
+  publicTrigger,
+  renderTask,
+  scheduleState,
+  tokenMatches,
+} from './triggers.js'
 import { ControlError } from './run-control.js'
 import { ProcessRegistry } from './process-registry.js'
 import { DEFAULT_REVIEW_POLICY } from './review-policy.js'
 import {
   BadRequest,
+  NotFound,
   bindingPatch,
   createBindingBody,
   createTokenBody,
@@ -102,10 +132,14 @@ import {
   revokeBody,
   SKILL_ID,
   startRunBody,
+  createTriggerBody,
+  updateTriggerBody,
+  fireTriggerBody,
 } from './schemas.js'
 import {
   allowedRequestOrigins,
   AuthStore,
+  FailedAuthThrottle,
   bearerToken,
   can,
   requiredPermission,
@@ -198,6 +232,8 @@ function dispatch(events: AuditEvent[], hooks: Webhook[]) {
 const store: StateStore<TowerState> = new NotifyingStore(baseStore, dispatch)
 
 const auth = new AuthStore(join(dirname(DATA_FILE), 'auth.json'), process.env.CT_API_TOKEN)
+const authThrottle = new FailedAuthThrottle()
+const staticUi = createStaticUi(process.env.CT_UI_DIR ?? join(process.cwd(), 'dist'))
 
 // Per port: only this Tower's successor may reap its servers, never a sibling Tower.
 const registry = new ProcessRegistry(join(dirname(DATA_FILE), `opencode-processes.${PORT}.json`))
@@ -217,9 +253,13 @@ const kit =
 const runtimes = createRuntimes([
   createOpenCodeAdapter(pool),
   createClaudeCodeAdapter({
-    driver: { binding: (path) => claudeBindingFor(store.get().bindings, path) },
+    driver: {
+      binding: (path) => store.read((state) => structuredClone(claudeBindingFor(state.bindings, path))),
+    },
   }),
-  createCodexAdapter(),
+  createCodexAdapter({
+    binding: (path) => store.read((state) => structuredClone(codexBindingFor(state.bindings, path))),
+  }),
 ])
 const orchestrator = new Orchestrator(store, runtimes, inspector, inspector?.memory ?? null)
 
@@ -260,9 +300,16 @@ const send = (res: ServerResponse, status: number, value: unknown) => {
   res.end(JSON.stringify(value))
 }
 
+// One binding, run or the settings, copied alone: store.get() copies every run to reach them.
+const bindingById = (id: string) =>
+  store.read((state) => structuredClone(state.bindings.find((entry) => entry.id === id)))
+const runById = (id: string) =>
+  store.read((state) => structuredClone(state.runs.find((entry) => entry.id === id)))
+const settings = () => store.read((state) => structuredClone(state.settings))
+
 const findBinding = (id: string): Binding => {
-  const binding = store.get().bindings.find((entry) => entry.id === id)
-  if (!binding) throw new Error('Binding not found.')
+  const binding = bindingById(id)
+  if (!binding) throw new NotFound('Binding not found.')
   return binding
 }
 
@@ -355,13 +402,13 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
   }
   const next: Binding = { ...binding, policyVersion: binding.policyVersion + 1 }
   const skills = await discoverSkills(binding.repositoryPath)
-  const org = store.get().settings.orgPolicy ?? null
+  const org = settings().orgPolicy ?? null
   const deployment = await runtimes.forBinding(binding).materializer.deploy({
     binding: narrowForDeploy(next, org),
     skills,
     towerUrl: TOWER_URL,
     pluginSecret: auth.pluginSecret(binding.id),
-    orgDeny: store.get().settings.emergencyDeny ?? null,
+    orgDeny: settings().emergencyDeny ?? null,
   })
   // The readback describes one invocation; record which, and fold in the version and required guarantees.
   const launch = await runtimes
@@ -372,9 +419,10 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
   deployment.verification = applyRuntimeChecks(deployment.verification, { binding: next, launch, executors })
   deployment.orgPolicyHash = orgPolicyHash(org)
   deployment.configHash = configHash(binding)
+  deployment.config = structuredClone(configSnapshot(binding))
   const saved = await store.update((state) => {
     const target = state.bindings.find((entry) => entry.id === binding.id)
-    if (!target) throw new Error('Binding not found.')
+    if (!target) throw new NotFound('Binding not found.')
     const runtimeEvents = runtimePublishAudit(
       target,
       deployment.verification.launch,
@@ -503,6 +551,208 @@ for (const stale of await registry.reapStale()) {
   console.log(`[tower] reaped orphaned opencode serve pid=${stale.pid} (${stale.repositoryPath})`)
 }
 
+/** Every check a run must pass before it starts, whoever or whatever asked for it. */
+async function startGovernedRun(
+  bindingId: string,
+  task: string,
+  actor: string,
+  scope?: ScopeIntent,
+): Promise<Run> {
+  const binding = findBinding(bindingId)
+  const refuse = (message: string) => new ControlError(message, 409, 'not_ready')
+  const emergency = settings().emergencyDeny
+  if (emergency) throw refuse(`An emergency deny is in force: ${emergency.reason}`)
+  if (binding.status !== 'published') throw refuse('Publish the binding before starting a run.')
+  if (!binding.lastDeployment?.verification.ok)
+    throw refuse('The last deployment did not verify cleanly. Republish before running.')
+  if ((binding.lastDeployment.compilerVersion ?? 1) < COMPILER_VERSION)
+    throw refuse(
+      'The deployed policy was compiled by an older Tower and lacks current protections. Republish before running.',
+    )
+  if ((binding.lastDeployment.orgPolicyHash ?? '') !== orgPolicyHash(settings().orgPolicy))
+    throw refuse(
+      'The organisation policy changed since this repository was published. Publish again to apply it.',
+    )
+  const drift = skillDrift(binding, await discoverSkills(binding.repositoryPath))
+  if (drift.length > 0)
+    throw refuse(
+      `Skill content changed since it was published (${drift.map((entry) => `${entry.id}: ${entry.reason}`).join(', ')}). Review it and republish.`,
+    )
+  // A runtime upgraded since publishing may no longer be one the Tower was tested with.
+  const runtime = runtimeOf(binding)
+  if (TESTED_VERSIONS[runtime].onUntested === 'refuse') {
+    const launch = await runtimes
+      .forBinding(binding)
+      .introspection.launchContext(binding.repositoryPath, 'tower')
+      .catch(() => null)
+    const check = versionCheck(runtime, launch?.version ?? null)
+    if (check.action === 'refuse')
+      throw refuse(check.message ?? 'This runtime version is not one the Tower was tested with.')
+  }
+  return orchestrator.startRun(binding, task, actor, scope)
+}
+
+interface RunRequest {
+  bindingId: string
+  task: string
+  scope?: ScopeIntent
+  source: RunSource
+  triggerId: string | null
+  requestedBy: string
+}
+
+type RunRequestOutcome = { run: Run } | { queued: QueuedRun }
+
+/** Starts a run, or with `queueIfBusy` lets it wait its turn while the repository has one in progress. */
+async function requestRun(request: RunRequest, queueIfBusy: boolean): Promise<RunRequestOutcome> {
+  findBinding(request.bindingId)
+  const waiting = store.read(
+    (state) =>
+      (state.settings.runQueue ?? []).filter((entry) => entry.bindingId === request.bindingId).length,
+  )
+  // Runs already waiting go first: a new request joins the back instead of slipping in ahead of them.
+  if (!(queueIfBusy && waiting > 0)) {
+    try {
+      return {
+        run: await startGovernedRun(request.bindingId, request.task, request.requestedBy, request.scope),
+      }
+    } catch (error) {
+      if (!(queueIfBusy && error instanceof ControlError && error.code === 'run_active')) throw error
+    }
+  }
+  if (waiting >= QUEUE_LIMIT_PER_BINDING)
+    throw new ControlError(`${waiting} runs are already waiting for this repository.`, 409, 'queue_full')
+  const queued: QueuedRun = {
+    id: newQueueId(),
+    bindingId: request.bindingId,
+    task: request.task,
+    ...(request.scope ? { scope: request.scope } : {}),
+    source: request.source,
+    triggerId: request.triggerId,
+    requestedBy: request.requestedBy,
+    requestedAt: new Date().toISOString(),
+  }
+  await store.update((state) => {
+    ;(state.settings.runQueue ??= []).push(queued)
+    appendAudit(state, {
+      actor: request.requestedBy,
+      kind: 'system',
+      title: 'Run queued: the repository is busy',
+      detail: request.task,
+      bindingId: request.bindingId,
+      runId: null,
+      stage: null,
+      policyVersion: null,
+      ruleId: null,
+    })
+  })
+  return { queued }
+}
+
+const triggerById = (id: string) =>
+  store.read((state) => structuredClone((state.settings.triggers ?? []).find((entry) => entry.id === id)))
+
+const noteTrigger = (id: string, outcome: TriggerOutcome, detail: string, runId: string | null = null) =>
+  store.update((state) => {
+    const target = (state.settings.triggers ?? []).find((entry) => entry.id === id)
+    if (target) target.last = { at: new Date().toISOString(), outcome, runId, detail }
+  })
+
+/** Runs a trigger's task now, and records on the trigger what came of it. */
+async function fireTrigger(trigger: RunTrigger, task: string, by: string): Promise<RunRequestOutcome> {
+  try {
+    const outcome = await requestRun(
+      {
+        bindingId: trigger.bindingId,
+        task,
+        scope: trigger.scope,
+        source: trigger.kind,
+        triggerId: trigger.id,
+        requestedBy: by,
+      },
+      true,
+    )
+    if ('run' in outcome) await noteTrigger(trigger.id, 'started', 'Run started.', outcome.run.id)
+    else await noteTrigger(trigger.id, 'queued', 'Waiting for the repository to be free.')
+    return outcome
+  } catch (error) {
+    await noteTrigger(trigger.id, 'refused', error instanceof Error ? error.message : String(error))
+    throw error
+  }
+}
+
+let ticking = false
+
+/** Fires the schedules that are due, then starts whatever is waiting for a repository that is now free. */
+async function tickTriggers(now = new Date()) {
+  if (ticking) return
+  ticking = true
+  try {
+    for (const trigger of store.read((state) => structuredClone(state.settings.triggers ?? []))) {
+      const due = scheduleState(trigger, now)
+      if (due === 'waiting' || !trigger.schedule) continue
+      const next = nextOccurrence(trigger.schedule, now).toISOString()
+      await store.update((state) => {
+        const target = (state.settings.triggers ?? []).find((entry) => entry.id === trigger.id)
+        if (target) target.nextRunAt = next
+      })
+      if (due === 'missed') {
+        await noteTrigger(trigger.id, 'skipped', 'The Tower was not running at the scheduled time.')
+        continue
+      }
+      const stillWaiting = store.read((state) =>
+        (state.settings.runQueue ?? []).some((entry) => entry.triggerId === trigger.id),
+      )
+      if (stillWaiting) {
+        await noteTrigger(trigger.id, 'skipped', 'The previous scheduled run is still waiting.')
+        continue
+      }
+      // A refusal is recorded on the trigger; one schedule failing must not stop the others.
+      await fireTrigger(trigger, trigger.task, `schedule ${trigger.name}`).catch(() => undefined)
+    }
+
+    for (const entry of headsOfQueue(store.read((state) => structuredClone(state.settings.runQueue ?? [])))) {
+      const dequeue = (state: TowerState) => {
+        state.settings.runQueue = (state.settings.runQueue ?? []).filter((queued) => queued.id !== entry.id)
+      }
+      // Removed while this pass was running: someone took it out of the queue.
+      if (!store.read((state) => (state.settings.runQueue ?? []).some((queued) => queued.id === entry.id)))
+        continue
+      try {
+        const run = await startGovernedRun(entry.bindingId, entry.task, entry.requestedBy, entry.scope)
+        await store.update(dequeue)
+        if (entry.triggerId)
+          await noteTrigger(entry.triggerId, 'started', 'Run started from the queue.', run.id)
+      } catch (error) {
+        if (error instanceof ControlError && error.code === 'run_active') continue
+        const reason = error instanceof Error ? error.message : String(error)
+        await store.update((state) => {
+          dequeue(state)
+          appendAudit(state, {
+            actor: 'system',
+            kind: 'system',
+            title: 'Queued run could not start and was dropped',
+            detail: `${reason} Task: ${entry.task}`,
+            bindingId: entry.bindingId,
+            runId: null,
+            stage: null,
+            policyVersion: null,
+            ruleId: null,
+          })
+        })
+        if (entry.triggerId) await noteTrigger(entry.triggerId, 'refused', reason)
+      }
+    }
+  } catch (error) {
+    console.error('[triggers] tick failed:', error)
+  } finally {
+    ticking = false
+  }
+}
+
+const TRIGGER_TICK_MS = Math.max(250, Number(process.env.CT_TRIGGER_TICK_MS) || 15_000)
+setInterval(() => void tickTriggers(), TRIGGER_TICK_MS).unref()
+
 /** A bounded non-negative integer query parameter. */
 function pageParam(url: URL, name: string, fallback: number, max: number): number {
   const value = Number(url.searchParams.get(name))
@@ -516,7 +766,7 @@ function pluginAuthorised(req: IncomingMessage, method: string, target: string, 
   const signature = req.headers['x-ct-signature']
   if (typeof binding !== 'string' || typeof timestamp !== 'string' || typeof signature !== 'string')
     return false
-  if (!store.get().bindings.some((entry) => entry.id === binding)) return false
+  if (!store.read((state) => state.bindings.some((entry) => entry.id === binding))) return false
   return verifyPluginRequest(auth.pluginSecret(binding), { timestamp, signature }, method, target, body)
 }
 
@@ -528,16 +778,20 @@ const server = createServer(async (req, res) => {
   if (!allowed.hosts.has(String(req.headers.host ?? '')))
     return send(res, 403, { error: 'Host not allowed.' })
 
+  // With a build present (`pnpm build`), the Tower serves its own UI and needs no second process.
+  if (await staticUi(method, url.pathname, res).catch(() => false)) return
+
   const origin = req.headers.origin
   if (origin) {
     if (!allowed.origins.has(origin)) return send(res, 403, { error: 'Origin not allowed.' })
     res.setHeader('access-control-allow-origin', origin)
+    res.setHeader('access-control-expose-headers', 'etag')
     res.setHeader('vary', 'Origin')
   }
   if (method === 'OPTIONS') {
     res.writeHead(204, {
       'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS',
-      'access-control-allow-headers': 'content-type,authorization',
+      'access-control-allow-headers': 'content-type,authorization,if-none-match',
     })
     return res.end()
   }
@@ -545,53 +799,90 @@ const server = createServer(async (req, res) => {
   try {
     let principal: Principal = { id: 'plugin', name: 'plugin', role: 'viewer' }
     let producer: ProducerCredential | null = null
+    let viaTrigger = false
     if (!url.pathname.startsWith('/api/plugin/')) {
       const bearer = bearerToken(req.headers.authorization)
-      if (bearer?.startsWith('ctp_')) {
+      const address = req.socket.remoteAddress ?? 'unknown'
+      const wait = authThrottle.retryAfter(address)
+      if (wait > 0) {
+        res.setHeader('retry-after', String(wait))
+        return send(res, 429, { error: `Too many failed sign-ins. Try again in ${wait} seconds.` })
+      }
+      if (bearer?.startsWith('ctt_')) {
+        // A trigger token can fire exactly its own trigger, and nothing else.
+        const fire = method === 'POST' ? /^\/api\/triggers\/([^/]+)\/fire$/.exec(url.pathname) : null
+        const trigger = fire ? triggerById(fire[1]) : undefined
+        if (!trigger || !tokenMatches(trigger, bearer)) {
+          authThrottle.fail(address)
+          return send(res, 401, { error: 'Authentication required.' })
+        }
+        viaTrigger = true
+        principal = { id: trigger.id, name: `trigger ${trigger.name}`, role: 'viewer' }
+      } else if (bearer?.startsWith('ctp_')) {
         // A producer credential can submit evidence for exactly one run (and attempt), and nothing else.
         const submit = /^\/api\/runs\/([^/]+)\/(ingestions|artifacts)$/.exec(url.pathname)
         producer = kit ? kit.repo.authenticate(bearer) : null
-        if (!producer) return send(res, 401, { error: 'Authentication required.' })
+        if (!producer) {
+          authThrottle.fail(address)
+          return send(res, 401, { error: 'Authentication required.' })
+        }
         if (method !== 'POST' || !submit || submit[1] !== producer.runId) {
           return send(res, 403, { error: 'This credential can only submit evidence for its own run.' })
         }
         principal = { id: producer.id, name: `producer ${producer.label}`, role: 'viewer' }
       } else {
         const found = auth.authenticate(bearer)
-        if (!found) return send(res, 401, { error: 'Authentication required.' })
+        if (!found) {
+          // A request with no token is a signed-out page, not a guess.
+          if (bearer) authThrottle.fail(address)
+          return send(res, 401, { error: 'Authentication required.' })
+        }
         if (!can(found.role, requiredPermission(method, url.pathname))) {
           return send(res, 403, { error: `Your role (${found.role}) cannot do that.` })
         }
         principal = found
       }
     }
-    const actor = producer ? principal.name : `${principal.name} (${principal.role})`
+    const actor = producer || viaTrigger ? principal.name : `${principal.name} (${principal.role})`
     const who: Actor = { id: principal.id, label: actor }
 
     if (route('GET', /^\/api\/state$/, url, method)) {
       // The UI polls this, so it carries the recent window; /api/audit and /api/runs page through the rest.
-      const state = store.get()
       const auditLimit = pageParam(url, 'auditLimit', 100, 1000)
       const runLimit = pageParam(url, 'runLimit', 50, 500)
-      return send(res, 200, {
-        ...state,
-        // Webhook URLs and secrets never leave the admin-only /api/webhooks.
-        settings: {
-          ...state.settings,
-          webhooks: undefined,
-          orgPolicyHash: orgPolicyHash(state.settings.orgPolicy),
-        },
-        bindings: state.bindings.map((entry) => ({
-          ...withoutPromptBodies(entry),
-          currentConfigHash: configHash(entry),
-        })),
-        audit: state.audit.slice(0, auditLimit),
-        runs: state.runs.slice(0, runLimit),
-        auditTotal: durable ? durable.auditTotal() : state.audit.length,
-        runTotal: state.runs.length,
-        storage: { ...store.health(), engine: durable ? 'sqlite' : 'json', inspector: durable !== null },
-        compilerVersion: COMPILER_VERSION,
-      })
+      // Serialised inside the read, so nothing is copied; stage outputs and diffs stay behind /api/runs/:id.
+      const body = store.read((state) =>
+        JSON.stringify({
+          ...state,
+          // Webhook URLs and secrets never leave the admin-only /api/webhooks.
+          settings: {
+            ...state.settings,
+            webhooks: undefined,
+            triggers: (state.settings.triggers ?? []).map(publicTrigger),
+            orgPolicyHash: orgPolicyHash(state.settings.orgPolicy),
+          },
+          bindings: state.bindings.map((entry) => ({
+            ...withoutPromptBodies(entry),
+            // The published configuration is as large as the binding; it is served on request instead.
+            lastDeployment: entry.lastDeployment ? { ...entry.lastDeployment, config: undefined } : null,
+            currentConfigHash: configHash(entry),
+          })),
+          audit: state.audit.slice(0, auditLimit),
+          runs: state.runs.slice(0, runLimit).map(runSummary),
+          auditTotal: durable ? durable.auditTotal() : state.audit.length,
+          runTotal: state.runs.length,
+          storage: { ...store.health(), engine: durable ? 'sqlite' : 'json', inspector: durable !== null },
+          compilerVersion: COMPILER_VERSION,
+        }),
+      )
+      // Most polls find nothing new: the tag lets the browser skip the download and the re-render.
+      const etag = `W/"${createHash('sha1').update(body).digest('base64url')}"`
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, { etag })
+        return res.end()
+      }
+      res.writeHead(200, { 'content-type': 'application/json', etag })
+      return res.end(body)
     }
 
     if (route('GET', /^\/api\/metrics$/, url, method)) {
@@ -602,10 +893,12 @@ const server = createServer(async (req, res) => {
         return send(res, 400, { error: 'Unknown runtime filter.' })
       if (launchPath && !['tower', 'manual', 'unknown'].includes(launchPath))
         return send(res, 400, { error: 'Unknown launch path filter.' })
-      const metrics = computeMetrics(store.get(), days, new Date(), {
-        ...(runtime ? { runtime: runtime as 'opencode' | 'claude-code' | 'codex' | 'unknown' } : {}),
-        ...(launchPath ? { launchPath: launchPath as 'tower' | 'manual' | 'unknown' } : {}),
-      })
+      const metrics = store.read((state) =>
+        computeMetrics(state, days, new Date(), {
+          ...(runtime ? { runtime: runtime as 'opencode' | 'claude-code' | 'codex' | 'unknown' } : {}),
+          ...(launchPath ? { launchPath: launchPath as 'tower' | 'manual' | 'unknown' } : {}),
+        }),
+      )
       const since = new Date(Date.now() - days * 86_400_000).toISOString()
       const groups =
         inspector && (!launchPath || launchPath === 'unknown')
@@ -706,8 +999,11 @@ const server = createServer(async (req, res) => {
       const limit = pageParam(url, 'limit', 50, 500)
       const offset = pageParam(url, 'offset', 0, 1_000_000)
       const bindingId = url.searchParams.get('bindingId')
-      const all = store.get().runs.filter((run) => !bindingId || run.bindingId === bindingId)
-      return send(res, 200, { runs: all.slice(offset, offset + limit), total: all.length })
+      // Serialised before anything else can run, so the page needs no copy.
+      return store.read((state) => {
+        const all = state.runs.filter((run) => !bindingId || run.bindingId === bindingId)
+        return send(res, 200, { runs: all.slice(offset, offset + limit), total: all.length })
+      })
     }
 
     if (route('GET', /^\/api\/repositories$/, url, method)) {
@@ -904,14 +1200,14 @@ const server = createServer(async (req, res) => {
     if (route('GET', /^\/api\/tokens$/, url, method)) return send(res, 200, auth.list())
 
     if (route('POST', /^\/api\/tokens$/, url, method)) {
-      const { name, role } = parseBody(createTokenBody, await readBody(req))
-      const created = await auth.createToken(name, role)
+      const { name, role, expiresInDays } = parseBody(createTokenBody, await readBody(req))
+      const created = await auth.createToken(name, role, expiresInDays)
       await store.update((state) => {
         appendAudit(state, {
           actor,
           kind: 'system',
           title: `API token created for ${name} (${role})`,
-          detail: created.record.id,
+          detail: `${created.record.id}, ${created.record.expiresAt ? `expires ${created.record.expiresAt}` : 'no expiry'}`,
           bindingId: null,
           runId: null,
           stage: null,
@@ -945,7 +1241,9 @@ const server = createServer(async (req, res) => {
     // --- bindings ---------------------------------------------------------
     if (route('POST', /^\/api\/bindings$/, url, method)) {
       const { repositoryPath, repositoryName, runtime } = parseBody(createBindingBody, await readBody(req))
-      const existing = store.get().bindings.find((binding) => binding.repositoryPath === repositoryPath)
+      const existing = store.read((state) =>
+        structuredClone(state.bindings.find((binding) => binding.repositoryPath === repositoryPath)),
+      )
       if (existing) return send(res, 200, existing)
       return send(res, 201, await createBinding(repositoryPath, repositoryName, runtime))
     }
@@ -956,7 +1254,7 @@ const server = createServer(async (req, res) => {
       const payload = { ...raw, ...parseBody(bindingPatch, raw) }
       const result = await store.update((state) => {
         const binding = state.bindings.find((entry) => entry.id === update[1])
-        if (!binding) throw new Error('Binding not found.')
+        if (!binding) throw new NotFound('Binding not found.')
         if (binding.status === 'revoked') throw new Error('A revoked binding cannot be edited.')
         if (payload.agents) {
           const agents = payload.agents as Binding['agents']
@@ -989,6 +1287,55 @@ const server = createServer(async (req, res) => {
       return send(res, 200, result)
     }
 
+    const publishedConfig = route('GET', /^\/api\/bindings\/([^/]+)\/published-config$/, url, method)
+    if (publishedConfig) {
+      const binding = findBinding(publishedConfig[1])
+      const config = binding.lastDeployment?.config
+      return send(
+        res,
+        200,
+        config
+          ? { available: true, policyVersion: binding.lastDeployment!.policyVersion, config }
+          : { available: false },
+      )
+    }
+
+    const discard = route('POST', /^\/api\/bindings\/([^/]+)\/discard-draft$/, url, method)
+    if (discard) {
+      const current = findBinding(discard[1])
+      if (current.status === 'revoked') {
+        return send(res, 409, { error: 'A revoked binding cannot be edited.' })
+      }
+      if (!current.lastDeployment?.config) {
+        return send(res, 409, {
+          error:
+            'There is no published configuration to go back to. Publish once, then changes can be discarded.',
+        })
+      }
+      const saved = await store.update((state) => {
+        const target = state.bindings.find((entry) => entry.id === discard[1])
+        if (!target) throw new NotFound('Binding not found.')
+        const config = target.lastDeployment?.config
+        if (!config) throw new Error('There is no published configuration to go back to.')
+        restorePublishedConfig(target, config)
+        syncInstructionVersions(target, who)
+        target.updatedAt = new Date().toISOString()
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: `Unpublished changes discarded for ${target.repositoryName}`,
+          detail: `The configuration was put back to policy v${target.lastDeployment!.policyVersion} as published.`,
+          bindingId: target.id,
+          runId: null,
+          stage: null,
+          policyVersion: target.policyVersion,
+          ruleId: null,
+        })
+        return target
+      })
+      return send(res, 200, saved)
+    }
+
     const publish = route('POST', /^\/api\/bindings\/([^/]+)\/publish$/, url, method)
     if (publish) {
       if (findBinding(publish[1]).status === 'revoked') {
@@ -1006,8 +1353,8 @@ const server = createServer(async (req, res) => {
         probePolicy(
           {
             binding: findBinding(probe[1]),
-            org: store.get().settings.orgPolicy,
-            emergencyDeny: store.get().settings.emergencyDeny,
+            org: settings().orgPolicy,
+            emergencyDeny: settings().emergencyDeny,
             towerUrl: TOWER_URL,
           },
           request,
@@ -1051,7 +1398,7 @@ const server = createServer(async (req, res) => {
       const agent = target.agents.find((entry) => entry.id === agentId)
       if (!agent) return send(res, 400, { error: 'Unknown agent.' })
       const rules = authority ?? agent.authority
-      const org = store.get().settings.orgPolicy
+      const org = settings().orgPolicy
       const baseline = target.baseline
       const files = await trackedFiles(target.repositoryPath)
       const unique = (items: string[]) => [...new Set(items)]
@@ -1142,7 +1489,7 @@ const server = createServer(async (req, res) => {
     const memorySeed = route('POST', /^\/api\/bindings\/([^/]+)\/memory\/seed$/, url, method)
     if (memorySeed) {
       if (!inspector) return send(res, 503, { error: memoryNeedsSqlite })
-      const target = store.get().bindings.find((entry) => entry.id === memorySeed[1])
+      const target = bindingById(memorySeed[1])
       if (!target) return send(res, 404, { error: 'Binding not found.' })
       const found = await seedProposals(target.repositoryPath)
       const created = inspector.memory.propose(
@@ -1155,7 +1502,7 @@ const server = createServer(async (req, res) => {
     const memorySync = route('POST', /^\/api\/bindings\/([^/]+)\/memory\/sync$/, url, method)
     if (memorySync) {
       if (!inspector) return send(res, 503, { error: memoryNeedsSqlite })
-      const target = store.get().bindings.find((entry) => entry.id === memorySync[1])
+      const target = bindingById(memorySync[1])
       if (!target) return send(res, 404, { error: 'Binding not found.' })
       try {
         const written = await syncMemoryFile(
@@ -1227,7 +1574,7 @@ const server = createServer(async (req, res) => {
     if (approve) {
       const saved = await store.update((state) => {
         const target = state.bindings.find((entry) => entry.id === approve[1])
-        if (!target) throw new Error('Binding not found.')
+        if (!target) throw new NotFound('Binding not found.')
         const version = approveInstruction(target, approve[2], who)
         target.updatedAt = new Date().toISOString()
         appendAudit(state, {
@@ -1255,7 +1602,7 @@ const server = createServer(async (req, res) => {
       if (binding.status === 'revoked') return send(res, 409, { error: 'The binding is already revoked.' })
       await store.update((state) => {
         const target = state.bindings.find((entry) => entry.id === id)
-        if (!target) throw new Error('Binding not found.')
+        if (!target) throw new NotFound('Binding not found.')
         target.revokedSkills = (target.revokedSkills ?? []).filter((entry) => entry.id !== skillId)
         target.revokedSkills.push({ id: skillId, reason, at: new Date().toISOString() })
         for (const agent of target.agents) agent.skills = agent.skills.filter((entry) => entry !== skillId)
@@ -1283,7 +1630,7 @@ const server = createServer(async (req, res) => {
       const { reason } = parseBody(reasonBody, await readBody(req))
       const saved = await store.update((state) => {
         const target = state.bindings.find((entry) => entry.id === id)
-        if (!target) throw new Error('Binding not found.')
+        if (!target) throw new NotFound('Binding not found.')
         if (!(target.revokedSkills ?? []).some((entry) => entry.id === skillId)) {
           throw new Error('That skill is not revoked.')
         }
@@ -1314,7 +1661,7 @@ const server = createServer(async (req, res) => {
         .materializer.revoke(binding, TOWER_URL, auth.pluginSecret(binding.id))
       const saved = await store.update((state) => {
         const target = state.bindings.find((entry) => entry.id === binding.id)
-        if (!target) throw new Error('Binding not found.')
+        if (!target) throw new NotFound('Binding not found.')
         target.status = 'revoked'
         target.revocation = { reason, at: new Date().toISOString() }
         target.updatedAt = target.revocation.at
@@ -1361,7 +1708,7 @@ const server = createServer(async (req, res) => {
     // --- notification webhooks (admin only: Slack URLs are bearer secrets) -----------
     if (route('GET', /^\/api\/webhooks$/, url, method)) {
       return send(res, 200, {
-        webhooks: (store.get().settings.webhooks ?? []).map(redactHook),
+        webhooks: (settings().webhooks ?? []).map(redactHook),
         recent: deliveryLog,
       })
     }
@@ -1395,7 +1742,7 @@ const server = createServer(async (req, res) => {
 
     const hookTest = route('POST', /^\/api\/webhooks\/([^/]+)\/test$/, url, method)
     if (hookTest) {
-      const hook = (store.get().settings.webhooks ?? []).find((entry) => entry.id === hookTest[1])
+      const hook = (settings().webhooks ?? []).find((entry) => entry.id === hookTest[1])
       if (!hook) return send(res, 404, { error: 'Unknown webhook.' })
       const result = await deliver(
         hook,
@@ -1415,7 +1762,7 @@ const server = createServer(async (req, res) => {
 
     const hookRemove = route('DELETE', /^\/api\/webhooks\/([^/]+)$/, url, method)
     if (hookRemove) {
-      const existing = (store.get().settings.webhooks ?? []).find((entry) => entry.id === hookRemove[1])
+      const existing = (settings().webhooks ?? []).find((entry) => entry.id === hookRemove[1])
       if (!existing) return send(res, 404, { error: 'Unknown webhook.' })
       await store.update((state) => {
         state.settings.webhooks = (state.settings.webhooks ?? []).filter(
@@ -1446,7 +1793,7 @@ const server = createServer(async (req, res) => {
       if (!known) return send(res, 400, { error: 'Unknown template.' })
       const saved = await store.update((state) => {
         const target = state.bindings.find((entry) => entry.id === applyTpl[1])
-        if (!target) throw new Error('Binding not found.')
+        if (!target) throw new NotFound('Binding not found.')
         if (target.status === 'revoked') throw new Error('A revoked binding cannot be edited.')
         const result = applyTemplate(target, template, { ...known.defaults, ...params })
         const revoked = new Set((target.revokedSkills ?? []).map((entry) => entry.id))
@@ -1454,6 +1801,7 @@ const server = createServer(async (req, res) => {
           throw new Error('A revoked skill is selected; remove it first.')
         }
         target.agents = result.agents
+        target.pipeline = result.pipeline
         target.budgets = result.budgets
         target.reviewPolicy = result.reviewPolicy
         target.governance = result.governance
@@ -1465,7 +1813,7 @@ const server = createServer(async (req, res) => {
           kind: 'system',
           title: `Template "${known.name}" applied to ${target.repositoryName}`,
           detail:
-            'Authority, budgets, review policy, offline mode and the stack skills replaced. Publish to enforce.',
+            'Authority, enabled stages, budgets, review policy, offline mode and the built-in skills replaced. Publish to enforce.',
           bindingId: target.id,
           runId: null,
           stage: null,
@@ -1479,12 +1827,12 @@ const server = createServer(async (req, res) => {
 
     // --- organisation policy ---------------------------------------------------
     if (route('GET', /^\/api\/org-policy$/, url, method)) {
-      return send(res, 200, store.get().settings.orgPolicy ?? EMPTY_ORG_POLICY)
+      return send(res, 200, settings().orgPolicy ?? EMPTY_ORG_POLICY)
     }
 
     // Claude Code managed settings carrying the organisation's denies, for administrators to install.
     if (route('GET', /^\/api\/org-policy\/claude-managed-settings$/, url, method)) {
-      return send(res, 200, managedSettingsFor(store.get().settings.orgPolicy))
+      return send(res, 200, managedSettingsFor(settings().orgPolicy))
     }
 
     if (route('PUT', /^\/api\/org-policy$/, url, method)) {
@@ -1503,7 +1851,7 @@ const server = createServer(async (req, res) => {
           ruleId: 'ORG-POLICY',
         })
       })
-      return send(res, 200, store.get().settings.orgPolicy)
+      return send(res, 200, settings().orgPolicy)
     }
 
     // --- reversible revocation: request, then a different admin approves -----------
@@ -1512,7 +1860,7 @@ const server = createServer(async (req, res) => {
       const { reason } = parseBody(reasonBody, await readBody(req))
       const saved = await store.update((state) => {
         const target = state.bindings.find((entry) => entry.id === reinstateRequest[1])
-        if (!target) throw new Error('Binding not found.')
+        if (!target) throw new NotFound('Binding not found.')
         requestReinstatement(target, who, reason)
         appendAudit(state, {
           actor,
@@ -1535,7 +1883,7 @@ const server = createServer(async (req, res) => {
       const { reason } = parseBody(reasonBody, await readBody(req))
       const saved = await store.update((state) => {
         const target = state.bindings.find((entry) => entry.id === reinstateApprove[1])
-        if (!target) throw new Error('Binding not found.')
+        if (!target) throw new NotFound('Binding not found.')
         const approval = approveReinstatement(target, who, auth.adminCount())
         appendAudit(state, {
           actor,
@@ -1557,7 +1905,7 @@ const server = createServer(async (req, res) => {
     if (reinstateCancel) {
       const saved = await store.update((state) => {
         const target = state.bindings.find((entry) => entry.id === reinstateCancel[1])
-        if (!target) throw new Error('Binding not found.')
+        if (!target) throw new NotFound('Binding not found.')
         cancelReinstatement(target)
         appendAudit(state, {
           actor,
@@ -1600,13 +1948,12 @@ const server = createServer(async (req, res) => {
         }
       }
       await renewPolicies(true)
-      return send(res, 200, store.get().settings.emergencyDeny)
+      return send(res, 200, settings().emergencyDeny)
     }
 
     if (route('POST', /^\/api\/emergency\/lift$/, url, method)) {
       const { reason } = parseBody(reasonBody, await readBody(req))
-      if (!store.get().settings.emergencyDeny)
-        return send(res, 409, { error: 'No emergency deny is in force.' })
+      if (!settings().emergencyDeny) return send(res, 409, { error: 'No emergency deny is in force.' })
       await store.update((state) => {
         state.settings.emergencyDeny = null
         appendAudit(state, {
@@ -1627,55 +1974,204 @@ const server = createServer(async (req, res) => {
 
     // --- runs -------------------------------------------------------------
     if (route('POST', /^\/api\/runs$/, url, method)) {
-      const { bindingId, task, scope } = parseBody(startRunBody, await readBody(req))
-      const binding = findBinding(bindingId)
-      const emergency = store.get().settings.emergencyDeny
-      if (emergency) {
-        return send(res, 409, { error: `An emergency deny is in force: ${emergency.reason}` })
+      const { bindingId, task, scope, queue } = parseBody(startRunBody, await readBody(req))
+      const outcome = await requestRun(
+        { bindingId, task, scope, source: 'manual', triggerId: null, requestedBy: actor },
+        queue === true,
+      )
+      return 'run' in outcome ? send(res, 201, outcome.run) : send(res, 202, { queued: outcome.queued })
+    }
+
+    const testHistory = route('GET', /^\/api\/bindings\/([^/]+)\/test-history$/, url, method)
+    if (testHistory) {
+      const binding = findBinding(testHistory[1])
+      const window = pageParam(url, 'runs', 30, 200) || 30
+      // Newest first, as the runs are stored.
+      const runIds = store.read((state) =>
+        state.runs
+          .filter((run) => run.bindingId === binding.id)
+          .slice(0, window)
+          .map((run) => run.id),
+      )
+      if (!kit) return send(res, 200, { ...summarizeTestHistory([], runIds), available: false })
+      return send(res, 200, {
+        ...summarizeTestHistory(kit.repo.resultsForRuns(runIds), runIds),
+        clusters: kit.repo.failureClusters(binding.id),
+      })
+    }
+
+    // --- Triggers and the run queue -------------------------------------------------
+    if (route('GET', /^\/api\/triggers$/, url, method)) {
+      const bindingId = url.searchParams.get('bindingId')
+      const mine = (entry: { bindingId: string }) => !bindingId || entry.bindingId === bindingId
+      return send(
+        res,
+        200,
+        store.read((state) => ({
+          triggers: (state.settings.triggers ?? []).filter(mine).map(publicTrigger),
+          queue: (state.settings.runQueue ?? []).filter(mine),
+        })),
+      )
+    }
+
+    if (route('POST', /^\/api\/triggers$/, url, method)) {
+      const body = parseBody(createTriggerBody, await readBody(req))
+      const binding = findBinding(body.bindingId)
+      if (body.kind === 'schedule' && placeholdersOf(body.task).length > 0)
+        throw new BadRequest('A scheduled task cannot have {{placeholders}}: nothing would fill them.')
+      const secret = body.kind === 'webhook' ? newTriggerToken() : null
+      const trigger: RunTrigger = {
+        id: newTriggerId(),
+        bindingId: binding.id,
+        name: body.name,
+        kind: body.kind,
+        task: body.task,
+        ...(body.scope ? { scope: body.scope } : {}),
+        enabled: true,
+        ...(body.kind === 'schedule' && body.schedule
+          ? { schedule: body.schedule, nextRunAt: nextOccurrence(body.schedule, new Date()).toISOString() }
+          : {}),
+        ...(secret ? { tokenHash: secret.tokenHash } : {}),
+        createdAt: new Date().toISOString(),
+        createdBy: actor,
+        last: null,
       }
-      if (binding.status !== 'published') {
-        return send(res, 409, { error: 'Publish the binding before starting a run.' })
-      }
-      if (!binding.lastDeployment?.verification.ok) {
-        return send(res, 409, {
-          error: 'The last deployment did not verify cleanly. Republish before running.',
+      await store.update((state) => {
+        ;(state.settings.triggers ??= []).push(trigger)
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: `Run trigger created: ${trigger.name} (${trigger.kind})`,
+          detail: trigger.task,
+          bindingId: binding.id,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: null,
         })
-      }
-      if ((binding.lastDeployment.compilerVersion ?? 1) < COMPILER_VERSION) {
-        return send(res, 409, {
-          error:
-            'The deployed policy was compiled by an older Tower and lacks current protections. Republish before running.',
+      })
+      return send(res, 201, { trigger: publicTrigger(trigger), ...(secret ? { token: secret.token } : {}) })
+    }
+
+    const triggerUpdate = route('PUT', /^\/api\/triggers\/([^/]+)$/, url, method)
+    if (triggerUpdate) {
+      const changes = parseBody(updateTriggerBody, await readBody(req))
+      const updated = await store.update((state) => {
+        const target = (state.settings.triggers ?? []).find((entry) => entry.id === triggerUpdate[1])
+        if (!target) throw new NotFound('Trigger not found.')
+        const task = changes.task ?? target.task
+        if (target.kind === 'schedule' && placeholdersOf(task).length > 0)
+          throw new BadRequest('A scheduled task cannot have {{placeholders}}: nothing would fill them.')
+        if (changes.name !== undefined) target.name = changes.name
+        target.task = task
+        if (changes.scope === null) delete target.scope
+        else if (changes.scope) target.scope = changes.scope
+        if (changes.enabled !== undefined) target.enabled = changes.enabled
+        if (target.kind === 'schedule') {
+          if (changes.schedule) target.schedule = changes.schedule
+          // An edited or re-enabled schedule counts from now, never from a time already past.
+          if (target.schedule) target.nextRunAt = nextOccurrence(target.schedule, new Date()).toISOString()
+        }
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: `Run trigger ${changes.enabled === false ? 'disabled' : changes.enabled === true ? 'enabled' : 'changed'}: ${target.name}`,
+          detail: target.task,
+          bindingId: target.bindingId,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: null,
         })
-      }
-      if ((binding.lastDeployment.orgPolicyHash ?? '') !== orgPolicyHash(store.get().settings.orgPolicy)) {
-        return send(res, 409, {
-          error:
-            'The organisation policy changed since this repository was published. Publish again to apply it.',
+        return publicTrigger(structuredClone(target))
+      })
+      return send(res, 200, updated)
+    }
+
+    const triggerRemove = route('DELETE', /^\/api\/triggers\/([^/]+)$/, url, method)
+    if (triggerRemove) {
+      await store.update((state) => {
+        const target = (state.settings.triggers ?? []).find((entry) => entry.id === triggerRemove[1])
+        if (!target) throw new NotFound('Trigger not found.')
+        state.settings.triggers = (state.settings.triggers ?? []).filter((entry) => entry.id !== target.id)
+        state.settings.runQueue = (state.settings.runQueue ?? []).filter(
+          (entry) => entry.triggerId !== target.id,
+        )
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: `Run trigger removed: ${target.name}`,
+          detail: target.id,
+          bindingId: target.bindingId,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: null,
         })
-      }
-      const drift = skillDrift(binding, await discoverSkills(binding.repositoryPath))
-      if (drift.length > 0) {
-        return send(res, 409, {
-          error: `Skill content changed since it was published (${drift.map((entry) => `${entry.id}: ${entry.reason}`).join(', ')}). Review it and republish.`,
+      })
+      return send(res, 200, { removed: triggerRemove[1] })
+    }
+
+    const triggerToken = route('POST', /^\/api\/triggers\/([^/]+)\/token$/, url, method)
+    if (triggerToken) {
+      const secret = newTriggerToken()
+      await store.update((state) => {
+        const target = (state.settings.triggers ?? []).find((entry) => entry.id === triggerToken[1])
+        if (!target) throw new NotFound('Trigger not found.')
+        if (target.kind !== 'webhook') throw new BadRequest('Only a webhook trigger has a token.')
+        target.tokenHash = secret.tokenHash
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: `Run trigger token replaced: ${target.name}`,
+          detail: 'The previous token no longer works.',
+          bindingId: target.bindingId,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: null,
         })
-      }
-      // A runtime upgraded since publishing may no longer be one the Tower was tested with.
-      const runtime = runtimeOf(binding)
-      if (TESTED_VERSIONS[runtime].onUntested === 'refuse') {
-        const launch = await runtimes
-          .forBinding(binding)
-          .introspection.launchContext(binding.repositoryPath, 'tower')
-          .catch(() => null)
-        const check = versionCheck(runtime, launch?.version ?? null)
-        if (check.action === 'refuse') return send(res, 409, { error: check.message })
-      }
-      return send(res, 201, await orchestrator.startRun(binding, task, actor, scope))
+      })
+      return send(res, 200, { token: secret.token })
+    }
+
+    const triggerFire = route('POST', /^\/api\/triggers\/([^/]+)\/fire$/, url, method)
+    if (triggerFire) {
+      const { params } = parseBody(fireTriggerBody, await readBody(req))
+      const trigger = triggerById(triggerFire[1])
+      if (!trigger) throw new NotFound('Trigger not found.')
+      if (!trigger.enabled) throw new ControlError('This trigger is disabled.', 409, 'trigger_disabled')
+      const outcome = await fireTrigger(trigger, renderTask(trigger.task, params), actor)
+      return 'run' in outcome
+        ? send(res, 201, { runId: outcome.run.id, status: outcome.run.status })
+        : send(res, 202, { queuedId: outcome.queued.id, status: 'queued' })
+    }
+
+    const queueRemove = route('DELETE', /^\/api\/queue\/([^/]+)$/, url, method)
+    if (queueRemove) {
+      await store.update((state) => {
+        const target = (state.settings.runQueue ?? []).find((entry) => entry.id === queueRemove[1])
+        if (!target) throw new NotFound('Queued run not found.')
+        state.settings.runQueue = (state.settings.runQueue ?? []).filter((entry) => entry.id !== target.id)
+        appendAudit(state, {
+          actor,
+          kind: 'system',
+          title: 'Queued run removed',
+          detail: target.task,
+          bindingId: target.bindingId,
+          runId: null,
+          stage: null,
+          policyVersion: null,
+          ruleId: null,
+        })
+      })
+      return send(res, 200, { removed: queueRemove[1] })
     }
 
     // --- Run Inspector reads ---------------------------------------------------------
     const runDetail = route('GET', /^\/api\/runs\/([^/]+)$/, url, method)
     if (runDetail) {
-      const run = store.get().runs.find((entry) => entry.id === runDetail[1])
+      const run = runById(runDetail[1])
       if (!run) return send(res, 404, { error: 'Run not found.' })
       return send(res, 200, {
         run,
@@ -1688,7 +2184,7 @@ const server = createServer(async (req, res) => {
 
     const runSnapshot = route('GET', /^\/api\/runs\/([^/]+)\/snapshot$/, url, method)
     if (runSnapshot) {
-      const run = store.get().runs.find((entry) => entry.id === runSnapshot[1])
+      const run = runById(runSnapshot[1])
       if (!run) return send(res, 404, { error: 'Run not found.' })
       // The entries a run was shown, resolved from their ids; an entry deleted since then is reported as missing.
       const memoryOf = (target: typeof run) =>
@@ -1714,14 +2210,14 @@ const server = createServer(async (req, res) => {
     // Stages chosen, attempts, review rounds, budget events and token usage in one ordered account.
     const runLedger = route('GET', /^\/api\/runs\/([^/]+)\/ledger$/, url, method)
     if (runLedger) {
-      const run = store.get().runs.find((entry) => entry.id === runLedger[1])
+      const run = runById(runLedger[1])
       if (!run) return send(res, 404, { error: 'Run not found.' })
       return send(res, 200, buildRunLedger(run))
     }
 
     const runAttempts = route('GET', /^\/api\/runs\/([^/]+)\/attempts$/, url, method)
     if (runAttempts) {
-      const run = store.get().runs.find((entry) => entry.id === runAttempts[1])
+      const run = runById(runAttempts[1])
       if (!run) return send(res, 404, { error: 'Run not found.' })
       return send(res, 200, { attempts: run.attempts ?? [], current: run.stages })
     }
@@ -1729,7 +2225,7 @@ const server = createServer(async (req, res) => {
     const runEvents = route('GET', /^\/api\/runs\/([^/]+)\/events$/, url, method)
     if (runEvents) {
       if (!inspector) return send(res, 503, { error: 'Trace capture needs the SQLite store.' })
-      if (!store.get().runs.some((entry) => entry.id === runEvents[1]))
+      if (!store.read((state) => state.runs.some((entry) => entry.id === runEvents[1])))
         return send(res, 404, { error: 'Run not found.' })
       const param = (name: string) => url.searchParams.get(name) ?? undefined
       return send(
@@ -1865,7 +2361,7 @@ const server = createServer(async (req, res) => {
       evidence
         ? null
         : send(res, 503, { error: 'Test evidence needs the SQLite store; run `pnpm migrate:sqlite`.' })
-    const runOf = (id: string) => store.get().runs.find((entry) => entry.id === id)
+    const runOf = (id: string) => runById(id)
 
     const importRun = route('POST', /^\/api\/runs\/([^/]+)\/ingestions$/, url, method)
     if (importRun) {
@@ -1962,7 +2458,7 @@ const server = createServer(async (req, res) => {
           availability: 'available' as const,
           createdAt: new Date().toISOString(),
           createdBy: actor,
-          retainUntil: retainUntilFor(store.get().settings.retention, new Date().toISOString()),
+          retainUntil: retainUntilFor(settings().retention, new Date().toISOString()),
           expiredAt: null,
           storageKey: stored.storageKey,
         }
@@ -2170,7 +2666,7 @@ const server = createServer(async (req, res) => {
     // --- retention: artifact and trace expiry; audit history is never deleted automatically -------------
     if (route('GET', /^\/api\/retention$/, url, method)) {
       return send(res, 200, {
-        policy: store.get().settings.retention ?? null,
+        policy: settings().retention ?? null,
         auditDeletion: 'never',
         note: 'Artifact bytes expire but their records stay as tombstones. A finished run’s trace is thinned only under an explicit policy, and the gap is shown in its coverage.',
       })
@@ -2278,7 +2774,7 @@ const server = createServer(async (req, res) => {
 
     const controls = route('GET', /^\/api\/runs\/([^/]+)\/controls$/, url, method)
     if (controls) {
-      const run = store.get().runs.find((entry) => entry.id === controls[1])
+      const run = runById(controls[1])
       if (!run) return send(res, 404, { error: 'Run not found.' })
       return send(res, 200, run.control ?? { revision: 0, pause: 'none', requests: [] })
     }
@@ -2289,7 +2785,19 @@ const server = createServer(async (req, res) => {
     if (error instanceof ControlError)
       return send(res, error.status, { error: error.message, code: error.code })
     if (error instanceof StorageError) return send(res, 503, { error: message, code: 'storage_unavailable' })
-    return send(res, error instanceof BadRequest ? 400 : 400, { error: message })
+    if (error instanceof NotFound) return send(res, 404, { error: message })
+    // A programming error is the Tower's fault, not the caller's: say so and keep the stack in the log.
+    if (
+      error instanceof TypeError ||
+      error instanceof RangeError ||
+      error instanceof ReferenceError ||
+      !(error instanceof Error)
+    ) {
+      console.error(`[tower] ${method} ${url.pathname} failed:`, error)
+      return send(res, 500, { error: message, code: 'internal_error' })
+    }
+    // Everything else a handler throws is a refusal with a message meant for the caller.
+    return send(res, 400, { error: message })
   }
 })
 

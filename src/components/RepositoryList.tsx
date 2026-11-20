@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router'
 import type { Tower } from '../hooks/useTower'
+import { hasUnpublishedChanges, repoPath } from '../lib/readiness'
 import type { Repository, RuntimeId } from '../types'
 import { GovernDialog } from './runtime/GovernDialog'
 
@@ -16,7 +17,7 @@ export function RepositoryList({ tower }: { tower: Tower }) {
   const open = async (repository: Repository, runtime: RuntimeId) => {
     setChoosing(null)
     const created = await tower.openRepository(repository, runtime)
-    if (created) navigate(`/bindings/${created.id}`)
+    if (created) navigate(repoPath.setup(created.id))
   }
 
   const rows = useMemo(() => {
@@ -48,9 +49,16 @@ export function RepositoryList({ tower }: { tower: Tower }) {
         >
           <span className={`dot ${bound.status}`} aria-hidden="true" />
           <span className="name">{repository.name}</span>
-          <span className={`badge ${bound.status}`}>
-            {bound.status === 'published' ? `v${bound.policyVersion}` : bound.status}
-          </span>
+          {hasUnpublishedChanges(bound) ? (
+            <span className="badge warn" title="Saved changes are not enforced yet">
+              v{bound.policyVersion}
+              <span className="sr-only">, </span> edited
+            </span>
+          ) : (
+            <span className={`badge ${bound.status}`}>
+              {bound.status === 'published' ? `v${bound.policyVersion}` : bound.status}
+            </span>
+          )}
         </NavLink>
       ) : (
         <button

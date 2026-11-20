@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '../api'
 import { isActiveRun, type Run, type Stage, type StageRun } from '../types'
@@ -17,7 +17,76 @@ const STAGE_LABEL: Record<Stage, string> = {
   verify: 'Verify',
 }
 
-function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onReview'] }) {
+/**
+ * Output and diff of a stage. The polled state leaves them out, so they are fetched when first opened.
+ */
+function StageBodies({ runId, stage }: { runId: string; stage: StageRun }) {
+  const [loaded, setLoaded] = useState<{ output: string; diff: string } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const requested = useRef(false)
+  const output = stage.output || loaded?.output || ''
+  const diff = stage.diff || loaded?.diff || ''
+  const hasOutput = Boolean(stage.output) || (stage.omitted?.output ?? 0) > 0
+  const hasDiff = Boolean(stage.diff) || (stage.omitted?.diff ?? 0) > 0
+
+  const load = (open: boolean) => {
+    if (!open || !stage.omitted || requested.current) return
+    requested.current = true
+    api
+      .run(runId)
+      .then(({ run }) => {
+        const full = run.stages.find((entry) => entry.stage === stage.stage)
+        setLoaded({ output: full?.output ?? '', diff: full?.diff ?? '' })
+      })
+      .catch((caught) => {
+        requested.current = false
+        setError(caught instanceof Error ? caught.message : 'Could not load this stage.')
+      })
+  }
+
+  // A stage that ran again has new content: what was loaded belongs to the earlier attempt.
+  useEffect(() => {
+    requested.current = false
+    setLoaded(null)
+    setError(null)
+  }, [stage.attemptId, stage.omitted?.output, stage.omitted?.diff])
+
+  const body = (text: string, className?: string) =>
+    text ? (
+      <pre className={className}>{text}</pre>
+    ) : (
+      <p className={error ? 'error' : 'meta'} role="status">
+        {error ?? 'Loading…'}
+      </p>
+    )
+
+  return (
+    <>
+      {hasOutput && (
+        <details onToggle={(event) => load(event.currentTarget.open)}>
+          <summary>Output</summary>
+          {body(output)}
+        </details>
+      )}
+      {hasDiff && (
+        <details onToggle={(event) => load(event.currentTarget.open)}>
+          <summary>Diff</summary>
+          {body(diff, 'diff')}
+        </details>
+      )}
+    </>
+  )
+}
+
+function StageCard({
+  runId,
+  stage,
+  onReview,
+}: {
+  runId: string
+  stage: StageRun
+  onReview: Props['onReview']
+}) {
   const [note, setNote] = useState('')
 
   return (
@@ -108,19 +177,7 @@ function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onRe
         </div>
       )}
 
-      {stage.output && (
-        <details>
-          <summary>Output</summary>
-          <pre>{stage.output}</pre>
-        </details>
-      )}
-
-      {stage.diff && (
-        <details>
-          <summary>Diff</summary>
-          <pre className="diff">{stage.diff}</pre>
-        </details>
-      )}
+      <StageBodies runId={runId} stage={stage} />
 
       {stage.review && (
         <p className={`review ${stage.review.decision}`}>
@@ -222,7 +279,7 @@ export function RunTimeline({ run, onReview, onCancel }: Props) {
       )}
       <ol className="stages">
         {run.stages.map((stage) => (
-          <StageCard key={stage.stage} stage={stage} onReview={onReview} />
+          <StageCard key={stage.stage} runId={run.id} stage={stage} onReview={onReview} />
         ))}
       </ol>
     </article>

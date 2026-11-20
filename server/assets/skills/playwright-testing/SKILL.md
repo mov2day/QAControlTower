@@ -43,4 +43,4 @@ For every test run, cite: the exact command, exit code, counts (passed, failed, 
 ## Anti-patterns
 - Fixed sleeps, `networkidle` as the only wait, selectors tied to layout (`div > div:nth-child(3)`), shared mutable state, asserting on text that changes per run, tests that pass when the page is blank.
 
-See `references/locators.md` for the locator choice table.
+See `references/locators.md` for the locator choice table and `references/patterns.md` for auth state, data fixtures, waiting, network stubs, parallel isolation and failure diagnosis. For what to test and how deeply, use the `qa-test-design` skill when it is available.

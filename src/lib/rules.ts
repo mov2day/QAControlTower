@@ -36,20 +36,6 @@ export function describeRule(ruleId: string): string {
   }
 }
 
-/**
- * Asks a person to type a word before something risky goes ahead. The prompt is injectable so the
- * behaviour can be tested without a browser dialog.
- */
-export function confirmPhrase(
-  message: string,
-  phrase: string,
-  ask: (text: string) => string | null = (text) =>
-    (globalThis as { prompt?: (message: string) => string | null }).prompt?.(text) ?? null,
-): boolean {
-  const typed = ask(`${message}\n\nType ${phrase} to continue.`)
-  return typed !== null && typed.trim().toUpperCase() === phrase.toUpperCase()
-}
-
 export interface RuleRow {
   effect: 'allow' | 'deny'
   pattern: string

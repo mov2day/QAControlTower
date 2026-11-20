@@ -6,11 +6,13 @@ import { AuditFeed } from './components/AuditFeed'
 import { AuditPage } from './components/AuditPage'
 import { RunInspector } from './components/inspector/RunInspector'
 import { Dashboard } from './components/Dashboard'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { BindingPage } from './components/BindingPage'
 import { RepositoriesPage } from './components/RepositoriesPage'
 import { RepositoryList } from './components/RepositoryList'
 import { RunsPage } from './components/RunsPage'
 import { SignIn } from './components/SignIn'
+import { useNarrow } from './hooks/useNarrow'
 import { useTower, type Tower } from './hooks/useTower'
 import type { Principal, Role } from './types'
 
@@ -76,24 +78,10 @@ function pageTitle(pathname: string) {
   return first ? (PAGE_TITLES[first] ?? 'Overview') : 'Overview'
 }
 
-const NARROW = '(max-width: 860px)'
-
-function useNarrow() {
-  const [narrow, setNarrow] = useState(() => window.matchMedia?.(NARROW).matches ?? false)
-  useEffect(() => {
-    const query = window.matchMedia?.(NARROW)
-    if (!query) return
-    const onChange = () => setNarrow(query.matches)
-    query.addEventListener('change', onChange)
-    return () => query.removeEventListener('change', onChange)
-  }, [])
-  return narrow
-}
-
 function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) => void }) {
   const tower = useTower(onSignOut)
   const location = useLocation()
-  const narrow = useNarrow()
+  const narrow = useNarrow(860)
   const [navOpen, setNavOpen] = useState(false)
   const [activityOpen, setActivityOpen] = useActivityDrawer()
   const activityButton = useRef<HTMLButtonElement>(null)
@@ -217,29 +205,34 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
           {tower.opening ? (
             <PendingRepository name={tower.opening.name} />
           ) : (
-            <Routes>
-              <Route path="/bindings/:bindingId" element={<BindingRoute tower={tower} role={me.role} />} />
-              <Route path="/repositories" element={<RepositoriesPage tower={tower} />} />
-              <Route path="/runs" element={<RunsPage runs={tower.state.runs} loaded={tower.loaded} />} />
-              <Route
-                path="/runs/:runId"
-                element={<RunInspector role={me.role} onChanged={tower.refresh} onSignOut={onSignOut} />}
-              />
-              <Route path="/audit" element={<AuditPage bindings={tower.state.bindings} />} />
-              <Route path="/admin" element={<AdminPage me={me} tower={tower} />} />
-              <Route
-                path="*"
-                element={
-                  <>
-                    <Dashboard
-                      runs={tower.state.runs}
-                      bindings={tower.state.bindings}
-                      loaded={tower.loaded}
-                    />
-                  </>
-                }
-              />
-            </Routes>
+            <ErrorBoundary resetKey={location.pathname}>
+              <Routes>
+                <Route
+                  path="/bindings/:bindingId/*"
+                  element={<BindingRoute tower={tower} role={me.role} />}
+                />
+                <Route path="/repositories" element={<RepositoriesPage tower={tower} />} />
+                <Route path="/runs" element={<RunsPage runs={tower.state.runs} loaded={tower.loaded} />} />
+                <Route
+                  path="/runs/:runId"
+                  element={<RunInspector role={me.role} onChanged={tower.refresh} onSignOut={onSignOut} />}
+                />
+                <Route path="/audit" element={<AuditPage bindings={tower.state.bindings} />} />
+                <Route path="/admin/:section?" element={<AdminPage me={me} tower={tower} />} />
+                <Route
+                  path="*"
+                  element={
+                    <>
+                      <Dashboard
+                        runs={tower.state.runs}
+                        bindings={tower.state.bindings}
+                        loaded={tower.loaded}
+                      />
+                    </>
+                  }
+                />
+              </Routes>
+            </ErrorBoundary>
           )}
         </main>
       </div>

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { api } from '../api'
 import {
-  confirmPhrase,
   describeRule,
   isCatchAll,
   LAYER_LABEL,
@@ -11,6 +10,7 @@ import {
 } from '../lib/rules'
 import type { PatternPolicy } from '../types'
 import { FolderPicker } from './FolderPicker'
+import { ConfirmDialog } from './ui/ConfirmDialog'
 
 interface Props {
   kind: RuleKind
@@ -73,6 +73,14 @@ export function RulesEditor({
   const [picking, setPicking] = useState(false)
   const [target, setTarget] = useState('')
   const [tried, setTried] = useState<{ allowed: boolean; text: string } | null>(null)
+  // A change that widens what the agent may do, held until the person confirms it.
+  const [asking, setAsking] = useState<{
+    title: string
+    body: string
+    confirmLabel: string
+    phrase?: string
+    run: () => void
+  } | null>(null)
   const noun = NOUN[kind]
   const mode = policy.default === 'deny' ? 'allowlist' : 'blocklist'
 
@@ -80,14 +88,19 @@ export function RulesEditor({
     const value = pattern.trim()
     if (!value || policy[as].includes(value)) return false
     if (as === 'allow' && isCatchAll(kind, value)) {
-      if (
-        !confirmPhrase(
-          `"${value}" allows the agent to ${kind === 'edit' ? 'change' : kind === 'read' ? 'read' : kind === 'bash' ? 'run' : 'fetch'} everything that is not denied.`,
-          'EVERYTHING',
-        )
-      ) {
-        return false
-      }
+      const verb = kind === 'edit' ? 'change' : kind === 'read' ? 'read' : kind === 'bash' ? 'run' : 'fetch'
+      setAsking({
+        title: `Allow "${value}"?`,
+        body: `It allows the agent to ${verb} everything that is not denied.`,
+        confirmLabel: 'Allow everything',
+        phrase: 'EVERYTHING',
+        run: () => {
+          onChange({ ...policy, [as]: [...policy[as], value] })
+          setDraft('')
+          setPicking(false)
+        },
+      })
+      return false
     }
     onChange({ ...policy, [as]: [...policy[as], value] })
     return true
@@ -109,20 +122,27 @@ export function RulesEditor({
     if (next === mode) return
     if (next === 'blocklist' && kind !== 'read') {
       const what = kind === 'edit' ? 'change any file' : kind === 'bash' ? 'run any command' : 'fetch any URL'
-      if (
-        !confirmPhrase(
-          `In this mode the agent may ${what} except what is denied. An allowlist is safer.`,
-          'EVERYTHING',
-        )
-      )
-        return
+      setAsking({
+        title: 'Allow everything except what is denied?',
+        body: `In this mode the agent may ${what} except what is denied. An allowlist is safer.`,
+        confirmLabel: 'Switch to blocklist',
+        phrase: 'EVERYTHING',
+        run: () => onChange({ ...policy, default: 'allow' }),
+      })
+      return
     }
     onChange({ ...policy, default: next === 'allowlist' ? 'deny' : 'allow' })
   }
 
   const applyPreset = (allow: string[]) => {
-    if (policy.allow.length > 0 && !window.confirm('Replace the current allowed patterns?')) return
-    onChange({ ...policy, default: 'deny', allow })
+    const run = () => onChange({ ...policy, default: 'deny', allow })
+    if (policy.allow.length === 0) return run()
+    setAsking({
+      title: 'Replace the allowed patterns?',
+      body: `The ${policy.allow.length} allowed ${policy.allow.length === 1 ? 'pattern' : 'patterns'} here now are replaced by the preset's. Denied patterns stay.`,
+      confirmLabel: 'Replace patterns',
+      run,
+    })
   }
 
   const rows = check?.rows ?? []
@@ -157,6 +177,21 @@ export function RulesEditor({
 
   return (
     <div className="field rules" data-kind={kind}>
+      {asking && (
+        <ConfirmDialog
+          title={asking.title}
+          confirmLabel={asking.confirmLabel}
+          danger={Boolean(asking.phrase)}
+          phrase={asking.phrase}
+          onClose={() => setAsking(null)}
+          onConfirm={() => {
+            asking.run()
+            setAsking(null)
+          }}
+        >
+          <p>{asking.body}</p>
+        </ConfirmDialog>
+      )}
       <label>{label}</label>
       {check && <p className="rules-summary">{check.summary}</p>}
       <p className="hint">{hint}</p>

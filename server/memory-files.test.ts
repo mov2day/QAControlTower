@@ -7,11 +7,20 @@ import { MEMORY_BEGIN, mergeMemoryBlock, seedProposals, syncMemoryFile } from '.
 import type { MemoryEntry } from './repo-memory.js'
 
 const entry = (content: string): MemoryEntry => ({
-  id: 'm', bindingId: 'b', kind: 'note', content, sourceRunId: null, evidenceRef: null, status: 'approved', createdAt: '', expiresAt: null, decidedBy: null,
+  id: 'm',
+  bindingId: 'b',
+  kind: 'note',
+  content,
+  sourceRunId: null,
+  evidenceRef: null,
+  status: 'approved',
+  createdAt: '',
+  expiresAt: null,
+  decidedBy: null,
 })
 
 describe('memory files', () => {
-  it('merges, replaces and removes the block without touching the person\'s text', () => {
+  it("merges, replaces and removes the block without touching the person's text", () => {
     const added = mergeMemoryBlock('# Mine\n\nkeep this\n', 'one')!
     expect(added).toContain('keep this')
     expect(added).toContain('one')
@@ -39,9 +48,15 @@ describe('memory files', () => {
 
   it('seeds scripts and backticked bullets, ignoring its own block', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ct-seed-'))
-    await writeFile(join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run', dev: 'vite' } }))
+    await writeFile(
+      join(dir, 'package.json'),
+      JSON.stringify({ scripts: { test: 'vitest run', dev: 'vite' } }),
+    )
     await writeFile(join(dir, 'pnpm-lock.yaml'), '')
-    await writeFile(join(dir, 'AGENTS.md'), `- Run \`pnpm test\` before committing\n- plain text bullet\n${MEMORY_BEGIN}\n- own \`block\` line here\n<!-- control-tower-memory:end -->\n`)
+    await writeFile(
+      join(dir, 'AGENTS.md'),
+      `- Run \`pnpm test\` before committing\n- plain text bullet\n${MEMORY_BEGIN}\n- own \`block\` line here\n<!-- control-tower-memory:end -->\n`,
+    )
     const seeds = await seedProposals(dir)
     expect(seeds.map((seed) => seed.content)).toEqual([
       '`pnpm run test` runs `vitest run`.',

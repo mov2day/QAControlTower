@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { Binding, PolicyFileStatus } from '../types'
-import { canStartRun, computeReadiness, untilExpiry, type ReadinessInput } from './readiness'
+import {
+  canStartRun,
+  computeReadiness,
+  legacyTabPath,
+  publishNeeds,
+  repoPath,
+  repoStatus,
+  untilExpiry,
+  type ReadinessInput,
+} from './readiness'
 
 const NOW = Date.parse('2026-03-01T12:00:00Z')
 const inMinutes = (m: number) => new Date(NOW + m * 60_000).toISOString()
@@ -44,7 +53,7 @@ describe('computeReadiness', () => {
     expect(lamps.every((lamp) => lamp.state === 'ok')).toBe(true)
     expect(labels(input())).toContain('Published as v3')
     expect(labels(input())).toContain('Signed, renews in 23 h')
-    expect(next).toEqual({ text: 'Ready. Describe a task to start a run.', tab: null })
+    expect(next).toEqual({ text: 'Ready. Describe a task to start a run.', section: null })
   })
 
   it('shows only what is true for a repository that was never published', () => {
@@ -58,7 +67,7 @@ describe('computeReadiness', () => {
       binding: binding({ lastDeployment: { verification: { ok: false } } }),
       orgStale: true,
     })
-    expect(computeReadiness(failed).next).toMatchObject({ tab: 'checks' })
+    expect(computeReadiness(failed).next).toMatchObject({ section: 'checks' })
     expect(computeReadiness(failed).lamps.find((l) => l.id === 'verification')?.state).toBe('blocked')
   })
 
@@ -83,7 +92,7 @@ describe('computeReadiness', () => {
 
   it('names the changed skill and the stale organisation policy', () => {
     expect(labels(input({ skillDrift: ['checkout-domain'] }))).toContain('Skill changed: checkout-domain')
-    expect(computeReadiness(input({ skillDrift: ['x'] })).next.tab).toBe('skills')
+    expect(computeReadiness(input({ skillDrift: ['x'] })).next.section).toBe('skills')
     expect(computeReadiness(input({ orgStale: true })).next.text).toMatch(/organisation policy changed/)
   })
 
@@ -101,7 +110,7 @@ describe('computeReadiness', () => {
       state: 'attention',
       label: '1 instruction change needs approval',
     })
-    expect(result.next).toMatchObject({ tab: 'agents' })
+    expect(result.next).toMatchObject({ section: 'agents' })
   })
 
   it('lets an emergency deny and a revocation override everything', () => {
@@ -150,5 +159,66 @@ describe('canStartRun', () => {
     expect(
       canStartRun(input({ binding: binding({ lastDeployment: { verification: { ok: false } } }) })),
     ).toBe(false)
+  })
+})
+
+describe('publishNeeds', () => {
+  const edited = () =>
+    binding({ currentConfigHash: 'new', lastDeployment: { verification: { ok: true }, configHash: 'old' } })
+
+  it('is null when what is enforced is what is saved, and for a revoked repository', () => {
+    expect(publishNeeds(input())).toBeNull()
+    expect(publishNeeds(input({ binding: binding({ status: 'revoked' }) }))).toBeNull()
+    expect(publishNeeds(input({ emergency: true, binding: edited() }))).toBeNull()
+  })
+
+  it('says a repository was never published', () => {
+    const needs = publishNeeds(input({ binding: binding({ status: 'draft', lastDeployment: null }) }))
+    expect(needs).toEqual({ first: true, unpublished: false, reasons: [] })
+  })
+
+  it('separates saved edits from the other reasons to publish again', () => {
+    expect(publishNeeds(input({ binding: edited() }))).toEqual({
+      first: false,
+      unpublished: true,
+      reasons: [],
+    })
+    const drifted = publishNeeds(input({ orgStale: true, skillDrift: ['checkout'] }))
+    expect(drifted?.unpublished).toBe(false)
+    expect(drifted?.reasons).toEqual([
+      'The organisation policy changed since.',
+      'A skill changed since: checkout.',
+    ])
+  })
+})
+
+describe('repoStatus', () => {
+  it('uses one vocabulary from draft to revoked', () => {
+    expect(repoStatus(binding({ status: 'draft' }))).toEqual({ tone: 'idle', label: 'Not enforced' })
+    expect(repoStatus(binding())).toEqual({ tone: 'ok', label: 'Enforced v3' })
+    expect(
+      repoStatus(
+        binding({ currentConfigHash: 'a', lastDeployment: { verification: { ok: true }, configHash: 'b' } }),
+      ),
+    ).toEqual({ tone: 'attention', label: 'Enforced v3, changes pending' })
+    expect(repoStatus(binding({ status: 'revoked' })).label).toBe('Revoked')
+    expect(repoStatus(binding(), { emergency: true }).label).toBe('Emergency deny')
+  })
+})
+
+describe('repository paths', () => {
+  it('keeps the plain repository link for runs and policy summary', () => {
+    expect(repoPath.activity('b')).toBe('/bindings/b')
+    expect(repoPath.activity('b', 'tests')).toBe('/bindings/b/activity/tests')
+    expect(repoPath.policy('b')).toBe('/bindings/b/policy')
+    expect(repoPath.policy('b', 'agents')).toBe('/bindings/b/policy/agents')
+  })
+
+  it('sends links from before the split to where that tab went', () => {
+    expect(legacyTabPath('b', 'gates')).toBe('/bindings/b/policy/pipeline')
+    expect(legacyTabPath('b', 'skills')).toBe('/bindings/b/policy/skills')
+    expect(legacyTabPath('b', 'triggers')).toBe('/bindings/b/activity/triggers')
+    expect(legacyTabPath('b', null)).toBeNull()
+    expect(legacyTabPath('b', 'nonsense')).toBeNull()
   })
 })

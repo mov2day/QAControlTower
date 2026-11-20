@@ -58,6 +58,7 @@ const budgets = z.object({
     .array(z.enum(['research', 'plan']))
     .max(2)
     .optional(),
+  onTestFailure: z.enum(['repair', 'report']).optional(),
 })
 
 /** `provider/model` for OpenCode, a plain model id for Claude Code and Codex; each runtime checks its own ids. */
@@ -107,6 +108,38 @@ export const startRunBody = z.object({
   task: z.string().trim().min(8, 'Describe the task in 8+ characters.').max(20_000),
   /** Overrides the automatic choice of stages; omit to let the request decide. */
   scope: z.enum(['analysis', 'plan', 'change']).optional(),
+  /** When the repository is busy, wait for it instead of being refused. */
+  queue: z.boolean().optional(),
+})
+
+const triggerSchedule = z.object({
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time must be HH:MM (24-hour).'),
+  days: z.array(z.number().int().min(0).max(6)).max(7).default([]),
+})
+
+const triggerTask = z.string().trim().min(8, 'Describe the task in 8+ characters.').max(20_000)
+
+export const createTriggerBody = z
+  .object({
+    bindingId: z.string().min(1).max(100),
+    name: z.string().trim().min(1).max(100),
+    kind: z.enum(['schedule', 'webhook']),
+    task: triggerTask,
+    scope: z.enum(['analysis', 'plan', 'change']).optional(),
+    schedule: triggerSchedule.optional(),
+  })
+  .refine((body) => body.kind !== 'schedule' || body.schedule !== undefined, 'A schedule needs a time.')
+
+export const updateTriggerBody = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  task: triggerTask.optional(),
+  scope: z.enum(['analysis', 'plan', 'change']).nullable().optional(),
+  enabled: z.boolean().optional(),
+  schedule: triggerSchedule.optional(),
+})
+
+export const fireTriggerBody = z.object({
+  params: z.record(z.string().max(40), z.string().max(120)).optional(),
 })
 
 const requestId = z
@@ -157,6 +190,8 @@ export const revokeBody = reasonBody.extend({
 export const createTokenBody = z.object({
   name: z.string().trim().min(1).max(100),
   role: z.enum(ROLES),
+  /** Omitted: the token does not expire. */
+  expiresInDays: z.number().int().min(1).max(3650).optional(),
 })
 
 /** Parses a request body, turning the first schema issue into a plain message. */
@@ -169,6 +204,9 @@ export function parseBody<T>(schema: z.ZodType<T>, value: unknown): T {
 }
 
 export class BadRequest extends Error {}
+
+/** The thing a request names does not exist; answered with 404. */
+export class NotFound extends Error {}
 
 export const emergencyDenyBody = reasonBody.extend({
   confirmation: z.literal('DENY ALL', 'Confirmation must be the words DENY ALL.'),

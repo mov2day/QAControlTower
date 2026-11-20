@@ -1,46 +1,23 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api } from '../api'
 import type { Tower } from '../hooks/useTower'
-import type { Binding, GovernanceTemplate } from '../types'
+import type { Binding } from '../types'
+import { TemplateFields, useTemplateChoice } from './repo/TemplateForm'
+import { ConfirmDialog } from './ui/ConfirmDialog'
 
 /** Start from a known-good authority profile instead of configuring every agent by hand. */
 export function TemplatePanel({ binding, tower }: { binding: Binding; tower: Tower }) {
-  const [templates, setTemplates] = useState<GovernanceTemplate[]>([])
-  const [selected, setSelected] = useState('')
-  const [params, setParams] = useState({ testPath: '', command: '', stagingHost: '' })
-
-  useEffect(() => {
-    void api
-      .templates()
-      .then((list) => {
-        setTemplates(list)
-        if (list[0]) {
-          setSelected(list[0].id)
-          setParams(list[0].defaults)
-        }
-      })
-      .catch(() => undefined)
-  }, [])
-
-  const template = templates.find((entry) => entry.id === selected)
+  const { templates, template, selected, choose, params, setParams } = useTemplateChoice()
+  const [confirming, setConfirming] = useState(false)
   if (!template || binding.status === 'revoked') return null
 
   return (
     <details className="panel template-panel">
-      <summary>Start from a template</summary>
+      <summary>Apply a template</summary>
       {templates.length > 1 && (
         <label>
           Template
-          <select
-            aria-label="Template"
-            value={selected}
-            onChange={(event) => {
-              const next = templates.find((entry) => entry.id === event.target.value)
-              if (!next) return
-              setSelected(next.id)
-              setParams(next.defaults)
-            }}
-          >
+          <select aria-label="Template" value={selected} onChange={(event) => choose(event.target.value)}>
             {templates.map((entry) => (
               <option key={entry.id} value={entry.id}>
                 {entry.name}
@@ -51,47 +28,33 @@ export function TemplatePanel({ binding, tower }: { binding: Binding; tower: Tow
       )}
       <p className="hint">{template.description}</p>
       <p className="hint">
-        Also mounts the built-in {template.stack} skills: the authoring skill on research, planner,
-        implementer, verifier and reviewer, and a trimmed execution skill on the executer.
+        Runs these stages: {template.stages.join(', ')}. Mounts the built-in QA skills (test design, failure
+        triage, test review, non-functional checks) on the agents that use them
+        {template.stack
+          ? `, and the ${template.stack} skills: the authoring skill on research, planner, implementer, verifier and reviewer, and a trimmed execution skill on the executer.`
+          : '.'}
       </p>
-      <label>
-        Generated tests may be written to
-        <input
-          aria-label="Test folder"
-          value={params.testPath}
-          onChange={(event) => setParams({ ...params, testPath: event.target.value })}
-        />
-      </label>
-      <label>
-        The one command the Executer may run
-        <input
-          aria-label="Allowed command"
-          value={params.command}
-          onChange={(event) => setParams({ ...params, command: event.target.value })}
-        />
-      </label>
-      <label>
-        The one host the web reader may fetch (empty for none)
-        <input
-          aria-label="Staging host"
-          value={params.stagingHost}
-          onChange={(event) => setParams({ ...params, stagingHost: event.target.value })}
-        />
-      </label>
-      <button
-        type="button"
-        onClick={() => {
-          if (
-            !window.confirm(
-              'This replaces the authority of the implementer, executer and web reader, plus budgets, review policy, offline mode and the built-in test skills.',
-            )
-          )
-            return
-          void tower.guard('template', () => api.applyTemplate(binding.id, template.id, params))
-        }}
-      >
+      <TemplateFields bindingId={binding.id} params={params} onChange={setParams} fields={template.fields} />
+      <button type="button" onClick={() => setConfirming(true)}>
         Apply template
       </button>
+      {confirming && (
+        <ConfirmDialog
+          title={`Apply "${template.name}"?`}
+          confirmLabel="Replace with template"
+          onClose={() => setConfirming(false)}
+          onConfirm={() => {
+            setConfirming(false)
+            void tower.guard('template', () => api.applyTemplate(binding.id, template.id, params))
+          }}
+        >
+          <p>
+            This replaces the authority of the implementer, executer and web reader, plus the enabled stages,
+            budgets, review policy, offline mode and the built-in skills. Instructions are left as they are.
+          </p>
+          <p className="hint">Nothing is enforced until you publish.</p>
+        </ConfirmDialog>
+      )}
     </details>
   )
 }

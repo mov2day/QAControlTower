@@ -182,11 +182,21 @@ export class Orchestrator {
     scopeOverride?: ScopeIntent,
   ): Promise<Run> {
     const enabled = binding.pipeline.filter((gate) => gate.enabled)
-    const scope = selectStages(
-      task,
-      enabled.map((gate) => gate.stage),
-      scopeOverride,
-    )
+    const enabledStages = enabled.map((gate) => gate.stage)
+    const selected = selectStages(task, enabledStages, scopeOverride)
+    // A triage pipeline exists to run the tests and classify the result, so an "investigate why"
+    // request is not narrowed to research the way it would be on a change pipeline.
+    const scope: typeof selected =
+      binding.budgets.onTestFailure === 'report' && !scopeOverride
+        ? {
+            ...selected,
+            intent: 'change',
+            stages: enabledStages,
+            skipped: [],
+            source: 'default',
+            reason: 'This repository investigates failures, so every enabled stage runs.',
+          }
+        : selected
     const stages: StageRun[] = enabled
       .filter((gate) => scope.stages.includes(gate.stage))
       .map((gate) => ({
@@ -240,6 +250,17 @@ export class Orchestrator {
 
     // The run is only accepted once it is durably recorded; otherwise nothing is dispatched.
     await this.tx(true, (state) => {
+      // Runs edit the repository's working tree, so two at once would mix their changes and evidence.
+      const busy = state.runs.find(
+        (entry) => entry.repositoryPath === binding.repositoryPath && isActiveRun(entry),
+      )
+      if (busy) {
+        throw new ControlError(
+          `Run ${busy.id} is still ${busy.status.replace(/_/g, ' ')} in this repository. Finish or stop it before starting another.`,
+          409,
+          'run_active',
+        )
+      }
       state.runs.unshift(run)
       this.audit(
         state,
@@ -596,6 +617,7 @@ export class Orchestrator {
       run.repairs.length,
       binding.budgets.maxRepairAttempts,
       canRepair,
+      binding.budgets.onTestFailure,
     )
     if (verdict.kind === 'pass') return 'pass'
     if (verdict.kind === 'escalate') {
