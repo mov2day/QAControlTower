@@ -660,11 +660,22 @@ describe('command lines for the Tower tool', () => {
 })
 
 describe('editInstructions', () => {
-  it('tells a stage that may edit to use apply_patch and where, and says nothing to one that may not', async () => {
+  it('tells a stage that may edit to use apply_patch and where, and explains the refusal to one that may not', async () => {
     const { editInstructions } = await import('./driver.js')
     expect(editInstructions({ default: 'deny', allow: ['src/**', 'tests/**'] })).toMatch(
       /read-only on purpose.*apply_patch.*src\/\*\*, tests\/\*\*/,
     )
-    expect(editInstructions({ default: 'deny', allow: [] })).toBeNull()
+    const denied = editInstructions({ default: 'deny', allow: [] })
+    expect(denied).toMatch(/allows no file edits/)
+    expect(denied).not.toMatch(/apply_patch/)
+    expect(editInstructions(undefined)).toMatch(/allows no file edits/)
+  })
+
+  it('names the whole repository for default allow, whatever the allow list holds, and lets the stage read', async () => {
+    const { editInstructions } = await import('./driver.js')
+    const text = editInstructions({ default: 'allow', allow: ['tests/generated/**'] })!
+    expect(text).toMatch(/any path not denied to you/)
+    expect(text).not.toMatch(/tests\/generated/)
+    expect(text).toMatch(/Reading and searching files with the sandboxed shell is allowed/)
   })
 })

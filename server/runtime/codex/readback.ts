@@ -164,6 +164,7 @@ export const CODEX_MANUAL_LIMITS = [
   'This is a publish-time snapshot of one Codex invocation; a later session may start with other flags or trust.',
   'A person can still loosen a session (--sandbox, -c, --dangerously-bypass-approvals-and-sandbox, or not trusting the project); only an administrator requirements.toml prevents it.',
   'Temporary folders (/tmp and $TMPDIR) stay writable in a workspace-write session.',
+  'The Codex app can change a thread’s workspace roots between turns; the Tower names the repository itself as writable so that does not make it read-only.',
   'Stage order, reviews and per-stage authority are not enforced in a Codex session (one sandbox for the whole session).',
 ]
 

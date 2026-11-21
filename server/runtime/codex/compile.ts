@@ -85,7 +85,13 @@ const allows = (policy: { default: string; allow: string[] }) =>
 const unique = (items: string[]) => [...new Set(items)]
 
 /** An agent's instructions as Codex gets them: its agent file, and the stage thread of a Tower-driven run. */
-export const codexInstructions = (agent: AgentConfig): string => agent.prompt.trimEnd()
+export const codexInstructions = (agent: AgentConfig): string => {
+  const prompt = agent.prompt.trimEnd()
+  // Codex reads files through its shell and edits through apply_patch, so "you cannot run shell commands" made
+  // the stage conclude it had no way to read the plan or the repository (20 November).
+  if (!/cannot run shell commands/i.test(prompt)) return prompt
+  return `${prompt}\n\nCodex note: the ban on shell commands above means no writing and no running tests or other programs. Reading and searching files with the sandboxed shell is allowed and is how Codex reads the repository. Make every change with apply_patch.`
+}
 
 /**
  * The instructions of one active agent, as `compileCodex` writes them to `.codex/agents/<id>.toml`; null when
@@ -223,8 +229,14 @@ export function compileCodex(source: Binding, options: CodexCompileOptions): Cod
   set(['default_permissions'], CODEX_PROFILE)
   set(['features', 'multi_agent'], !revoked && Boolean(orchestrator?.authority.delegation.enabled))
   set(['sandbox_workspace_write', 'network_access'], false)
-  set(['sandbox_workspace_write', 'writable_roots'], [])
+  // `:workspace` means whatever Codex currently treats as the workspace. The Codex desktop app replaces its
+  // workspace roots after the first turn of a thread (observed 20 November: later turns and the sub-agents they
+  // spawn had only the app's scratch folder), which silently made the repository read-only. Naming the
+  // repository itself keeps repository-wide writes, minus the denied and read-only entries below, in every turn.
+  const repoRoot = repo.replace(/\/+$/, '')
+  set(['sandbox_workspace_write', 'writable_roots'], writes ? [repoRoot] : [])
   set(['permissions', CODEX_PROFILE, 'extends'], writes ? ':workspace' : ':read-only')
+  if (writes) set(['permissions', CODEX_PROFILE, 'filesystem', repoRoot], 'write')
   for (const entry of deny) set(['permissions', CODEX_PROFILE, 'filesystem', entry], 'deny')
   for (const entry of readOnly) set(['permissions', CODEX_PROFILE, 'filesystem', entry], 'read')
 

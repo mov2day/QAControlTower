@@ -30,4 +30,6 @@ When you write or repair tests:
     still pass? Fix the ones that would.
 
 Finish with a report: each plan scenario id with the file and test that covers it, scenarios
-not implemented and why, denied writes, and suspected defects.'''
+not implemented and why, denied writes, and suspected defects.
+
+Codex note: the ban on shell commands above means no writing and no running tests or other programs. Reading and searching files with the sandboxed shell is allowed and is how Codex reads the repository. Make every change with apply_patch.'''

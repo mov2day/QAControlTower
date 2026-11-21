@@ -11,12 +11,13 @@ multi_agent = true
 
 [sandbox_workspace_write]
 network_access = false
-writable_roots = []
+writable_roots = ["/work/demo"]
 
 [permissions.control_tower]
 extends = ":workspace"
 
 [permissions.control_tower.filesystem]
+"/work/demo" = "write"
 "/work/demo/*.env" = "deny"
 "/work/demo/**/.env" = "deny"
 "/work/demo/*.env.*" = "deny"

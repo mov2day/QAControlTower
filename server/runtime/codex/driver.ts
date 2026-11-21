@@ -714,10 +714,21 @@ export function createCodexDriver(options: CodexDriverOptions): CodexDriver {
  * Told nothing, a model seeing a read-only sandbox concludes it cannot edit and does not try (live, 31 October).
  */
 export function editInstructions(edit: { default: string; allow: string[] } | undefined): string | null {
-  if (!edit || (edit.default !== 'allow' && edit.allow.length === 0)) return null
+  // Codex reads files through its shell. An agent prompt that says "you cannot run shell commands" made a stage
+  // conclude it had no way to read the plan or the repository (20 November), so say what the sandbox does allow.
+  const reading =
+    'Reading and searching files with the sandboxed shell is allowed and expected: it is the only way Codex reads the repository. The ban on shell commands in your instructions means no writing and no running tests or other programs.'
+  if (!edit || (edit.default !== 'allow' && edit.allow.length === 0)) {
+    return [
+      'The Control Tower governs this session. The sandbox is read-only and your policy allows no file edits.',
+      reading,
+      'If the task needs a change, do not stage files elsewhere: report which paths you would change and that the policy denies edits.',
+    ].join(' ')
+  }
   const where = edit.default === 'allow' ? 'any path not denied to you' : edit.allow.join(', ')
   return [
     'The Control Tower governs this session. The sandbox is read-only on purpose: it does not mean you cannot edit.',
+    reading,
     `Make file changes with apply_patch. Each patch goes to the Control Tower, which approves changes to ${where} and declines the rest.`,
     'Do not use the shell to write files. Keep changes to paths you may edit in their own patches.',
   ].join(' ')

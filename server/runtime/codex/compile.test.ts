@@ -55,9 +55,28 @@ describe('compileCodex', () => {
       web_search: 'disabled',
       default_permissions: CODEX_PROFILE,
       features: { multi_agent: true },
-      sandbox_workspace_write: { network_access: false, writable_roots: [] },
+      sandbox_workspace_write: { network_access: false, writable_roots: [REPO] },
     })
     expect(getPath(data, ['permissions', CODEX_PROFILE, 'extends'])).toBe(':workspace')
+  })
+
+  it('names the repository itself as writable, so a changed Codex workspace root cannot make it read-only', () => {
+    const entries = filesystem(configOf(binding()).data)
+    expect(entries[REPO]).toBe('write')
+    // The more specific denied and read-only entries still narrow it.
+    expect(entries[`${REPO}/.git`]).toBe('read')
+    expect(entries[`${REPO}/*.env`]).toBe('deny')
+  })
+
+  it('keeps repository-wide writes when the edit policy is everything except denied, whatever it allow-lists', () => {
+    const source = binding()
+    for (const agent of source.agents) {
+      agent.authority.edit = { default: 'allow', allow: ['tests/generated/**'], deny: [] }
+    }
+    const { data } = configOf(source)
+    expect(getPath(data, ['sandbox_workspace_write', 'writable_roots'])).toEqual([REPO])
+    expect(filesystem(data)[REPO]).toBe('write')
+    expect(filesystem(data)[`${REPO}/tests`]).toBeUndefined()
   })
 
   it('denies every hard-denied read and the Tower secret, and keeps .git, .codex and workflows read-only', () => {
@@ -89,6 +108,8 @@ describe('compileCodex', () => {
     const { data } = configOf(source)
     expect(data.sandbox_mode).toBe('read-only')
     expect(getPath(data, ['permissions', CODEX_PROFILE, 'extends'])).toBe(':read-only')
+    expect(getPath(data, ['sandbox_workspace_write', 'writable_roots'])).toEqual([])
+    expect(filesystem(data)[REPO]).toBeUndefined()
   })
 
   it('compiles a revoked binding read-only, with no agents and the same denials', () => {
