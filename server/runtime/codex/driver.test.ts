@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import type { Binding } from '../../../src/types.js'
+import { cloneBuiltInAgents, DEFAULT_PIPELINE } from '../../catalog.js'
 import { FLOOR, type PluginAgentRules, type PluginPolicy } from '../../policy.js'
 import { FakeCodexServer } from '../../testing/fake-codex-app-server.js'
 import { runDriverContract, type ContractHarness } from '../contract.js'
@@ -24,6 +26,26 @@ const rules = (overrides: Partial<PluginAgentRules>): PluginAgentRules => ({
   read: { default: 'allow', allow: [], deny: ['**/.env'] },
   ...overrides,
 })
+
+const testBinding = {
+  id: 'bnd_test',
+  repositoryName: 'demo',
+  repositoryPath: '/repo',
+  runtime: 'codex',
+  status: 'published',
+  policyVersion: 1,
+  defaultModel: 'openai/gpt-5.4',
+  agents: cloneBuiltInAgents(),
+  pipeline: structuredClone(DEFAULT_PIPELINE),
+  budgets: { maxRunMinutes: 10, maxRepairAttempts: 2, maxReviewRounds: 2 },
+  reviewPolicy: { assertionChanges: true, sensitivePaths: [] },
+  revokedSkills: [],
+  createdAt: '',
+  updatedAt: '',
+  publishedAt: null,
+  revocation: null,
+  lastDeployment: null,
+} as unknown as Binding
 
 const policy = {
   bindingId: 'b',
@@ -244,6 +266,7 @@ function harness(signIn: (home: string) => CodexSignIn = signedIn) {
   const home = mkdtempSync(join(tmpdir(), 'ct-codex-driver-test-'))
   const driver = createCodexDriver({
     policyFor: async () => policy,
+    binding: () => testBinding,
     codexHome: home,
     signIn,
     connect: () => server.transport,
