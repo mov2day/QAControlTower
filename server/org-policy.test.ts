@@ -9,6 +9,7 @@ import {
   configSnapshot,
   hostAllowed,
   hostOfPattern,
+  hostWithin,
   narrowForDeploy,
   orgPolicyHash,
   restorePublishedConfig,
@@ -52,6 +53,33 @@ describe('hosts', () => {
     expect(hostAllowed('evilstaging.example.test', allowed)).toBe(false)
     expect(hostAllowed('staging.example.test.evil.com', allowed)).toBe(false)
     expect(hostAllowed('*', allowed)).toBe(false)
+  })
+})
+
+describe('hostWithin', () => {
+  it('keeps a rule only when every host it could match is inside the org entry', () => {
+    expect(hostWithin('docs.example.com', 'docs.example.com')).toBe(true)
+    expect(hostWithin('docs.example.com', '*.example.com')).toBe(true)
+    expect(hostWithin('*.docs.example.com', '*.example.com')).toBe(true)
+    expect(hostWithin('*.example.com', '*.example.com')).toBe(true)
+    expect(hostWithin('*.example.com', 'docs.example.com')).toBe(false)
+    expect(hostWithin('example.com', '*.example.com')).toBe(false)
+    expect(hostWithin('*', '*.example.com')).toBe(false)
+    expect(hostWithin('evil.test', 'https://docs.example.com/page')).toBe(false)
+  })
+
+  it('narrows an agent allowlist on the parsed host, not on text inside the URL', () => {
+    const b = binding()
+    const reader = b.agents.find((a) => a.id === 'web-reader')!
+    reader.authority.webfetch = {
+      default: 'deny',
+      allow: ['https://*.example.com/*', 'https://example.com/*', 'https://*/*', 'https://evil.test/x.example.com/*'],
+      deny: [],
+    }
+    const narrowed = applyOrgPolicy(b, org({ allowedHosts: ['*.example.com'] }))
+    expect(narrowed.agents.find((a) => a.id === 'web-reader')!.authority.webfetch.allow).toEqual([
+      'https://*.example.com/*',
+    ])
   })
 })
 

@@ -30,6 +30,82 @@ export function matchCommand(pattern, value) {
   return new RegExp("^" + source + "$").test(value.trim())
 }
 
+const DEFAULT_PORT = { "http:": "80", "https:": "443" }
+
+/**
+ * A URL as the network sees it: scheme, lower-cased host (IDN as punycode, no trailing dot), port and path.
+ * Null for anything that is not a plain http(s) URL, including URLs carrying credentials.
+ */
+export function parseFetchUrl(value) {
+  let url
+  try {
+    url = new URL(String(value || "").trim())
+  } catch {
+    return null
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null
+  if (url.username || url.password) return null
+  const host = url.hostname.toLowerCase().replace(/\.$/, "")
+  if (!host) return null
+  return { scheme: url.protocol, host, port: url.port || DEFAULT_PORT[url.protocol], path: url.pathname + url.search }
+}
+
+/**
+ * A destination pattern: `[scheme://]host[:port][/path]`. Scheme is http, https or `*` (both, the default);
+ * host is exact, `*.domain` (subdomains only) or `*`; no port means the scheme's default port, `:*` any port;
+ * no path means the whole site. A `*` in the path spans anything. Null when the pattern is not understood,
+ * and an unreadable pattern never matches.
+ */
+export function parseDestination(pattern) {
+  let text = String(pattern || "").trim().toLowerCase()
+  // Older catch-alls: "https*", "http*", "*".
+  if (/^\*+$/.test(text)) text = "*://*"
+  else if (/^https?\*+$/.test(text)) text = text.replace(/\*+$/, "") + "://*"
+  const match = /^(?:(\*|https?):\/\/)?([^/?#]*)(.*)$/.exec(text)
+  if (!match) return null
+  const [, scheme = "*", authority, rest] = match
+  if (authority.includes("@")) return null
+  const hostPort = /^(\[[^\]]+\]|[^:]+)(?::(\d+|\*))?$/.exec(authority)
+  if (!hostPort) return null
+  let host = hostPort[1].replace(/\.$/, "")
+  const wildcardCount = (host.match(/\*/g) || []).length
+  const validHost = host === "*" || (wildcardCount === 0 && host !== "") || (wildcardCount === 1 && /^\*\.[^*]+$/.test(host))
+  if (!validHost) return null
+  // Internationalised names are compared as punycode, the way the URL parser reports the target's host.
+  if (host !== "*" && !host.startsWith("[")) {
+    try {
+      const bare = host.startsWith("*.") ? host.slice(2) : host
+      const ascii = new URL("http://" + bare).hostname
+      host = host.startsWith("*.") ? "*." + ascii : ascii
+    } catch {
+      return null
+    }
+  }
+  const path = rest === "" || rest === "/*" || rest === "*" ? "*" : rest
+  return { scheme, host, port: hostPort[2] || null, path }
+}
+
+/**
+ * URL matcher for network rules. It compares the parsed host, scheme, port and path of the URL, never the raw
+ * text, so `https://*.example.com/*` cannot be satisfied by `https://evil.test/x.example.com/` and
+ * `https://example.com/*` cannot be satisfied by `https://example.com@evil.test/`.
+ */
+export function matchUrl(pattern, value) {
+  const target = parseFetchUrl(value)
+  const rule = parseDestination(pattern)
+  if (!target || !rule) return false
+  if (rule.scheme !== "*" && rule.scheme + ":" !== target.scheme) return false
+  if (rule.host === "*") {
+    // Any host, but not an arbitrary literal: a catch-all is still an http(s) URL with a name or address.
+  } else if (rule.host.startsWith("*.")) {
+    if (!target.host.endsWith(rule.host.slice(1))) return false
+  } else if (rule.host !== target.host) return false
+  if (rule.port !== "*" && (rule.port || DEFAULT_PORT[target.scheme]) !== target.port) return false
+  if (rule.path === "*") return true
+  const source = rule.path.split("*").map((part) => escapeRegex(part).replace(/\?/g, "\\?")).join(".*")
+  return new RegExp("^" + source + "$").test(target.path)
+}
+
 /**
  * Last-match-wins, mirroring OpenCode's own resolution order so the plugin and the
  * compiled config cannot disagree about which rule applied.
@@ -661,7 +737,10 @@ export function evaluateToolCall(policy, rules, root, tool, args) {
     }
     if (tool === "websearch") return permit(args.query || "", "WEB-READER", "Search permitted for the web-reader.")
     const url = args.url || ""
-    const { decision, rule } = decide(rules.webfetch, url, matchCommand)
+    if (!parseFetchUrl(url)) {
+      return refuse(url, "WEB-URL-INVALID", "Only plain http(s) URLs without embedded credentials may be fetched.")
+    }
+    const { decision, rule } = decide(rules.webfetch, url, matchUrl)
     if (decision !== "allow") return refuse(url, rule, "Network destination is not allowed.")
     return permit(url, rule, "Fetch permitted.", { kind: "fetch", ruleId: rule, detail: "Fetched by web-reader." })
   }

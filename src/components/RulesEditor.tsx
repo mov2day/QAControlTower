@@ -8,6 +8,7 @@ import {
   type RulesCheck,
   type RuleRow,
 } from '../lib/rules'
+import { describeSite, siteOptions, type SiteOption } from '../lib/sites'
 import type { PatternPolicy } from '../types'
 import { FolderPicker } from './FolderPicker'
 import { ConfirmDialog } from './ui/ConfirmDialog'
@@ -21,7 +22,7 @@ interface Props {
   policy: PatternPolicy
   check: RulesCheck | null
   onChange: (policy: PatternPolicy) => void
-  presets?: { label: string; hint: string; allow: string[] }[]
+  presets?: { label: string; hint: string; allow: string[]; merge?: boolean }[]
 }
 
 const NOUN: Record<RuleKind, { add: string; tryTool: string; tryPlaceholder: string; tryLabel: string }> = {
@@ -44,7 +45,7 @@ const NOUN: Record<RuleKind, { add: string; tryTool: string; tryPlaceholder: str
     tryLabel: 'Try a command',
   },
   webfetch: {
-    add: 'a URL pattern, e.g. https://staging.example.test/*',
+    add: 'a site, e.g. docs.example.com, *.example.com or a pasted page URL',
     tryTool: 'webfetch',
     tryPlaceholder: 'https://example.com/',
     tryLabel: 'Try a URL',
@@ -71,6 +72,9 @@ export function RulesEditor({
   const [effect, setEffect] = useState<'allow' | 'deny'>('allow')
   const [draft, setDraft] = useState('')
   const [picking, setPicking] = useState(false)
+  // A pasted page URL can be allowed as the page, its section or the whole site; the person picks.
+  const [choices, setChoices] = useState<SiteOption[] | null>(null)
+  const [siteError, setSiteError] = useState<string | null>(null)
   const [target, setTarget] = useState('')
   const [tried, setTried] = useState<{ allowed: boolean; text: string } | null>(null)
   // A change that widens what the agent may do, held until the person confirms it.
@@ -106,6 +110,25 @@ export function RulesEditor({
     return true
   }
 
+  /** Adds what was typed. For a network rule it is read as a site first. Returns true when something was added. */
+  const addEntry = (text: string): boolean => {
+    setSiteError(null)
+    setChoices(null)
+    if (kind !== 'webfetch' || isCatchAll(kind, text.trim())) return addRule(text)
+    const options = siteOptions(text)
+    if (!options) {
+      setSiteError(
+        'That is not a web address. Use a site such as docs.example.com or *.example.com, or paste a page URL.',
+      )
+      return false
+    }
+    if (options.length > 1) {
+      setChoices(options)
+      return false
+    }
+    return addRule(options[0].pattern)
+  }
+
   const move = (row: RuleRow, to: 'allow' | 'deny') => {
     if (row.effect === to || policy[to].includes(row.pattern)) return
     onChange({
@@ -134,7 +157,10 @@ export function RulesEditor({
     onChange({ ...policy, default: next === 'allowlist' ? 'deny' : 'allow' })
   }
 
-  const applyPreset = (allow: string[]) => {
+  const applyPreset = (allow: string[], merge = false) => {
+    if (merge) {
+      return onChange({ ...policy, default: 'deny', allow: [...new Set([...policy.allow, ...allow])] })
+    }
     const run = () => onChange({ ...policy, default: 'deny', allow })
     if (policy.allow.length === 0) return run()
     setAsking({
@@ -204,7 +230,7 @@ export function RulesEditor({
               key={preset.label}
               type="button"
               title={preset.hint}
-              onClick={() => applyPreset(preset.allow)}
+              onClick={() => applyPreset(preset.allow, preset.merge)}
             >
               {preset.label}
             </button>
@@ -258,6 +284,7 @@ export function RulesEditor({
                 <option value="deny">Deny</option>
               </select>
               <code className="pattern">{row.pattern}</code>
+              {kind === 'webfetch' && <span className="hint site-scope">{describeSite(row.pattern)}</span>}
               {row.matches !== null && (
                 <span className={`matches${row.matches === 0 ? ' none' : ''}`} title={row.sample.join('\n')}>
                   {row.matches === 0
@@ -298,15 +325,19 @@ export function RulesEditor({
           aria-label={`New ${label.toLowerCase()} rule`}
           value={draft}
           placeholder={`add ${noun.add}`}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value)
+            setChoices(null)
+            setSiteError(null)
+          }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && addRule(draft)) setDraft('')
+            if (event.key === 'Enter' && addEntry(draft)) setDraft('')
           }}
         />
         <button
           type="button"
           onClick={() => {
-            if (addRule(draft)) setDraft('')
+            if (addEntry(draft)) setDraft('')
           }}
         >
           Add
@@ -317,6 +348,29 @@ export function RulesEditor({
           </button>
         )}
       </div>
+      {siteError && (
+        <p className="error" role="alert">
+          {siteError}
+        </p>
+      )}
+      {choices && (
+        <div className="row site-choices" role="group" aria-label="How much of the site to allow">
+          <span className="hint">Allow:</span>
+          {choices.map((option) => (
+            <button
+              key={option.pattern}
+              type="button"
+              title={option.pattern}
+              onClick={() => {
+                if (addRule(option.pattern)) setDraft('')
+                setChoices(null)
+              }}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
       {picking && (
         <FolderPicker
           bindingId={bindingId}
@@ -336,7 +390,7 @@ export function RulesEditor({
             checked={mode === 'allowlist'}
             onChange={() => setMode('allowlist')}
           />
-          Only the allowed {kind === 'bash' ? 'commands' : kind === 'webfetch' ? 'URLs' : 'paths'}
+          Only the allowed {kind === 'bash' ? 'commands' : kind === 'webfetch' ? 'sites' : 'paths'}
         </label>
         <label className="inline">
           <input

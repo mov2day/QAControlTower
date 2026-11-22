@@ -11,6 +11,8 @@ import {
   htmlToText,
   matchCommand,
   matchPath,
+  matchUrl,
+  parseDestination,
   patchTargets,
   sanitizeUntrusted,
   toRelative,
@@ -85,6 +87,73 @@ describe('matchCommand', () => {
 
   it('does not let a wildcard-free pattern match a chained command', () => {
     expect(matchCommand('npm test', 'npm test && git push')).toBe(false)
+  })
+})
+
+describe('matchUrl', () => {
+  it('matches a whole site with a host-only or /* pattern, on the default port', () => {
+    for (const pattern of ['docs.example.com', 'https://docs.example.com', 'https://docs.example.com/*']) {
+      expect(matchUrl(pattern, 'https://docs.example.com/a/b?c=1')).toBe(true)
+    }
+    expect(matchUrl('docs.example.com', 'http://docs.example.com/')).toBe(true)
+    expect(matchUrl('https://docs.example.com/*', 'http://docs.example.com/')).toBe(false)
+    expect(matchUrl('https://docs.example.com/*', 'https://docs.example.com:8443/')).toBe(false)
+    expect(matchUrl('https://docs.example.com:8443/*', 'https://docs.example.com:8443/x')).toBe(true)
+    expect(matchUrl('https://docs.example.com:*/*', 'https://docs.example.com:9/x')).toBe(true)
+  })
+
+  it('matches subdomains of *.domain but not the bare domain or lookalikes', () => {
+    expect(matchUrl('https://*.example.com/*', 'https://a.b.example.com/x')).toBe(true)
+    expect(matchUrl('https://*.example.com/*', 'https://example.com/x')).toBe(false)
+    expect(matchUrl('*.example.com', 'https://badexample.com/')).toBe(false)
+    expect(matchUrl('*.example.com', 'https://example.com.evil.test/')).toBe(false)
+  })
+
+  it('cannot be satisfied by host-like text in the path, query or credentials', () => {
+    expect(matchUrl('https://*.example.com/*', 'https://evil.test/x.example.com/')).toBe(false)
+    expect(matchUrl('https://*.example.com/*', 'https://evil.test/?a=.example.com/')).toBe(false)
+    expect(matchUrl('https://example.com/*', 'https://example.com@evil.test/')).toBe(false)
+    expect(matchUrl('https://example.com/*', 'https://example.com:pw@example.com/')).toBe(false)
+    expect(matchUrl('https://example.com/*', 'https://evil.test#.example.com/')).toBe(false)
+  })
+
+  it('normalises case, a trailing dot and internationalised hosts', () => {
+    expect(matchUrl('Docs.Example.com', 'HTTPS://DOCS.EXAMPLE.COM./x')).toBe(true)
+    expect(matchUrl('bücher.example', 'https://xn--bcher-kva.example/')).toBe(true)
+  })
+
+  it('scopes a path prefix and resolves dot segments before comparing', () => {
+    expect(matchUrl('https://example.com/docs/*', 'https://example.com/docs/a')).toBe(true)
+    expect(matchUrl('https://example.com/docs/*', 'https://example.com/other')).toBe(false)
+    expect(matchUrl('https://example.com/docs/*', 'https://example.com/docs/../admin')).toBe(false)
+    expect(matchUrl('https://example.com/docs/*', 'https://example.com/docs/%2e%2e/admin')).toBe(false)
+  })
+
+  it('treats the older catch-all spellings as any http(s) URL, and nothing else', () => {
+    for (const pattern of ['*', 'https://*', '*://*', 'https*']) {
+      expect(matchUrl(pattern, 'https://anything.test/x')).toBe(true)
+    }
+    expect(matchUrl('https*', 'http://anything.test/')).toBe(false)
+    for (const pattern of ['*', 'https://*']) {
+      expect(matchUrl(pattern, 'file:///etc/passwd')).toBe(false)
+      expect(matchUrl(pattern, 'javascript:alert(1)')).toBe(false)
+      expect(matchUrl(pattern, 'not a url')).toBe(false)
+    }
+  })
+
+  it('never matches a pattern it cannot read', () => {
+    for (const pattern of ['https://ex*ample.com/*', 'https://*example.com/*', 'https://a@b.com/*', 'ftp://x.com/*', '']) {
+      expect(parseDestination(pattern)).toBeNull()
+      expect(matchUrl(pattern, 'https://example.com/')).toBe(false)
+    }
+  })
+})
+
+describe('decide with network rules', () => {
+  it('lets a deny entry carve a path out of an allowed site', () => {
+    const policy = { default: 'deny', allow: ['https://example.com/*'], deny: ['https://example.com/admin/*'] }
+    expect(decide(policy, 'https://example.com/docs', matchUrl).decision).toBe('allow')
+    expect(decide(policy, 'https://example.com/admin/users', matchUrl).decision).toBe('deny')
   })
 })
 

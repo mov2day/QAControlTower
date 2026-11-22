@@ -48,7 +48,7 @@ export function managedSettingsFor(org: OrgPolicy | null | undefined): ManagedSe
   ]
   if (org?.allowedHosts.length) {
     notes.push(
-      'The organisation’s allowed hosts are not expressed here: Claude Code settings can allow hosts but not forbid all others. The hook keeps the web to the quarantined reader.',
+      'The organisation’s allowed hosts are not expressed here: Claude Code settings can allow hosts but not forbid all others. Each repository publish narrows the web reader to them, and the Tower hook refuses any other destination and keeps the web to the quarantined reader. A session without the hook is not limited by them.',
     )
   }
   return {

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { PRESETS, type AgentRulesCheck } from '../lib/rules'
+import { SITE_PACKS } from '../lib/sites'
 import type { AgentConfig, ProviderModel, SkillRef } from '../types'
 import { RulesEditor } from './RulesEditor'
 import { ConfirmDialog } from './ui/ConfirmDialog'
@@ -322,10 +323,27 @@ export function AgentEditor({
               check={check?.bash ?? null}
               onChange={(bash) => setAuthority({ bash })}
             />
+            {agent.role === 'web-reader' &&
+              agent.authority.webfetch.default === 'deny' &&
+              agent.authority.webfetch.allow.length === 0 && (
+                <p className="hint warn-text" role="note">
+                  Web access is off, so Research and every other agent cannot reach the internet. Add the
+                  sites below, or{' '}
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => setAuthority({ webfetch: { default: 'allow', allow: [], deny: [] } })}
+                  >
+                    allow all web access
+                  </button>
+                  . Publish afterwards for it to take effect.
+                </p>
+              )}
             <RulesEditor
               kind="webfetch"
-              label="Network destinations"
-              hint="URLs the agent may fetch. Only the web reader can reach the network at all."
+              label="Allowed sites"
+              hint="Sites the agent may fetch: a whole site, all subdomains (*.example.com) or one section. Only the web reader can reach the network at all."
+              presets={SITE_PACKS}
               agentId={agent.id}
               bindingId={bindingId}
               policy={agent.authority.webfetch}

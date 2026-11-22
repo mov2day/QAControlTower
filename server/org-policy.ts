@@ -6,6 +6,8 @@ import type {
   PatternPolicy,
   PublishedConfig,
 } from '../src/types.js'
+// @ts-expect-error — plain JS asset deployed verbatim into governed repositories.
+import { parseDestination } from './assets/control-tower/core.js'
 import { canonicalJson, sha256 } from './hash.js'
 
 export const EMPTY_ORG_POLICY: OrgPolicy = { denyRead: [], denyEdit: [], denyCommands: [], allowedHosts: [] }
@@ -39,6 +41,27 @@ export function hostAllowed(host: string, allowedHosts: string[]): boolean {
   })
 }
 
+/** The host of an org entry, which may be a bare host, `*.domain` or a pasted URL. Null when unreadable. */
+const orgHostOf = (entry: string): string | null => parseDestination(entry)?.host ?? null
+
+/**
+ * True when every host a rule could match lies inside the org's entry: an exact host inside the same host or a
+ * `*.domain` above it, a `*.domain` inside an equal or wider `*.domain`, and `*` only under an org `*`.
+ */
+export function hostWithin(ruleHost: string, orgEntry: string): boolean {
+  const org = orgHostOf(orgEntry)
+  if (!org || !ruleHost) return false
+  if (org === '*') return true
+  if (ruleHost === '*') return false
+  if (ruleHost.startsWith('*.')) return org.startsWith('*.') && (ruleHost === org || ruleHost.endsWith(org.slice(1)))
+  return org.startsWith('*.') ? ruleHost.endsWith(org.slice(1)) : ruleHost === org
+}
+
+const withinOrg = (pattern: string, allowedHosts: string[]): boolean => {
+  const host = parseDestination(pattern)?.host
+  return Boolean(host) && allowedHosts.some((entry) => hostWithin(host!, entry))
+}
+
 const extend = (policy: PatternPolicy, patterns: string[]): PatternPolicy => ({
   ...policy,
   deny: [...policy.deny, ...patterns.filter((pattern) => !policy.deny.includes(pattern))],
@@ -50,8 +73,11 @@ function narrowWeb(policy: PatternPolicy, allowedHosts: string[]): PatternPolicy
   // allowlist keeps only the entries that fall inside them.
   const allow =
     policy.default === 'allow' && policy.allow.length === 0
-      ? allowedHosts.map((host) => `https://${host.toLowerCase()}/*`)
-      : policy.allow.filter((pattern) => hostAllowed(hostOfPattern(pattern), allowedHosts))
+      ? allowedHosts.flatMap((entry) => {
+          const host = orgHostOf(entry)
+          return host ? [`https://${host}/*`] : []
+        })
+      : policy.allow.filter((pattern) => withinOrg(pattern, allowedHosts))
   return { default: 'deny', allow, deny: policy.deny }
 }
 

@@ -4,6 +4,7 @@ import type { AgentConfig, Binding } from '../../../src/types.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE, HARD_DENY_EDIT, HARD_DENY_READ } from '../../catalog.js'
 import {
   bashPatternToRule,
+  claudeFetchRule,
   compileClaudeCode,
   mcpToolName,
   pathRule,
@@ -177,5 +178,35 @@ describe('compileClaudeCode', () => {
 
   it('is deterministic', () => {
     expect(JSON.stringify(compileClaudeCode(binding()))).toBe(JSON.stringify(config))
+  })
+})
+
+describe('claudeFetchRule', () => {
+  it('gives an exact host its domain rule whatever the path, port or scheme narrows to', () => {
+    expect(claudeFetchRule('https://Docs.Example.com/guide/*')).toEqual({
+      rule: 'WebFetch(domain:docs.example.com)',
+      hookOnly: false,
+    })
+    expect(claudeFetchRule('*://x.com/*')).toEqual({ rule: 'WebFetch(domain:x.com)', hookOnly: false })
+    expect(claudeFetchRule('x.com:8443')?.rule).toBe('WebFetch(domain:x.com)')
+  })
+
+  it('gives a wildcard host its subdomain domain rule, and only a catch-all the plain tool rule', () => {
+    expect(claudeFetchRule('https://*.example.com/*')).toEqual({
+      rule: 'WebFetch(domain:*.example.com)',
+      hookOnly: false,
+    })
+    expect(claudeFetchRule('https://*/*')).toEqual({ rule: 'WebFetch', hookOnly: true })
+  })
+
+  it('refuses a pattern that is not a destination, and compile warns about each kind', () => {
+    expect(claudeFetchRule('ftp://x.com/*')).toBeNull()
+    const web = binding()
+    const reader = web.agents.find((agent) => agent.id === 'web-reader')!
+    reader.authority.webfetch = { default: 'deny', allow: ['https://*/*', 'ftp://x.com/*'], deny: [] }
+    const { warnings, settings } = compileClaudeCode(web)
+    expect(settings.permissions.allow).toContain('WebFetch')
+    expect(warnings.join('\n')).toMatch(/allows any host/)
+    expect(warnings.join('\n')).toMatch(/not a readable destination/)
   })
 })

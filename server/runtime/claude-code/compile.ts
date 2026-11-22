@@ -1,6 +1,8 @@
 import type { AgentConfig, Binding } from '../../../src/types.js'
 import { HARD_DENY_BASH, HARD_DENY_EDIT, HARD_DENY_READ, ORCHESTRATOR_ID } from '../../catalog.js'
 import { mcpToolKey } from '../../mcp.js'
+// @ts-expect-error — plain JS asset deployed verbatim into governed repositories.
+import { parseDestination } from '../../assets/control-tower/core.js'
 import { activeAgentIds, effectiveBinding, pipelineNote, revokedSkillIds } from '../../policy.js'
 
 /**
@@ -129,12 +131,18 @@ export function toolsFor(agent: AgentConfig, mcpNames: ReadonlyMap<string, strin
   return tools
 }
 
-const domainOf = (pattern: string): string | null => {
-  try {
-    return new URL(pattern.replace(/\*+$/, '')).hostname || null
-  } catch {
-    return null
-  }
+/**
+ * Claude Code's own rule is host-wide: `WebFetch(domain:host)` names one host, and `domain:*.example.com` names its
+ * subdomains but not the bare domain (checked live on 2.1.316, 22 November 2026: allowed www.example.com, refused
+ * example.com and another site). Narrower destinations (a path, a port, one scheme) are enforced by the Tower hook,
+ * which sees every fetch. Only a catch-all host needs the plain tool rule, because `dontAsk` would otherwise refuse
+ * the fetch before the hook could allow it.
+ */
+export function claudeFetchRule(pattern: string): { rule: string; hookOnly: boolean } | null {
+  const destination = parseDestination(pattern)
+  if (!destination) return null
+  if (destination.host === '*') return { rule: 'WebFetch', hookOnly: true }
+  return { rule: `WebFetch(domain:${destination.host.replace(/^\[|\]$/g, '')})`, hookOnly: false }
 }
 
 const unique = (items: string[]) => [...new Set(items)]
@@ -153,9 +161,17 @@ function compileSettings(binding: Binding, agents: AgentConfig[], defaultAgent: 
     if (authority.webfetch.default === 'allow') allow.push('WebFetch', 'WebSearch')
     else {
       for (const pattern of authority.webfetch.allow) {
-        const host = domainOf(pattern)
-        if (host) allow.push(`WebFetch(domain:${host})`)
-        else warnings.push(`${agent.id}: the fetch pattern "${pattern}" has no host, so it was not allowed.`)
+        const fetch = claudeFetchRule(pattern)
+        if (!fetch) {
+          warnings.push(`${agent.id}: the fetch pattern "${pattern}" is not a readable destination, so it was not allowed.`)
+        } else {
+          allow.push(fetch.rule)
+          if (fetch.hookOnly) {
+            warnings.push(
+              `${agent.id}: "${pattern}" allows any host. Claude Code is given the plain WebFetch rule and the Tower hook alone limits it.`,
+            )
+          }
+        }
       }
     }
     if (authority.delegation.enabled) allow.push('Agent')
