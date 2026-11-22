@@ -427,8 +427,10 @@ export const api = {
     call<ProviderModel[]>(
       `/api/models?repositoryPath=${encodeURIComponent(repositoryPath)}&runtime=${encodeURIComponent(runtime)}`,
     ),
-  mcp: (repositoryPath: string) =>
-    call<McpServerInfo[]>(`/api/mcp?repositoryPath=${encodeURIComponent(repositoryPath)}`),
+  mcp: (repositoryPath: string, refresh = false) =>
+    call<McpServerInfo[]>(
+      `/api/mcp?repositoryPath=${encodeURIComponent(repositoryPath)}${refresh ? '&refresh=1' : ''}`,
+    ),
 
   createBinding: (repository: Repository, runtime: RuntimeId = 'opencode') =>
     call<Binding>('/api/bindings', {

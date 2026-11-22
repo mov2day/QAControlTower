@@ -117,6 +117,9 @@ export interface McpToolInfo {
   readOnly: boolean | null
 }
 
+/** Where a runtime found an MCP server. `tower` is the Tower's own Codex home; the rest are the person's. */
+export type McpSource = 'user' | 'project' | 'local' | 'plugin' | 'managed' | 'tower' | 'runtime'
+
 export interface McpServerInfo {
   name: string
   readerId: string
@@ -124,6 +127,13 @@ export interface McpServerInfo {
   enabled: boolean
   tools: McpToolInfo[]
   error: string | null
+  /** Where the server was found; absent from older results. */
+  source?: McpSource
+  /** When the runtime was last asked, as an ISO time. */
+  refreshedAt?: string
+  /** False when the server is listed for information only and cannot reach a Tower run (see `note`). */
+  grantable?: boolean
+  note?: string
 }
 
 export interface McpGrantedTool {

@@ -81,7 +81,10 @@ describe.skipIf(skip !== null)(`Codex introspection, live${skip ? ` (skipped: ${
       await mkdir(join(box.repo, '.codex'), { recursive: true })
       await writeFile(join(box.repo, '.codex', 'config.toml'), 'model = "gpt-5.4"\n')
       expect((await trusted.launchContext(box.repo, 'manual')).trust).toBe('trusted')
-      const untrusted = createCodexAdapter({ codexHome: box.untrustedHome }).introspection
+      const untrusted = createCodexAdapter({
+        codexHome: box.untrustedHome,
+        userCodexHome: join(box.repo, 'no-user-codex-home'),
+      }).introspection
       expect(await untrusted.launchContext(box.repo, 'manual')).toMatchObject({
         trust: 'untrusted',
         configHome: box.untrustedHome,

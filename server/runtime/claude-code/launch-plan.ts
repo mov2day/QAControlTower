@@ -36,6 +36,8 @@ export interface LaunchInput {
   commandRunner: true | { unavailable: string }
   /** The Node binary that runs the Tower's scripts. */
   node?: string
+  /** The person's own MCP servers by name; only those the binding grants are passed to `claude`. */
+  mcpServers?: Record<string, unknown>
 }
 
 export interface LaunchPlan {
@@ -152,17 +154,26 @@ export function launchPlan(input: LaunchInput): LaunchPlan | { refused: string }
   }
 
   const { env, dropped } = childEnvironment(input.baseEnv, { set: { DISABLE_AUTOUPDATER: '1' } })
+  // Only servers the repository was granted reach the run; --strict-mcp-config hides every other.
+  const granted = Object.fromEntries(
+    (binding.mcpAccess ?? [])
+      .filter((entry) => entry.server !== TOWER_SERVER && input.mcpServers?.[entry.server])
+      .map((entry) => [entry.server, input.mcpServers![entry.server]]),
+  )
   const mcpConfig = {
-    mcpServers: executes
-      ? {
-          [TOWER_SERVER]: {
-            type: 'stdio',
-            command: node,
-            args: [MCP_SCRIPT, input.socketPath],
-            env: env.PATH ? { PATH: env.PATH } : {},
-          },
-        }
-      : {},
+    mcpServers: {
+      ...granted,
+      ...(executes
+        ? {
+            [TOWER_SERVER]: {
+              type: 'stdio',
+              command: node,
+              args: [MCP_SCRIPT, input.socketPath],
+              env: env.PATH ? { PATH: env.PATH } : {},
+            },
+          }
+        : {}),
+    },
   }
 
   const args = [

@@ -122,9 +122,17 @@ export const CAPABILITIES: CapabilityEntry[] = [
     'The Tower started the session and reads its transcript.',
     'server/runtime/opencode.ts',
   ),
-  entry('opencode', 'tower', 'G10', 'verified', 'Quarantined web reader.', 'pnpm verify:web', {
-    versions: OPENCODE_VERIFIED,
-  }),
+  entry(
+    'opencode',
+    'tower',
+    'G10',
+    'verified',
+    'Quarantined web reader. Network rules match the parsed host, scheme, port and path, not the URL text. A redirect OpenCode follows inside its own fetch is not re-checked by the plugin.',
+    'pnpm verify:web',
+    {
+      versions: OPENCODE_VERIFIED,
+    },
+  ),
   entry(
     'opencode',
     'tower',
@@ -292,7 +300,7 @@ export const CAPABILITIES: CapabilityEntry[] = [
     'manual',
     'G10',
     'configured',
-    'The hook keeps WebFetch and WebSearch to the quarantined web-reader and warns the session when fetched content looks like instructions. Claude Code does not let a hook rewrite what a built-in tool returned, so the content is not sanitised as in OpenCode.',
+    'The hook keeps WebFetch and WebSearch to the quarantined web-reader and warns the session when fetched content looks like instructions. Claude Code does not let a hook rewrite what a built-in tool returned, so the content is not sanitised as in OpenCode. The hook matches the parsed URL; the compiled `WebFetch(domain:...)` rules, including `*.domain`, were checked live on 2.1.316 (a wildcard allowed subdomains and refused the bare domain).',
     'server/runtime/claude-code/manual-hook.test.ts',
   ),
   entry(
@@ -439,7 +447,8 @@ export const CAPABILITIES: CapabilityEntry[] = [
     'manual',
     'G10',
     'not-available',
-    'Web search and the network are off; there is no quarantined reader in a Codex session.',
+    'Web search and the network are off; there is no quarantined reader in a Codex session. Codex can limit a sandboxed command to named hosts (experimental network_proxy feature, checked 22 November 2026 on 0.165.0, macOS), which the Tower does not use yet.',
+    'scripts/spikes/codex-network-allowlist.mjs',
   ),
 ]
 

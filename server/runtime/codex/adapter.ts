@@ -1,11 +1,11 @@
 import { resolve } from 'node:path'
-import type { Binding, McpServerInfo } from '../../../src/types.js'
-import { mcpReaderId } from '../../mcp.js'
+import type { Binding } from '../../../src/types.js'
 import { describeLaunch, whichBinary } from '../launch.js'
 import type { RuntimeAdapter, RuntimeDriver, RuntimeIntrospection, RuntimeModel } from '../types.js'
 import { createCodexDriver } from './driver.js'
 import { towerCodexHome } from './driver-home.js'
-import { CodexMaterializer, mcpServersOf } from './materializer.js'
+import { discoverCodexMcp, userCodexHome } from './mcp-discovery.js'
+import { CodexMaterializer } from './materializer.js'
 import { queryCodex, readCodexConfig, type CodexQueryOptions } from './readback.js'
 import type { TomlTable } from './toml.js'
 import { codexVersion } from './version.js'
@@ -13,6 +13,8 @@ import { codexVersion } from './version.js'
 export interface CodexAdapterOptions {
   /** Codex's configuration folder; defaults to the Tower's own home. */
   codexHome?: string
+  /** The person's own Codex folder, read only to list servers; defaults to `CODEX_HOME` or `~/.codex`. */
+  userCodexHome?: string
   command?: string
   driver?: RuntimeDriver
   /** The binding a repository is governed by; the driver takes each stage's instructions from it. */
@@ -66,18 +68,20 @@ export function createCodexIntrospection(options: CodexAdapterOptions = {}): Run
       }
       return models
     },
-    /** Servers from Codex's effective configuration; their tools are not started or listed here. */
+    /**
+     * Servers from Codex's effective configuration for the Tower, plus the person's own, listed for information.
+     * Local servers are started briefly to list their tools.
+     */
     mcpServers: async (repositoryPath) => {
-      const response = await readCodexConfig(repositoryPath, query)
-      const servers = ((response.config as TomlTable).mcp_servers ?? {}) as Record<string, TomlTable>
-      return mcpServersOf(response).map((name): McpServerInfo => ({
-        name,
-        readerId: mcpReaderId(name),
-        type: servers[name]?.url ? 'remote' : 'local',
-        enabled: servers[name]?.enabled !== false,
-        tools: [],
-        error: null,
-      }))
+      // Codex refuses a home that does not exist yet (the Tower's, before its first sign-in). The person's own
+      // servers can still be listed then, so a failed read is not a failed discovery.
+      const response = await readCodexConfig(repositoryPath, query).catch(() => null)
+      return discoverCodexMcp({
+        repositoryPath,
+        effective: (((response?.config ?? {}) as TomlTable).mcp_servers ?? {}) as Record<string, TomlTable>,
+        towerHome: codexHomeOf(options),
+        userHome: options.userCodexHome ?? userCodexHome(),
+      })
     },
     /** Tower-driven runs do not depend on trust; a manual session does, so it is read back. */
     launchContext: async (repositoryPath, path) => {

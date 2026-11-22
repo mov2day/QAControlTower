@@ -295,7 +295,10 @@ describe('Claude Code adapter in the registry', () => {
     release: async () => undefined,
     stopAll: async () => undefined,
   } as unknown as InstancePool
-  const runtimes = createRuntimes([createOpenCodeAdapter(pool), createClaudeCodeAdapter()])
+  const runtimes = createRuntimes([
+    createOpenCodeAdapter(pool),
+    createClaudeCodeAdapter({ mcpLocations: { home: '/nonexistent-home', managedDir: null } }),
+  ])
 
   it('is chosen by the binding, and OpenCode stays the default', () => {
     expect(runtimes.forBinding({ runtime: 'claude-code' }).id).toBe('claude-code')

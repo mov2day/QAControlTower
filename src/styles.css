@@ -4791,3 +4791,22 @@ h3 > .change-count {
   margin-left: 8px;
   vertical-align: 1px;
 }
+
+.mcp-server {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-top: 10px;
+}
+
+.mcp-server[data-granted='true'] {
+  border-color: var(--accent);
+}
+
+.mcp-server-head > button {
+  margin-left: auto;
+}
+
+.chip.muted {
+  opacity: 0.8;
+}

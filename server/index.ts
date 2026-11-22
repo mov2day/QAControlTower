@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import {
   DEFAULT_RUNTIME,
   RUNTIME_IDS,
@@ -26,6 +26,7 @@ import {
   type TriggerOutcome,
 } from '../src/types.js'
 import { appendAudit, verifyAuditChain } from './audit.js'
+import { createMcpCache } from './mcp-cache.js'
 import { runtimePublishAudit } from './runtime/audit.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE, migrateBinding } from './catalog.js'
 import { COMPILER_VERSION, policyFileStatus } from './policy.js'
@@ -250,6 +251,7 @@ const kit =
         roots: csvPaths(process.env.CT_EVIDENCE_ROOTS),
       }
     : null
+const mcpCache = createMcpCache()
 const runtimes = createRuntimes([
   createOpenCodeAdapter(pool),
   createClaudeCodeAdapter({
@@ -1095,7 +1097,29 @@ const server = createServer(async (req, res) => {
     if (route('GET', /^\/api\/mcp$/, url, method)) {
       const repositoryPath = url.searchParams.get('repositoryPath')
       if (!repositoryPath) return send(res, 400, { error: 'repositoryPath is required.' })
-      return send(res, 200, await runtimes.forId(DEFAULT_RUNTIME).introspection.mcpServers(repositoryPath))
+      // The repository's own runtime decides where its MCP servers are configured.
+      const target = resolve(repositoryPath)
+      const runtime =
+        (url.searchParams.get('runtime') as RuntimeId | null) ??
+        store.read(
+          (state) =>
+            state.bindings.find(
+              (binding) => binding.status !== 'revoked' && resolve(binding.repositoryPath) === target,
+            )?.runtime,
+        ) ??
+        DEFAULT_RUNTIME
+      if (!(RUNTIME_IDS as readonly string[]).includes(runtime)) {
+        return send(res, 400, { error: `Unsupported runtime "${runtime}".` })
+      }
+      return send(
+        res,
+        200,
+        await mcpCache.get(
+          `${runtime}\u0000${target}`,
+          () => runtimes.forId(runtime).introspection.mcpServers(repositoryPath),
+          { refresh: url.searchParams.get('refresh') === '1' },
+        ),
+      )
     }
 
     if (route('GET', /^\/api\/models$/, url, method)) {
