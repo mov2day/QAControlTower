@@ -52,14 +52,26 @@ export function permissionProfileToml(id: string, sandbox: StageSandbox): string
  * The whole `config.toml` of a Tower-owned Codex home. `multi_agent = false` is written for the record; P2
  * showed it does not remove the sub-agent tools on gpt-6 models, so nothing relies on it.
  */
-export function codexConfigToml(profiles: { id: string; sandbox: StageSandbox }[]): string {
+export function codexConfigToml(
+  profiles: { id: string; sandbox: StageSandbox }[],
+  plugins: { id: string; marketplace: string; source: string }[] = [],
+): string {
   return [
     '# Written by QA Control Tower. Do not edit: it is rewritten before the app-server starts.',
     'default_permissions = ":read-only"',
+    'web_search = "disabled"',
     '',
     '[features]',
     'multi_agent = false',
     '',
     ...profiles.map(({ id, sandbox }) => permissionProfileToml(id, sandbox)),
+    // Plugins the repository allowed, installed into this home by `installTowerPlugins`.
+    ...[...new Map(plugins.filter((plugin) => plugin.source).map((plugin) => [plugin.marketplace, plugin])).values()].flatMap((plugin) => [
+      `[marketplaces.${JSON.stringify(plugin.marketplace)}]`,
+      'source_type = "local"',
+      `source = ${tomlString(plugin.source)}`,
+      '',
+    ]),
+    ...plugins.flatMap((plugin) => [`[plugins.${tomlString(plugin.id)}]`, 'enabled = true', '']),
   ].join('\n')
 }

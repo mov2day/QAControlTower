@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import type { Binding } from '../../../src/types.js'
 import { childEnvironment } from '../env.js'
 import { compileClaudeCode, type ClaudeAgent } from './compile.js'
+import { isAccountConnectorServer } from './connectors.js'
 import { modelProblem } from './models.js'
 import { RUN_COMMAND_TOOL, TOWER_SERVER } from './tools.js'
 
@@ -10,7 +11,8 @@ import { RUN_COMMAND_TOOL, TOWER_SERVER } from './tools.js'
  * permission rules come from `compileClaudeCode`, the function that writes `.claude/**`, so a manual session
  * and a Tower run start from the same configuration; this only narrows it (the session sees the stage agent
  * and its delegates; the Executer swaps Bash for the Tower's `run_command`). No setting source is loaded, so
- * the person's own settings, plugins, hooks and alias remaps stay out; the login itself is read by `claude`
+ * the person's own settings, plugins, hooks and alias remaps stay out, except the plugins the binding allows,
+ * which are passed one by one with `--plugin-dir`; the login itself is read by `claude`
  * from the person's keychain and config folder, and no credential variable is ever passed.
  */
 
@@ -38,6 +40,8 @@ export interface LaunchInput {
   node?: string
   /** The person's own MCP servers by name; only those the binding grants are passed to `claude`. */
   mcpServers?: Record<string, unknown>
+  /** Folders of the plugins the binding allows; each is loaded whole with `--plugin-dir`. */
+  pluginDirs?: string[]
 }
 
 export interface LaunchPlan {
@@ -176,6 +180,9 @@ export function launchPlan(input: LaunchInput): LaunchPlan | { refused: string }
     },
   }
 
+  const usesConnector = (binding.mcpAccess ?? []).some(
+    (entry) => entry.tools.length > 0 && isAccountConnectorServer(entry.server),
+  )
   const args = [
     '-p',
     '--output-format',
@@ -197,9 +204,13 @@ export function launchPlan(input: LaunchInput): LaunchPlan | { refused: string }
     'dontAsk',
     '--tools',
     [...builtIn].sort().join(','),
-    '--strict-mcp-config',
+    // The strict filter hides every server not named here, account connectors included. It is dropped only when the
+    // binding grants an account connector (checked 22 November 2026: with it off and no setting source, Claude
+    // Code offers the connector's tools); what may run is still the granted tool list and the Tower hook.
+    ...(usesConnector ? [] : ['--strict-mcp-config']),
     '--mcp-config',
     JSON.stringify(mcpConfig),
+    ...(input.pluginDirs ?? []).flatMap((dir) => ['--plugin-dir', dir]),
   ]
   return { args, env, dropped, model, executes, settings, agents, mcpConfig }
 }

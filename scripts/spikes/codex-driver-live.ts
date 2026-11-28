@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Binding } from '../../src/types.js'
 import { FLOOR, type PluginAgentRules, type PluginPolicy } from '../../server/policy.js'
 import { spawnAppServer } from '../../server/runtime/codex/app-server.js'
 import { codexSignIn, towerCodexHome } from '../../server/runtime/codex/driver-home.js'
@@ -63,11 +64,13 @@ const policy = {
   },
 } as unknown as PluginPolicy
 
+const governedBinding = { id: 'live', repositoryPath: repo, runtime: 'codex', status: 'published' } as unknown as Binding
 const version =
   spawnSync('codex', ['--version'], { encoding: 'utf8' }).stdout.trim().split(' ').at(-1) ?? null
 const wire: string[] = []
 const driver = createCodexDriver({
   policyFor: async () => policy,
+  binding: () => governedBinding,
   codexHome: home,
   model,
   version,

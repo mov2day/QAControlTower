@@ -166,6 +166,17 @@ an API key) and what it enforces. A repository's **Runtime** tab shows the same 
 readiness with the command to fix each lamp, guarantees G1 to G11 for Tower-driven runs and
 for sessions you start, with their evidence, and for Codex whether the project is trusted.
 
+For a test-development workflow, choose the runtime, apply the test-stack template, review each
+stage's agents and grants, then publish. The built-in Implementer starts with writes under
+`tests/**`. The Playwright template replaces that with the selected test folder and gives the
+Executer the selected command. Grant any additional fixture or configuration paths explicitly.
+Existing repository policies keep their saved grants when the Tower is upgraded.
+
+Start the run from the Tower for enforced stage order and review gates. In a trusted manual
+Codex session the generated profile shares writable folders across active agents. It grants
+concrete directory subtrees and reports edit patterns that need Tower-driven per-file approval.
+A manual session cannot enforce a separate write boundary for each stage.
+
 ### Claude Code sessions you start yourself
 
 ```bash

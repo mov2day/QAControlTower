@@ -28,6 +28,7 @@ export const CRAFT_SKILLS: Record<string, string[]> = {
   'qa-failure-triage': ['implementer', 'executer', 'verifier', 'reviewer'],
   'qa-test-review': ['verifier', 'reviewer'],
   'qa-non-functional': ['planner', 'implementer', 'reviewer'],
+  'env-setup': ['setup'],
 }
 
 export const BUILTIN_SKILL_IDS: string[] = [

@@ -4,7 +4,9 @@ import type {
   DeploymentResult,
   LaunchContext,
   LaunchPath,
+  ConnectorInfo,
   McpServerInfo,
+  PluginInfo,
   RuntimeId,
   SkillRef,
   Usage,
@@ -114,6 +116,10 @@ export interface RuntimeModel {
 export interface RuntimeIntrospection {
   models(repositoryPath: string): Promise<RuntimeModel[]>
   mcpServers(repositoryPath: string): Promise<McpServerInfo[]>
+  /** Plugins the runtime has installed for the person, with the runtime's own enabled state. Optional: not every runtime has plugins. */
+  plugins?(repositoryPath: string): Promise<PluginInfo[]>
+  /** Connectors and apps the person's account has with the runtime. Optional. */
+  connectors?(repositoryPath: string): Promise<ConnectorInfo[]>
   /** How the runtime would be started for this repository on this path, now. */
   launchContext(repositoryPath: string, path: LaunchPath): Promise<LaunchContext>
 }

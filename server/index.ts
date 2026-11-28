@@ -13,6 +13,7 @@ import {
   type Webhook,
   type Binding,
   type McpAccess,
+  type PluginAccess,
   type ReviewPolicy,
   type GuaranteeId,
   type RuntimeId,
@@ -24,9 +25,14 @@ import {
   type RunTrigger,
   type ScopeIntent,
   type TriggerOutcome,
+  type DiscoveryResult,
 } from '../src/types.js'
 import { appendAudit, verifyAuditChain } from './audit.js'
+import { sha256 } from './hash.js'
+import { copySharedConfig, coverageFor, sharedHash } from './runtime-sync.js'
+import { createSerializer } from './serial.js'
 import { createMcpCache } from './mcp-cache.js'
+import { connectorServerName, discoverClaudeConnectors, listClaudeConnectorTools } from './runtime/claude-code/connectors.js'
 import { runtimePublishAudit } from './runtime/audit.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE, migrateBinding } from './catalog.js'
 import { COMPILER_VERSION, policyFileStatus } from './policy.js'
@@ -58,6 +64,7 @@ import {
   EMPTY_ORG_POLICY,
   configHash,
   configSnapshot,
+  publishedBinding,
   narrowForDeploy,
   orgPolicyHash,
   restorePublishedConfig,
@@ -87,7 +94,7 @@ import { availableExecutors } from './runtime/executor.js'
 import { createRuntimes, runtimeOf } from './runtime/registry.js'
 import { applyRuntimeChecks, DESCRIBED_RUNTIMES, runtimeView } from './runtime/runtime-checks.js'
 import { TESTED_VERSIONS, versionCheck } from './runtime/versions.js'
-import { Orchestrator, type ControlOptions } from './orchestrator.js'
+import { Orchestrator, resolveRunScope, type ControlOptions } from './orchestrator.js'
 import { runSummary } from './run-logic.js'
 import { createStaticUi } from './static-ui.js'
 import { summarizeTestHistory } from './test-history.js'
@@ -112,10 +119,12 @@ import {
   NotFound,
   bindingPatch,
   createBindingBody,
+  replicateBody,
   createTokenBody,
   emergencyDenyBody,
   orgPolicyBody,
   applyTemplateBody,
+  connectorToolsBody,
   importSkillBody,
   probeBody,
   webhookBody,
@@ -251,16 +260,32 @@ const kit =
         roots: csvPaths(process.env.CT_EVIDENCE_ROOTS),
       }
     : null
+/** Looks something up and says what happened: found, none, failed (with why), or not offered by this runtime. */
+async function discover<T>(
+  lookup: ((repositoryPath: string) => Promise<T[]>) | undefined,
+  repositoryPath: string,
+): Promise<DiscoveryResult<T>> {
+  const checkedAt = new Date().toISOString()
+  if (!lookup) return { status: 'unsupported', items: [], checkedAt }
+  try {
+    const items = await lookup(repositoryPath)
+    return { status: items.length > 0 ? 'found' : 'none', items, checkedAt }
+  } catch (error) {
+    return { status: 'failed', items: [], error: error instanceof Error ? error.message : String(error), checkedAt }
+  }
+}
+const publishedOrNull = (binding: Binding | null) =>
+  binding ? structuredClone(publishedBinding(binding)) : null
 const mcpCache = createMcpCache()
 const runtimes = createRuntimes([
   createOpenCodeAdapter(pool),
   createClaudeCodeAdapter({
     driver: {
-      binding: (path) => store.read((state) => structuredClone(claudeBindingFor(state.bindings, path))),
+      binding: (path) => store.read((state) => publishedOrNull(claudeBindingFor(state.bindings, path))),
     },
   }),
   createCodexAdapter({
-    binding: (path) => store.read((state) => structuredClone(codexBindingFor(state.bindings, path))),
+    binding: (path) => store.read((state) => publishedOrNull(codexBindingFor(state.bindings, path))),
   }),
 ])
 const orchestrator = new Orchestrator(store, runtimes, inspector, inspector?.memory ?? null)
@@ -359,6 +384,44 @@ const route = (method: string, pattern: RegExp, url: URL, reqMethod: string) =>
 /** MCP names become permission keys and agent ids, so only plain identifiers are accepted. */
 const MCP_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/
 
+const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,199}$/
+const PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/
+
+function parsePluginAccess(value: unknown): PluginAccess[] {
+  if (!Array.isArray(value)) throw new Error('pluginAccess must be an array.')
+  const names = (raw: unknown) => {
+    if (!Array.isArray(raw)) throw new Error('pluginAccess needs skills and agents.')
+    return raw.map((name) => {
+      if (typeof name !== 'string' || !PLUGIN_NAME.test(name)) throw new Error('Invalid plugin skill or agent name.')
+      return name
+    })
+  }
+  return value.map((raw) => {
+    const entry = raw as Partial<PluginAccess>
+    if (typeof entry.id !== 'string' || !PLUGIN_ID.test(entry.id)) throw new Error('Invalid plugin id.')
+    const granted = Array.isArray(entry.grantedTools)
+      ? entry.grantedTools.map((item) => {
+          if (typeof item?.server !== 'string' || !MCP_NAME.test(item.server) || !Array.isArray(item.tools))
+            throw new Error('Invalid plugin grantedTools.')
+          return { server: item.server, tools: item.tools.map(String) }
+        })
+      : []
+    return {
+      id: entry.id,
+      skills: names(entry.skills),
+      agents: names(entry.agents),
+      ...(granted.length > 0 ? { grantedTools: granted } : {}),
+      ...(Array.isArray(entry.stages)
+        ? { stages: entry.stages.filter((stage): stage is Stage => STAGES.includes(stage as Stage)) }
+        : {}),
+      ...(typeof entry.version === 'string' ? { version: entry.version.slice(0, 100) } : {}),
+      ...(typeof entry.contentHash === 'string' && /^[0-9a-f]{16}$/.test(entry.contentHash)
+        ? { contentHash: entry.contentHash }
+        : {}),
+    }
+  })
+}
+
 function parseMcpAccess(value: unknown): McpAccess[] {
   if (!Array.isArray(value)) throw new Error('mcpAccess must be an array.')
   return value.map((raw) => {
@@ -393,16 +456,34 @@ function parseReviewPolicy(value: unknown): ReviewPolicy {
   }
 }
 
-async function publishBinding(bindingId: string, actor: string): Promise<Binding> {
+/** Publishes run one at a time per binding, so two of them can never derive the same policy version. */
+const serializePublish = createSerializer()
+
+/**
+ * 'draft' publishes the saved configuration. 'enforced' redeploys the last published configuration with today's
+ * revocations and organisation policy, leaving unpublished edits (and their approvals) exactly as they are.
+ */
+type PublishMode = 'draft' | 'enforced'
+
+function publishBinding(bindingId: string, actor: string, mode: PublishMode = 'draft'): Promise<Binding> {
+  return serializePublish(bindingId, () => publishBindingNow(bindingId, actor, mode))
+}
+
+async function publishBindingNow(bindingId: string, actor: string, mode: PublishMode): Promise<Binding> {
   const binding = findBinding(bindingId)
   if (binding.status === 'revoked') throw new Error('A revoked binding cannot be published.')
-  if (binding.governance?.requireInstructionApproval) {
+  // What is deployed, taken once and before any await, so edits made while deploying cannot slip in or be marked published.
+  const enforcing = mode === 'enforced' && Boolean(binding.lastDeployment?.config)
+  const source: Binding = structuredClone(enforcing ? publishedBinding(binding) : binding)
+  const expectedVersion = binding.policyVersion
+  if (!enforcing && binding.governance?.requireInstructionApproval) {
     const pending = unapprovedInstructions(binding)
     if (pending.length > 0) {
       throw new Error(`Instruction changes need approval before publishing: ${pending.join(', ')}.`)
     }
   }
-  const next: Binding = { ...binding, policyVersion: binding.policyVersion + 1 }
+  const sentInstructions = source.agents.map((agent) => ({ agentId: agent.id, hash: sha256(agent.prompt) }))
+  const next: Binding = { ...source, policyVersion: expectedVersion + 1 }
   const skills = await discoverSkills(binding.repositoryPath)
   const org = settings().orgPolicy ?? null
   const deployment = await runtimes.forBinding(binding).materializer.deploy({
@@ -420,11 +501,14 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
   const executors = (await availableExecutors()).map((executor) => executor.id)
   deployment.verification = applyRuntimeChecks(deployment.verification, { binding: next, launch, executors })
   deployment.orgPolicyHash = orgPolicyHash(org)
-  deployment.configHash = configHash(binding)
-  deployment.config = structuredClone(configSnapshot(binding))
+  deployment.configHash = configHash(source)
+  deployment.config = structuredClone(configSnapshot(source))
   const saved = await store.update((state) => {
     const target = state.bindings.find((entry) => entry.id === binding.id)
     if (!target) throw new NotFound('Binding not found.')
+    if (target.policyVersion !== expectedVersion) {
+      throw new ControlError('The policy version changed while this was publishing. Try again.', 409, 'conflict')
+    }
     const runtimeEvents = runtimePublishAudit(
       target,
       deployment.verification.launch,
@@ -437,7 +521,7 @@ async function publishBinding(bindingId: string, actor: string): Promise<Binding
     target.publishedAt = new Date().toISOString()
     target.updatedAt = target.publishedAt
     target.lastDeployment = deployment
-    markPublished(target, next.policyVersion)
+    markPublished(target, next.policyVersion, sentInstructions)
     appendAudit(state, {
       actor,
       kind: 'deploy',
@@ -591,7 +675,7 @@ async function startGovernedRun(
     if (check.action === 'refuse')
       throw refuse(check.message ?? 'This runtime version is not one the Tower was tested with.')
   }
-  return orchestrator.startRun(binding, task, actor, scope)
+  return orchestrator.startRun(publishedBinding(binding), task, actor, scope)
 }
 
 interface RunRequest {
@@ -607,7 +691,14 @@ type RunRequestOutcome = { run: Run } | { queued: QueuedRun }
 
 /** Starts a run, or with `queueIfBusy` lets it wait its turn while the repository has one in progress. */
 async function requestRun(request: RunRequest, queueIfBusy: boolean): Promise<RunRequestOutcome> {
-  findBinding(request.bindingId)
+  // Refuse now, not after waiting in the queue, a request whose own ceiling leaves it nothing it may run.
+  // An unpublished repository is refused for that reason first, by the checks every run must pass.
+  const target = findBinding(request.bindingId)
+  const blocked =
+    target.status === 'published'
+      ? resolveRunScope(publishedBinding(target), request.task, request.scope).blocked
+      : undefined
+  if (blocked) throw new ControlError(blocked, 409, 'scope_blocked')
   const waiting = store.read(
     (state) =>
       (state.settings.runQueue ?? []).filter((entry) => entry.bindingId === request.bindingId).length,
@@ -1055,6 +1146,21 @@ const server = createServer(async (req, res) => {
     }
 
     // Copies a discovered skill into the catalog as an editable one (also how a built-in is forked).
+    if (route('POST', /^\/api\/mcp\/connector-tools$/, url, method)) {
+      const body = parseBody(connectorToolsBody, await readBody(req))
+      if (!knownRepository(body.repositoryPath)) return send(res, 400, { error: 'Unknown repository.' })
+      // The label is the connector's own name, found from what Claude Code reports, never from the request.
+      const connector = (await discoverClaudeConnectors(body.repositoryPath)).find(
+        (item) => item.source === 'account' && connectorServerName(item.id) === body.server,
+      )
+      if (!connector) return send(res, 404, { error: 'No such connector on your account.' })
+      try {
+        return send(res, 200, await listClaudeConnectorTools(body.repositoryPath, body.server, connector.name))
+      } catch (error) {
+        return send(res, 502, { error: error instanceof Error ? error.message : 'Listing failed.' })
+      }
+    }
+
     if (route('POST', /^\/api\/skills\/import$/, url, method)) {
       const body = parseBody(importSkillBody, await readBody(req))
       const repositoryPath = body.repositoryPath ?? null
@@ -1120,6 +1226,28 @@ const server = createServer(async (req, res) => {
           { refresh: url.searchParams.get('refresh') === '1' },
         ),
       )
+    }
+
+    if (route('GET', /^\/api\/plugins$/, url, method)) {
+      const repositoryPath = url.searchParams.get('repositoryPath')
+      if (!repositoryPath) return send(res, 400, { error: 'repositoryPath is required.' })
+      const wanted = url.searchParams.get('runtime') ?? DEFAULT_RUNTIME
+      if (!(RUNTIME_IDS as readonly string[]).includes(wanted)) {
+        return send(res, 400, { error: `Unsupported runtime "${wanted}".` })
+      }
+      const introspection = runtimes.forId(wanted as RuntimeId).introspection
+      return send(res, 200, await discover(introspection.plugins, repositoryPath))
+    }
+
+    if (route('GET', /^\/api\/connectors$/, url, method)) {
+      const repositoryPath = url.searchParams.get('repositoryPath')
+      if (!repositoryPath) return send(res, 400, { error: 'repositoryPath is required.' })
+      const wanted = url.searchParams.get('runtime') ?? DEFAULT_RUNTIME
+      if (!(RUNTIME_IDS as readonly string[]).includes(wanted)) {
+        return send(res, 400, { error: `Unsupported runtime "${wanted}".` })
+      }
+      const introspection = runtimes.forId(wanted as RuntimeId).introspection
+      return send(res, 200, await discover(introspection.connectors, repositoryPath))
     }
 
     if (route('GET', /^\/api\/models$/, url, method)) {
@@ -1298,12 +1426,17 @@ const server = createServer(async (req, res) => {
           binding.requiredGuarantees = [...new Set(payload.requiredGuarantees as GuaranteeId[])]
         }
         if (payload.baseline) binding.baseline = payload.baseline as Binding['baseline']
+        if (payload.commandOutputFolders) {
+          const folders = [...new Set(payload.commandOutputFolders as string[])]
+          binding.commandOutputFolders = folders.length > 0 ? folders : undefined
+        }
         if (payload.governance) binding.governance = payload.governance as Binding['governance']
         if (payload.offline) binding.offline = payload.offline as Binding['offline']
         if (payload.pipeline) binding.pipeline = payload.pipeline as Binding['pipeline']
         if (payload.budgets) binding.budgets = payload.budgets as Binding['budgets']
         if (raw.reviewPolicy) binding.reviewPolicy = parseReviewPolicy(raw.reviewPolicy)
         if (raw.mcpAccess) binding.mcpAccess = parseMcpAccess(raw.mcpAccess)
+        if (raw.pluginAccess) binding.pluginAccess = parsePluginAccess(raw.pluginAccess)
         if ('defaultModel' in raw) binding.defaultModel = payload.defaultModel as string | null
         binding.updatedAt = new Date().toISOString()
         return binding
@@ -1644,8 +1777,37 @@ const server = createServer(async (req, res) => {
         })
       })
       // A revocation only protects anything once the repository enforces it.
-      if (binding.status === 'published') return send(res, 200, await publishBinding(id, actor))
-      return send(res, 200, findBinding(id))
+      if (binding.status !== 'published') return send(res, 200, findBinding(id))
+      // Redeploy what is already published, minus this skill. Unpublished edits stay unpublished.
+      try {
+        const saved = await publishBinding(id, actor, 'enforced')
+        if (saved.lastDeployment && !saved.lastDeployment.verification.ok) {
+          return send(res, 502, {
+            error: `Skill ${skillId} was revoked and redeployed, but verification reported problems: ${saved.lastDeployment.verification.problems.join(' | ')}`,
+          })
+        }
+        return send(res, 200, saved)
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error)
+        await store.update((state) => {
+          const target = state.bindings.find((entry) => entry.id === id)
+          if (!target) return
+          appendAudit(state, {
+            actor,
+            kind: 'system',
+            title: `Revocation of ${skillId} is recorded but not enforced`,
+            detail,
+            bindingId: target.id,
+            runId: null,
+            stage: null,
+            policyVersion: target.policyVersion,
+            ruleId: 'SKILL-REVOKED',
+          })
+        })
+        return send(res, 502, {
+          error: `Skill ${skillId} is recorded as revoked, but the repository could not be updated, so it is not enforced yet: ${detail}`,
+        })
+      }
     }
 
     const skillRestore = route('POST', /^\/api\/bindings\/([^/]+)\/skills\/([^/]+)\/restore$/, url, method)
@@ -1724,7 +1886,7 @@ const server = createServer(async (req, res) => {
       const wanted = bindingIds ? stale.filter((entry) => bindingIds.includes(entry.bindingId)) : stale
       const outcomes = await rollout(
         wanted.map((entry) => ({ id: entry.bindingId, repositoryName: entry.repositoryName })),
-        (bindingId) => publishBinding(bindingId, actor),
+        (bindingId) => publishBinding(bindingId, actor, 'enforced'),
       )
       return send(res, 200, outcomes)
     }
@@ -1830,6 +1992,7 @@ const server = createServer(async (req, res) => {
         target.reviewPolicy = result.reviewPolicy
         target.governance = result.governance
         target.offline = result.offline
+        target.commandOutputFolders = result.commandOutputFolders
         target.updatedAt = new Date().toISOString()
         syncInstructionVersions(target, who)
         appendAudit(state, {
@@ -2004,6 +2167,76 @@ const server = createServer(async (req, res) => {
         queue === true,
       )
       return 'run' in outcome ? send(res, 201, outcome.run) : send(res, 202, { queued: outcome.queued })
+    }
+
+    const siblingsOf = (binding: Binding) =>
+      store.read((state) =>
+        structuredClone(
+          state.bindings.filter((entry) => resolve(entry.repositoryPath) === resolve(binding.repositoryPath)),
+        ),
+      )
+
+    const coverage = route('GET', /^\/api\/bindings\/([^/]+)\/runtime-coverage$/, url, method)
+    if (coverage) {
+      const binding = findBinding(coverage[1])
+      return send(res, 200, {
+        reference: { bindingId: binding.id, runtime: runtimeOf(binding), sharedHash: sharedHash(binding) },
+        runtimes: coverageFor(siblingsOf(binding), binding),
+      })
+    }
+
+    const replicate = route('POST', /^\/api\/bindings\/([^/]+)\/replicate$/, url, method)
+    if (replicate) {
+      const { runtimes: wanted, sync } = parseBody(replicateBody, await readBody(req))
+      const source = findBinding(replicate[1])
+      if (source.status === 'revoked') return send(res, 409, { error: 'A revoked binding cannot be copied.' })
+      const own = runtimeOf(source)
+      const targets = (wanted ?? RUNTIME_IDS).filter((runtime) => runtime !== own)
+      const results: { runtime: RuntimeId; bindingId: string; outcome: 'created' | 'synced' | 'unchanged' }[] = []
+      for (const runtime of targets) {
+        const existing = siblingsOf(source).find((entry) => runtimeOf(entry) === runtime && entry.status !== 'revoked')
+        if (existing && !sync) {
+          results.push({ runtime, bindingId: existing.id, outcome: 'unchanged' })
+          continue
+        }
+        const target = existing ?? (await createBinding(source.repositoryPath, source.repositoryName, runtime))
+        await store.update((state) => {
+          const live = state.bindings.find((entry) => entry.id === target.id)
+          const from = state.bindings.find((entry) => entry.id === source.id)
+          if (!live || !from) throw new NotFound('Binding not found.')
+          copySharedConfig(from, live)
+          syncInstructionVersions(live, who)
+          appendAudit(state, {
+            actor,
+            kind: 'system',
+            title: `Workflow copied from ${own} to ${runtime} for ${live.repositoryName}`,
+            detail: 'Stages, file rules, review gates and budgets copied. Models, MCP grants and plugins are not shared. Publish to enforce.',
+            bindingId: live.id,
+            runId: null,
+            stage: null,
+            policyVersion: live.policyVersion,
+            ruleId: null,
+          })
+        })
+        results.push({ runtime, bindingId: target.id, outcome: existing ? 'synced' : 'created' })
+      }
+      const fresh = findBinding(source.id)
+      return send(res, 200, {
+        results,
+        runtimes: coverageFor(siblingsOf(fresh), fresh),
+      })
+    }
+
+    const scopePreview = route('GET', /^\/api\/bindings\/([^/]+)\/scope-preview$/, url, method)
+    if (scopePreview) {
+      const binding = findBinding(scopePreview[1])
+      const task = url.searchParams.get('task') ?? ''
+      const scope = url.searchParams.get('scope')
+      const override = scope === 'analysis' || scope === 'plan' || scope === 'change' ? scope : undefined
+      return send(res, 200, {
+        policyVersion: binding.policyVersion,
+        scope: resolveRunScope(publishedBinding(binding), task, override),
+      })
     }
 
     const testHistory = route('GET', /^\/api\/bindings\/([^/]+)\/test-history$/, url, method)

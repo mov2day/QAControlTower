@@ -65,7 +65,7 @@ export const COMMAND_OUTPUT_CAP = 256 * 1024
 const absolute = (root: string, pattern: string) =>
   pattern.startsWith('/') ? pattern : `${root.replace(/\/$/, '')}/${pattern}`
 
-/** Execute's sandbox: write only inside the repository and a scratch folder, no secrets, no network. */
+/** Execute's sandbox: write only inside the declared output folders (else the repository) and a scratch folder, no secrets, no network. */
 export function stageSandbox(
   root: string,
   policy: PluginPolicy,
@@ -78,8 +78,10 @@ export function stageSandbox(
     '**/.claude/control-tower/secret.json',
     ...(policy.agents[agentId]?.read.deny ?? []),
   ]
+  const folders = policy.commandOutputFolders ?? []
   return {
-    writableRoots: [root, scratch],
+    // Declared output folders replace the whole checkout, so a test command can write evidence but not source.
+    writableRoots: folders.length > 0 ? [...folders.map((folder) => absolute(root, folder)), scratch] : [root, scratch],
     deniedReads: [...new Set(patterns.map((pattern) => absolute(root, pattern)))],
     network: false,
   }

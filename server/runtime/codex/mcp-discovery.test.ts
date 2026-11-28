@@ -32,7 +32,7 @@ describe('Codex MCP discovery', () => {
     expect(Object.keys(await readMcpServerTable(join(userHome, 'config.toml')))).toEqual(['docs'])
   })
 
-  it('lists the person’s own servers with their tools, as information only', async () => {
+  it('lists the person’s own servers with their tools, allowed on request', async () => {
     const { towerHome, userHome, repo } = await fixture()
     await writeFile(
       join(userHome, 'config.toml'),
@@ -49,11 +49,11 @@ describe('Codex MCP discovery', () => {
     )
     const servers = await discoverCodexMcp({ repositoryPath: repo, effective: {}, towerHome, userHome })
     const byName = Object.fromEntries(servers.map((server) => [server.name, server]))
-    expect(byName.mine).toMatchObject({ source: 'user', grantable: false, type: 'local', error: null })
+    expect(byName.mine).toMatchObject({ source: 'user', grantable: true, type: 'local', error: null })
     expect(byName.mine.tools.map((tool) => tool.name)).toEqual(['ping'])
-    expect(byName.mine.note).toMatch(/not available in a Tower run/)
-    expect(byName.off).toMatchObject({ enabled: false, grantable: false, tools: [] })
-    expect(byName.hosted).toMatchObject({ type: 'remote', grantable: false })
+    expect(byName.mine.note).toMatch(/never its secret values/)
+    expect(byName.off).toMatchObject({ enabled: false, grantable: true, tools: [] })
+    expect(byName.hosted).toMatchObject({ type: 'remote', grantable: true })
   })
 
   it('keeps the Tower’s and the repository’s servers grantable, and lets them hide a same-named user one', async () => {
@@ -81,5 +81,24 @@ describe('Codex MCP discovery', () => {
     expect(
       await discoverCodexMcp({ repositoryPath: repo, effective: {}, towerHome, userHome: towerHome }),
     ).toEqual([])
+  })
+})
+
+describe('serverDefinition', () => {
+  it('keeps how to reach a server and forwards environment names, never their values', async () => {
+    const { serverDefinition } = await import('./mcp-discovery.js')
+    expect(
+      serverDefinition({
+        command: 'npx',
+        args: ['-y', 'pkg'],
+        env: { TOKEN: 'secret-value' },
+        env_vars: ['HOME'],
+        enabled: false,
+      } as TomlTable),
+    ).toEqual({ command: 'npx', args: ['-y', 'pkg'], env_vars: ['TOKEN', 'HOME'] })
+    expect(serverDefinition({ url: 'https://h.example', bearer_token_env_var: 'H_TOKEN' } as TomlTable)).toEqual({
+      url: 'https://h.example',
+      bearer_token_env_var: 'H_TOKEN',
+    })
   })
 })

@@ -5,6 +5,9 @@ import type { RuntimeAdapter, RuntimeDriver, RuntimeIntrospection, RuntimeModel 
 import { createCodexDriver } from './driver.js'
 import { towerCodexHome } from './driver-home.js'
 import { discoverCodexMcp, userCodexHome } from './mcp-discovery.js'
+import { discoverCodexPluginsLive, readCodexPluginServers } from './plugins.js'
+import { installTowerPlugins } from './plugin-sync.js'
+import { discoverCodexApps } from './connectors.js'
 import { CodexMaterializer } from './materializer.js'
 import { queryCodex, readCodexConfig, type CodexQueryOptions } from './readback.js'
 import type { TomlTable } from './toml.js'
@@ -45,7 +48,7 @@ interface CodexModel {
 export function createCodexIntrospection(options: CodexAdapterOptions = {}): RuntimeIntrospection {
   const command = options.command ?? 'codex'
   const query: CodexQueryOptions = { codexHome: options.codexHome, command }
-  const materializer = new CodexMaterializer(query)
+  const materializer = new CodexMaterializer({ ...query, userCodexHome: options.userCodexHome })
   return {
     /** Codex's model catalog (`model/list`): no model is called and no sign-in is needed. */
     models: async (repositoryPath) => {
@@ -81,8 +84,14 @@ export function createCodexIntrospection(options: CodexAdapterOptions = {}): Run
         effective: (((response?.config ?? {}) as TomlTable).mcp_servers ?? {}) as Record<string, TomlTable>,
         towerHome: codexHomeOf(options),
         userHome: options.userCodexHome ?? userCodexHome(),
+        pluginServers: await readCodexPluginServers(options.userCodexHome ?? userCodexHome()),
       })
     },
+    /** Plugins in the person's own Codex folder, with Codex's own enabled state. */
+    plugins: (repositoryPath) =>
+      discoverCodexPluginsLive(options.userCodexHome ?? userCodexHome(), repositoryPath, command),
+    connectors: (repositoryPath) =>
+      discoverCodexApps(repositoryPath, { codexHome: options.userCodexHome ?? userCodexHome(), command }),
     /** Tower-driven runs do not depend on trust; a manual session does, so it is read back. */
     launchContext: async (repositoryPath, path) => {
       if (path === 'manual') {
@@ -103,7 +112,11 @@ export function createCodexIntrospection(options: CodexAdapterOptions = {}): Run
 }
 
 export function createCodexAdapter(options: CodexAdapterOptions = {}): RuntimeAdapter {
-  const materializer = new CodexMaterializer({ codexHome: options.codexHome, command: options.command })
+  const materializer = new CodexMaterializer({
+    codexHome: options.codexHome,
+    command: options.command,
+    userCodexHome: options.userCodexHome,
+  })
   return {
     id: 'codex',
     // Stages run from the Tower's own Codex home (driver-home.ts). The policy is the one deployed at publish,
@@ -114,6 +127,17 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): RuntimeAd
       createCodexDriver({
         policyFor: (repositoryPath) => materializer.readPolicy(repositoryPath),
         binding: options.binding ?? (() => null),
+        plugins: async (repositoryPath) => {
+          const ids = (options.binding?.(repositoryPath)?.pluginAccess ?? []).map((entry) => entry.id)
+          if (ids.length === 0) return []
+          const { plugins } = await installTowerPlugins({
+            ids,
+            userHome: options.userCodexHome ?? userCodexHome(),
+            query: { codexHome: options.codexHome, command: options.command },
+            cwd: repositoryPath,
+          })
+          return plugins
+        },
       }),
     materializer,
     introspection: createCodexIntrospection(options),

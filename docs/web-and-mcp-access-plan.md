@@ -143,3 +143,48 @@ in the Codex driver) and is not started.
 - Step 3: the sites list extends `RulesEditor` rather than adding a new component. No e2e test yet.
 - Step 4: the person's `~/.codex` servers are listed with `grantable: false`.
 - Step 6: no e2e test yet.
+
+## Spike: loading a Codex plugin whole into the Tower's home (22 November 2026, Codex 0.165.0, macOS)
+
+`scripts/spikes/codex-plugin-install.mjs` (no model, no sign-in) builds a throwaway local marketplace with one plugin
+(a skill and an MCP server) and drives `codex app-server` in a temporary `CODEX_HOME`.
+
+- **Passed.** `marketplace/add` (a local path) then `plugin/install { pluginName, marketplacePath }` leaves
+  `[marketplaces.<m>]` and `[plugins."<p>@<m>"] enabled = true` in that home's `config.toml`, a copy under
+  `plugins/cache`, `plugin/installed` reports it installed and enabled, and `skills/list` shows its skills as
+  `<plugin>:<skill>`. Nothing in the person's `~/.codex` is read or written.
+- Productising it: at publish, for each allowed Codex plugin, add its marketplace and install it into the Tower's
+  home (from the marketplace path in the person's `config.toml`), record its namespaced skills in `pluginAccess`
+  as for Claude Code, and let the Codex policy name them. Hooks and agents come with the plugin.
+- Side finding: `skills/list` in the Tower's home also returned the person's own `~/.agents/skills` (scope `user`)
+  and the app's system skills. The Tower's home does not isolate those; worth a separate look.
+
+### Built (22 November 2026)
+
+- Codex reserves its own marketplace names (`openai-curated` and others), which `marketplace/add` refuses from a
+  path. Each allowed plugin is therefore installed through a Tower-owned marketplace `ct-<name>` under
+  `tower-marketplaces/` in the Tower's home, holding a link to the plugin's folder; Codex copies it on install.
+  Checked live with the real `github@openai-curated`: its four skills appear as `github:*` in a throwaway Tower home and
+  the person's `~/.codex/config.toml` is byte-identical afterwards.
+- The driver writes `[marketplaces.*]` and `[plugins."id"] enabled = true` for the repository's allowed plugins into
+  the Tower home's `config.toml` each time it starts that repository's server. The home is shared, so the plugin set
+  is that of the repository whose server started last.
+- A plugin's own MCP servers come with it and are not limited by tool-level grants. Codex does not yet run the
+  Tower's hook, so nothing screens what they return on this runtime.
+- Install problems (marketplace not found, non-local plugin, Codex refusing) leave the plugin out; the reasons are
+  returned by `installTowerPlugins` but are not yet shown in the UI.
+
+## Spike: account connectors in a Tower-driven Claude Code run (22 November 2026, Claude Code, macOS)
+
+Method: `claude -p` with `--setting-sources ""`, asking the model to run ToolSearch for "atlassian jira".
+
+- With `--strict-mcp-config` and an empty `--mcp-config`: no connector tools (NONE).
+- Without `--strict-mcp-config`: `mcp__claude_ai_Atlassian_MCP__getJiraIssue`, `createJiraIssue` and others are offered. So
+  the strict filter is what hides account connectors, and dropping it is enough; no setting source is needed.
+- Built: the MCP list shows account connectors (`claude mcp list`) as grantable servers named `claude_ai_<Name>`, granted by
+  naming tools (their tools cannot be listed without a model call). The launch drops `--strict-mcp-config` only when the
+  binding grants one. Not verified: that an ungranted tool of another server is denied in that mode (permissions are
+  deny-by-default under `dontAsk` and the Tower hook decides MCP calls, but this was not run end to end).
+- Codex apps: not attempted. They arrive through their plugin, and the Tower's home needs its own ChatGPT login.
+- Finding: Claude Code reports `~/.claude/settings.json` as "Invalid or malformed JSON" when it holds `//` comments and then
+  ignores the whole file. Discovery now reads settings strictly, as Claude Code does.

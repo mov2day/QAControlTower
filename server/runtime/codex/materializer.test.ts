@@ -43,12 +43,33 @@ const deploy = (target: CodexMaterializer, overrides = {}) =>
 
 const text = (relative: string) => readFile(join(box.repo, relative), 'utf8')
 
+describe('CodexMaterializer plugins', () => {
+  it('installs allowed plugins at publish and reports one Codex could not install', async () => {
+    box = makeSandbox()
+    const asked: string[][] = []
+    const target = new CodexMaterializer({
+      readConfig: async (repo) => untrusted(repo),
+      version: async () => '0.165.0',
+      command: 'no-such-codex',
+      installPlugins: async ({ ids }) => {
+        asked.push(ids)
+        return { plugins: [], notes: ['Plugin "x@m" is not loaded: it is not a local plugin.'] }
+      },
+    })
+    const result = await deploy(target, {
+      pluginAccess: [{ id: 'x@m', skills: ['x:s'], agents: [] }],
+    })
+    expect(asked).toEqual([['x@m']])
+    expect(result.verification.warnings?.join(' ') ?? JSON.stringify(result)).toContain('not a local plugin')
+  })
+})
+
 describe('CodexMaterializer', () => {
   it('writes the files into an empty repository and reports an untrusted project as not enforced', async () => {
     box = makeSandbox()
     const result = await deploy(materializer())
     const config = parseToml(await text('.codex/config.toml')).data
-    expect(config).toMatchObject({ approval_policy: 'on-request', default_permissions: 'control_tower' })
+    expect(config).toMatchObject({ approval_policy: 'never', default_permissions: 'control_tower' })
     expect(config.mcp_servers).toEqual({ docs: { enabled: false } })
     expect(await text('AGENTS.md')).toContain(AGENTS_BEGIN)
     expect(existsSync(join(box.repo, '.codex/agents/implementer.toml'))).toBe(true)
@@ -109,14 +130,14 @@ describe('CodexMaterializer', () => {
     await writeFile(
       path,
       (await text('.codex/config.toml')).replace(
-        'approval_policy = "on-request"',
         'approval_policy = "never"',
+        'approval_policy = "on-request"',
       ),
     )
     const again = await deploy(target)
-    expect(parseToml(await text('.codex/config.toml')).data.approval_policy).toBe('on-request')
+    expect(parseToml(await text('.codex/config.toml')).data.approval_policy).toBe('never')
     expect(again.verification.warnings).toContain(
-      'approval_policy = "never" was edited in .codex/config.toml; the Tower restored approval_policy = "on-request".',
+      'approval_policy = "on-request" was edited in .codex/config.toml; the Tower restored approval_policy = "never".',
     )
   })
 

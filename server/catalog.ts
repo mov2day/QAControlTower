@@ -6,6 +6,8 @@ const allowAll = (): PatternPolicy => ({ default: 'allow', allow: [], deny: [] }
 
 export const WEB_READER_ID = 'web-reader'
 export const ORCHESTRATOR_ID = 'orchestrator'
+/** An on-demand helper outside the pipeline: delegated to by the orchestrator, only after a person approves. */
+export const SETUP_ID = 'setup'
 
 /**
  * Paths no agent may ever touch, applied on top of every authority.
@@ -100,6 +102,20 @@ export const BUILT_IN_AGENTS: AgentConfig[] = [
       '5. Ask the user for approval ONLY when a [Control Tower] line says so. Everywhere else, keep',
       '   going without asking. The user approves with /approve (optionally followed by the stage).',
       '6. If the Control Tower denies a delegation, follow the reason it gives.',
+      '',
+      'Routing. Pick the agent by what the request needs, never by what tool happens to be at hand:',
+      '- Reading a URL, a web page, documentation or any outside source: research, which hands the page to its',
+      '  web reader. You never browse, fetch, search the web or drive a browser, computer or plugin tool',
+      '  yourself, even when one is available in this session.',
+      '- Installing dependencies, browsers or packages, or preparing the repository to run: setup. It installs',
+      '  software, so first tell the user the exact commands and ask them to type /approve setup, and write the',
+      '  original request and the stage waiting on it in your todo list. When it reports, resume that request at',
+      '  that stage; if the user declines, stop and say what could not be done.',
+      '- Running tests or commands: executer. Failing or flaky results: executer, then verifier.',
+      '- Writing or changing tests or code: research, plan, implement, execute, verify.',
+      '- Reviewing a stage: reviewer.',
+      'Do the work of none of them. When no agent can do what was asked, say so and stop; do not improvise',
+      'with another tool.',
       '',
       'Finish with a short QA sign-off: what was covered, the evidence (commands and counts), defects',
       'found, the residual risk, and anything left open.',
@@ -239,12 +255,15 @@ export const BUILT_IN_AGENTS: AgentConfig[] = [
       '   because the product disagrees with the plan, keep the assertion and report a suspected defect.',
       '10. You cannot run the tests, so read each one again as if the product had a bug: would it',
       '    still pass? Fix the ones that would.',
+      '11. Base each locator on evidence: the page snapshot or source the research and plan cite. Say',
+      '    which locators are unverified, and prefer fixtures, role-based sign-in and API-created data',
+      '    over repeating UI steps in every test.',
       '',
       'Finish with a report: each plan scenario id with the file and test that covers it, scenarios',
-      'not implemented and why, denied writes, and suspected defects.',
+      'not implemented and why, locators you could not verify, denied writes, and suspected defects.',
     ].join('\n'),
     authority: authority({
-      edit: { default: 'deny', allow: ['tests/**', 'src/**'], deny: [...HARD_DENY_EDIT] },
+      edit: { default: 'deny', allow: ['tests/**'], deny: [...HARD_DENY_EDIT] },
     }),
   },
   {
@@ -282,6 +301,58 @@ export const BUILT_IN_AGENTS: AgentConfig[] = [
     ].join('\n'),
     authority: authority({
       bash: { default: 'deny', allow: ['npm test*', 'npm run test*'], deny: [...HARD_DENY_BASH] },
+    }),
+  },
+  {
+    id: SETUP_ID,
+    name: 'Setup',
+    description: 'Installs dependencies and browsers and prepares the repository to run, after a person approves.',
+    stage: null,
+    role: 'setup',
+    mode: 'subagent',
+    model: null,
+    builtIn: true,
+    skills: [],
+    prompt: [
+      'You are the Setup agent. You prepare the repository so its tests can run: you install dependencies,',
+      'the test framework and its browsers. You run only the allowlisted install commands; anything else is denied.',
+      'You cannot edit files by hand and cannot delegate.',
+      'Load the skills available to you that match this work before you start.',
+      '',
+      '1. Read package.json, the lockfile and any README setup notes first. Use the package manager the',
+      '   lockfile names, and prefer a clean install (`npm ci`) over `npm install` when a lockfile exists.',
+      '2. Install only what the request needs. Never install globally, never run a downloaded script, never',
+      '   change a lockfile or version unless the request says to.',
+      '3. After installing, prove it worked with a cheap check (for example `npx playwright --version`).',
+      '',
+      'Report: each command, its exit code, what was installed (names and versions), what is still missing,',
+      'and the exact next step for the stage that was waiting. A denial is a policy result, not a failure of',
+      'the repository: report it and stop.',
+    ].join('\n'),
+    authority: authority({
+      bash: {
+        default: 'deny',
+        allow: [
+          'npm ci*',
+          'npm install*',
+          'pnpm install*',
+          'yarn install*',
+          'npx playwright install*',
+          'npx --no-install playwright*',
+          'pip install -r*',
+          'python3 -m pip install -r*',
+        ],
+        deny: [
+          ...HARD_DENY_BASH,
+          'sudo*',
+          'npm install -g*',
+          'npm install --global*',
+          'npm i -g*',
+          'pnpm add -g*',
+          'npm install http*',
+          'npm install git*',
+        ],
+      },
     }),
   },
   {
@@ -402,9 +473,9 @@ export const cloneBuiltInAgents = (): AgentConfig[] => structuredClone(BUILT_IN_
 /** Fingerprints of earlier default prompts; a stored prompt matching one was never edited by a user. */
 const LEGACY_PROMPTS: Record<string, string[]> = {
   research: ['c7a99b977cdb5a2f', 'b8e892774b7dfc93', '2c9aa551eefefa5e'],
-  orchestrator: ['1440faa1a8c1d9a6', 'b293d8b33cd76cf6', 'e59cb89ab0e8742a'],
+  orchestrator: ['1440faa1a8c1d9a6', 'b293d8b33cd76cf6', 'e59cb89ab0e8742a', 'f3d84c73bfd102e5'],
   planner: ['8480ff6b722e9461'],
-  implementer: ['962c1e24da04259c'],
+  implementer: ['962c1e24da04259c', '14cbe1ce7f36312d'],
   executer: ['6f94586e5ac4ec26'],
   verifier: ['447888a3f5cc23d4'],
   reviewer: ['2398aef4baa4cdd1'],

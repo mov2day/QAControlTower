@@ -70,9 +70,18 @@ describe('selectStages', () => {
     ])
   })
 
-  it('runs every enabled stage when none of the wanted ones is enabled', () => {
-    const scope = selectStages('Explain the retry logic', ['implement', 'execute'])
-    expect(scope.stages).toEqual(['implement', 'execute'])
-    expect(scope.reason).toMatch(/every enabled stage runs/)
+  it('blocks an analysis-only request when no read stage is enabled, rather than running write stages', () => {
+    const scope = selectStages('Review only: explain the retry logic', ['implement', 'execute'])
+    expect(scope.stages).toEqual([])
+    expect(scope.blocked).toMatch(/analysis only.*research/)
+    const forced = selectStages('Fix the discount total', ['implement', 'execute'], 'analysis')
+    expect(forced.stages).toEqual([])
+    expect(forced.blocked).toBeTruthy()
+  })
+
+  it('still runs every enabled stage when nothing in the request set a ceiling', () => {
+    const scope = selectStages('the cart total thing', ['implement'])
+    expect(scope.stages).toEqual(['implement'])
+    expect(scope.blocked).toBeUndefined()
   })
 })

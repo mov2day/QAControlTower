@@ -1,4 +1,4 @@
-import type { RepoMemoryEntry } from './types'
+import type { DiscoveryResult, RunScope, RuntimeCoverageAnswer, RepoMemoryEntry } from './types'
 import type { AgentRulesCheck } from './lib/rules'
 import type {
   AgentConfig,
@@ -40,7 +40,10 @@ import type {
   TokenInfo,
   WebhookDelivery,
   WebhookInfo,
+  ConnectorInfo,
   McpServerInfo,
+  McpToolInfo,
+  PluginInfo,
   Metrics,
   RunLedger,
   NotifyEvent,
@@ -417,6 +420,11 @@ export const api = {
     call<SkillRef[]>(`/api/skills?repositoryPath=${encodeURIComponent(repositoryPath)}`),
   stacks: (repositoryPath: string) =>
     call<StackDetection[]>(`/api/stacks?repositoryPath=${encodeURIComponent(repositoryPath)}`),
+  connectorTools: (repositoryPath: string, server: string) =>
+    call<McpToolInfo[]>('/api/mcp/connector-tools', {
+      method: 'POST',
+      body: JSON.stringify({ repositoryPath, server }),
+    }),
   importSkill: (id: string, repositoryPath: string | null, as?: string) =>
     call<{ id: string; hash: string }>('/api/skills/import', {
       method: 'POST',
@@ -426,6 +434,14 @@ export const api = {
   models: (repositoryPath: string, runtime: RuntimeId = 'opencode') =>
     call<ProviderModel[]>(
       `/api/models?repositoryPath=${encodeURIComponent(repositoryPath)}&runtime=${encodeURIComponent(runtime)}`,
+    ),
+  connectors: (repositoryPath: string, runtime: string) =>
+    call<DiscoveryResult<ConnectorInfo>>(
+      `/api/connectors?repositoryPath=${encodeURIComponent(repositoryPath)}&runtime=${encodeURIComponent(runtime)}`,
+    ),
+  plugins: (repositoryPath: string, runtime: string) =>
+    call<DiscoveryResult<PluginInfo>>(
+      `/api/plugins?repositoryPath=${encodeURIComponent(repositoryPath)}&runtime=${encodeURIComponent(runtime)}`,
     ),
   mcp: (repositoryPath: string, refresh = false) =>
     call<McpServerInfo[]>(
@@ -443,6 +459,13 @@ export const api = {
     }),
   saveBinding: (id: string, patch: Partial<Binding>) =>
     call<Binding>(`/api/bindings/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
+  runtimeCoverage: (id: string) => call<RuntimeCoverageAnswer>(`/api/bindings/${id}/runtime-coverage`),
+  /** Copies this binding's workflow to other runtimes' bindings; `sync` also overwrites siblings that exist. */
+  replicate: (id: string, options: { runtimes?: RuntimeId[]; sync?: boolean } = {}) =>
+    call<{
+      results: { runtime: RuntimeId; bindingId: string; outcome: 'created' | 'synced' | 'unchanged' }[]
+      runtimes: RuntimeCoverageAnswer['runtimes']
+    }>(`/api/bindings/${id}/replicate`, { method: 'POST', body: JSON.stringify(options) }),
   publish: (id: string) => call<Binding>(`/api/bindings/${id}/publish`, { method: 'POST' }),
   publishedConfig: (id: string) => call<PublishedConfigAnswer>(`/api/bindings/${id}/published-config`),
   discardDraft: (id: string) => call<Binding>(`/api/bindings/${id}/discard-draft`, { method: 'POST' }),
@@ -468,6 +491,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ bindingId, task, ...(queue ? { queue: true } : {}) }),
     }),
+  /** The stages a task would run, from the same selector and published configuration a launch uses. */
+  scopePreview: (bindingId: string, task: string) =>
+    call<{ policyVersion: number; scope: RunScope }>(
+      `/api/bindings/${bindingId}/scope-preview?task=${encodeURIComponent(task)}`,
+    ),
   review: (
     runId: string,
     stage: Stage,

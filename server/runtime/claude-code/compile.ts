@@ -123,7 +123,7 @@ export function toolsFor(agent: AgentConfig, mcpNames: ReadonlyMap<string, strin
         : 'Agent',
     )
   }
-  if (agent.skills.length > 0) tools.push('Skill')
+  if (agent.skills.length > 0 || (agent.pluginSkills ?? []).length > 0) tools.push('Skill')
   for (const key of agent.mcpTools ?? []) {
     const name = mcpNames.get(key)
     if (name) tools.push(name)
@@ -175,7 +175,7 @@ function compileSettings(binding: Binding, agents: AgentConfig[], defaultAgent: 
       }
     }
     if (authority.delegation.enabled) allow.push('Agent')
-    if (agent.skills.length > 0) allow.push('Skill')
+    if (agent.skills.length > 0 || (agent.pluginSkills ?? []).length > 0) allow.push('Skill')
     allow.push('TodoWrite')
   }
   for (const entry of binding.mcpAccess ?? []) {

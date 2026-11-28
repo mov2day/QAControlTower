@@ -89,7 +89,7 @@ export interface Authority {
   externalDirectories: string[]
 }
 
-export type AgentRole = 'stage' | 'reviewer' | 'web-reader' | 'mcp-reader' | 'orchestrator'
+export type AgentRole = 'stage' | 'reviewer' | 'web-reader' | 'mcp-reader' | 'orchestrator' | 'setup'
 
 export interface AgentConfig {
   id: string
@@ -107,6 +107,11 @@ export interface AgentConfig {
   skills: string[]
   /** MCP tool ids (`server_tool`) this agent may call; only MCP readers get any. */
   mcpTools?: string[]
+  /**
+   * Skills of allowed plugins, namespaced `plugin:skill`. Set only when a binding is compiled (never stored), so
+   * they are allowed to be called but never preloaded into the agent.
+   */
+  pluginSkills?: string[]
   authority: Authority
 }
 
@@ -118,7 +123,7 @@ export interface McpToolInfo {
 }
 
 /** Where a runtime found an MCP server. `tower` is the Tower's own Codex home; the rest are the person's. */
-export type McpSource = 'user' | 'project' | 'local' | 'plugin' | 'managed' | 'tower' | 'runtime'
+export type McpSource = 'user' | 'project' | 'local' | 'plugin' | 'managed' | 'tower' | 'runtime' | 'account'
 
 export interface McpServerInfo {
   name: string
@@ -134,6 +139,80 @@ export interface McpServerInfo {
   /** False when the server is listed for information only and cannot reach a Tower run (see `note`). */
   grantable?: boolean
   note?: string
+}
+
+/** What a plugin bundles, as found on disk. Names only; nothing in it is run to read it. */
+export interface PluginContents {
+  skills: string[]
+  agents: string[]
+  commands: string[]
+  /** Hook events the plugin registers. */
+  hooks: string[]
+  /** MCP servers it provides, named as the MCP panel lists them. */
+  mcpServers: string[]
+  /** Connectors or apps it declares. */
+  apps: string[]
+}
+
+/**
+ * A connector or app the person's account has with a runtime (Jira and Confluence through Atlassian, GitHub, Gmail,
+ * Canva…). They are account-level, so the runtime lists them wherever it runs.
+ */
+export interface ConnectorInfo {
+  id: string
+  name: string
+  description: string | null
+  runtime: 'claude-code' | 'codex'
+  /** Where the runtime found it: the account, a plugin, or the person's own configuration. */
+  source: 'account' | 'plugin' | 'user' | 'project'
+  /** The runtime's own state for it: connected, needs sign-in, failed, or on/off for apps. */
+  status: string
+  /** Whether a Tower run can use it, and if not, why. */
+  reachesRuns: boolean
+  note: string
+}
+
+/**
+ * A plugin the person allowed for a repository. It is loaded whole into Tower-driven runs (skills, commands,
+ * agents, hooks and, through the MCP list, its servers). Names are those Claude Code gives them: `plugin:name`.
+ * They are recorded when the plugin is allowed so the published policy, and its hash, name exactly what was agreed.
+ */
+export interface PluginAccess {
+  id: string
+  skills: string[]
+  agents: string[]
+  /** MCP tools this plugin's allowing added, so turning it off removes only those and not tools granted directly. */
+  grantedTools?: { server: string; tools: string[] }[]
+  /** The version and file identity that were approved; a plugin that no longer matches is not loaded. */
+  version?: string | null
+  contentHash?: string
+  /** The stages this plugin may be used in. Absent: every working agent, as before. */
+  stages?: Stage[]
+}
+
+/** A plugin a runtime has installed for the person, wherever it was installed from. */
+export interface PluginInfo {
+  /** `name@marketplace`, as the runtime keys it. */
+  id: string
+  name: string
+  marketplace: string
+  runtime: 'claude-code' | 'codex'
+  version: string | null
+  description: string | null
+  /** Where the runtime's own enabled state was read: the person's settings, the repository, or the organisation. */
+  source: 'user' | 'project' | 'local' | 'managed'
+  /** Whether the runtime itself has it switched on. */
+  enabled: boolean
+  installed: boolean
+  /** The name the runtime's own app shows, when it has one. */
+  displayName?: string | null
+  /** Delivered from the runtime's account catalog rather than a folder on this machine. */
+  remote?: boolean
+  /** Where the runtime installed it, when it is installed. */
+  path?: string | null
+  /** Identity of the installed files, so an update after approval can be told from what was approved. */
+  contentHash?: string | null
+  contents: PluginContents
 }
 
 export interface McpGrantedTool {
@@ -313,6 +392,8 @@ export interface Binding {
   id: string
   repositoryName: string
   repositoryPath: string
+  /** Repository folders an approved test command may write to (reports, traces, screenshots). Absent: the whole checkout, as before. */
+  commandOutputFolders?: string[]
   /** Absent on bindings from before runtimes existed; that means opencode. */
   runtime?: RuntimeId
   /** Guarantees this repository may not run without; publishing fails while one is below verified. */
@@ -327,6 +408,8 @@ export interface Binding {
   /** Denied to every agent, even if selected, until restored and republished. */
   revokedSkills: SkillRevocation[]
   mcpAccess?: McpAccess[]
+  /** Plugins loaded whole into Tower-driven Claude Code runs; see `PluginAccess`. */
+  pluginAccess?: PluginAccess[]
   governance?: Governance
   baseline?: Baseline
   /** Server-computed hash of the configuration as it stands now; compare with the deployment's. */
@@ -411,12 +494,14 @@ export interface PublishedConfig {
   budgets: Budgets
   reviewPolicy: ReviewPolicy
   mcpAccess: McpAccess[]
+  pluginAccess?: PluginAccess[]
   baseline: Baseline | null
   defaultModel: string | null
   /** Ids only: who revoked a skill and why is not configuration. */
   revokedSkills: string[]
   offline: OfflineConfig | null
   requiredGuarantees?: GuaranteeId[]
+  commandOutputFolders?: string[]
 }
 
 export type PublishedConfigAnswer =
@@ -891,6 +976,8 @@ export interface RunScope {
   reason: string
   /** Words in the request that decided it. */
   matched: string[]
+  /** Set when the request's ceiling leaves no compatible stage; the run must not start. */
+  blocked?: string
 }
 
 export interface Run {
@@ -1618,4 +1705,30 @@ export interface RepoMemoryEntry {
   createdAt: string
   expiresAt: string | null
   decidedBy: string | null
+}
+
+/** What one runtime can back for a repository, per launch path, and whether its workflow matches the others. */
+export interface RuntimeCoverageRow {
+  runtime: RuntimeId
+  bindingId: string | null
+  status: BindingStatus | null
+  policyVersion: number | null
+  inSync: boolean | null
+  verification: { ok: boolean; mode: string; problems: string[]; checkedAt: string; version: string | null } | null
+  guarantees: { guarantee: GuaranteeId; title: string; tower: Level; manual: Level }[]
+  needsTowerRun: GuaranteeId[]
+  unavailable: GuaranteeId[]
+}
+
+export interface RuntimeCoverageAnswer {
+  reference: { bindingId: string; runtime: RuntimeId; sharedHash: string }
+  runtimes: RuntimeCoverageRow[]
+}
+
+/** The outcome of asking a runtime what it has: distinguishes an empty account from a failed lookup. */
+export interface DiscoveryResult<T> {
+  status: 'found' | 'none' | 'failed' | 'unsupported'
+  items: T[]
+  error?: string
+  checkedAt: string
 }

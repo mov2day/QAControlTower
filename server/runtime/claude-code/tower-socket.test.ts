@@ -79,7 +79,7 @@ describe('the hook script and the Tower socket', () => {
     const { socket } = await open('implementer')
     const outcome = await hook(socket.path, {
       tool_name: 'Edit',
-      tool_input: { file_path: `${ROOT}/src/a.ts` },
+      tool_input: { file_path: `${ROOT}/tests/a.spec.ts` },
     })
     expect(outcome).toMatchObject({ code: 0, stdout: '' })
     expect(socket.denials).toEqual([])
@@ -223,5 +223,19 @@ describe('the MCP script and the Tower command runner', () => {
       { id: 1, method: 'tools/call', params: { name: 'run_command', arguments: { argv: ['npm', 'test'] } } },
     ])
     expect(JSON.parse(call.result.content[0].text)).toMatchObject({ refused: true, rule: 'NO-EXECUTOR' })
+  })
+})
+
+describe('stageSandbox output folders', () => {
+  it('writes anywhere in the checkout until output folders are declared', () => {
+    expect(stageSandbox(ROOT, policy, 'executer', '/tmp/scratch').writableRoots).toEqual([ROOT, '/tmp/scratch'])
+  })
+  it('limits writes to the declared folders and the scratch folder once they are', () => {
+    const narrowed = { ...policy, commandOutputFolders: ['test-results', 'playwright-report'] }
+    expect(stageSandbox(ROOT, narrowed, 'executer', '/tmp/scratch').writableRoots).toEqual([
+      `${ROOT}/test-results`,
+      `${ROOT}/playwright-report`,
+      '/tmp/scratch',
+    ])
   })
 })

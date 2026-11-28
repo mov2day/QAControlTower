@@ -22,6 +22,7 @@ import { versionCheck } from '../versions.js'
 import { gitTracker, type ChangeTracker } from './baseline.js'
 import { isExecuteAgent, launchPlan } from './launch-plan.js'
 import { readClaudeMcpConfigs } from './mcp-config.js'
+import { allowedPluginDirs } from './plugins.js'
 import { effectiveModelProblem, isFullModelId } from './models.js'
 import { canonicalTool, toNeutral } from './tools.js'
 import { serveTowerSocket, stageSandbox, type HookDenial } from './tower-socket.js'
@@ -283,6 +284,7 @@ export class ClaudeCliDriver implements RuntimeDriver {
       commandRunner,
       node: this.options.node,
       mcpServers: (binding.mcpAccess ?? []).length > 0 ? await readClaudeMcpConfigs(repositoryPath) : {},
+      pluginDirs: await allowedPluginDirs(binding, repositoryPath, {}, request.agent),
     })
     if ('refused' in plan) throw new Error(plan.refused)
 

@@ -8,7 +8,7 @@ import { verifyAuditChain } from './audit.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
 import { OpenCodeDriver } from './runtime/opencode.js'
 import { staticRuntimes } from './runtime/registry.js'
-import { Orchestrator } from './orchestrator.js'
+import { Orchestrator, resolveRunScope } from './orchestrator.js'
 import { summarizeRunUsage } from './usage.js'
 import { RepoMemory } from './repo-memory.js'
 import { SqliteTowerStore } from './sqlite-store.js'
@@ -389,6 +389,15 @@ describe('Orchestrator pipeline', () => {
     expect(done.status).toBe('awaiting_review')
     expect(done.escalation).toMatchObject({ reason: 'repair_budget_exhausted', stage: 'execute' })
     expect(done.repairs).toHaveLength(1)
+  })
+
+  it('keeps explicit scope ceilings when failures are configured for reporting', () => {
+    const triage = newBinding(['research', 'execute', 'verify'], {
+      budgets: { maxRunMinutes: 5, maxRepairAttempts: 0, onTestFailure: 'report' },
+    })
+    expect(resolveRunScope(triage, 'Review only: investigate why checkout fails').stages).toEqual(['research'])
+    const full = newBinding(['research', 'plan', 'implement', 'execute', 'verify'], { budgets: triage.budgets })
+    expect(resolveRunScope(full, 'Investigate why checkout fails').stages).toEqual(['research'])
   })
 
   it('carries a failing run on to Verify when the pipeline investigates failures', async () => {

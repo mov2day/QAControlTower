@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto'
 import { constants, type Dirent } from 'node:fs'
 import { access, readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { hashFolder } from './folder-hash.js'
 import type { Repository, SkillRef, SkillSource } from '../src/types.js'
 
 export const TOWER_CATALOG_DIR = resolve('data', 'catalog', 'skills')
@@ -100,7 +100,8 @@ async function readSkillFolder(
       description,
       source,
       location,
-      hash: createHash('sha256').update(content).digest('hex').slice(0, 16),
+      // The whole folder: references and scripts a skill points at are part of what the agent receives.
+      hash: await hashFolder(join(skillsDir, entry.name)),
       external,
       ...(source === 'tower-catalog' && (await exists(join(skillsDir, entry.name, BUILTIN_MARKER)))
         ? { builtIn: true }

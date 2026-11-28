@@ -234,6 +234,7 @@ export function BindingPage({
           binding={binding}
           changes={changes}
           reasons={needs?.reasons}
+          unexplained={Boolean(needs?.unpublished)}
           onClose={() => setAsking(null)}
           onConfirm={() => {
             setAsking(null)

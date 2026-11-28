@@ -7,6 +7,8 @@ import { ClaudeCliDriver, type ClaudeCliDriverOptions } from './cli-driver.js'
 import { ClaudeCodeMaterializer } from './materializer.js'
 import { discoverClaudeMcpServers, type ClaudeMcpLocations } from './mcp-config.js'
 import { CLAUDE_MODELS } from './models.js'
+import { discoverClaudeConnectors } from './connectors.js'
+import { discoverClaudePlugins } from './plugins.js'
 import { claudeCodeVersion } from './verify.js'
 
 /**
@@ -17,6 +19,12 @@ const introspectionFor = (locations?: ClaudeMcpLocations): RuntimeIntrospection 
   // Full ids only: an alias is resolved from the machine's settings and can run another model.
   models: async () => CLAUDE_MODELS.map(({ id, name }) => ({ id, provider: 'anthropic', name })),
   mcpServers: (repositoryPath) => discoverClaudeMcpServers(repositoryPath, locations),
+  connectors: (repositoryPath) => discoverClaudeConnectors(repositoryPath),
+  plugins: (repositoryPath) =>
+    discoverClaudePlugins(
+      repositoryPath,
+      typeof locations === 'object' ? { home: locations.home, configDir: locations.configDir, managedDir: locations.managedDir } : {},
+    ),
   launchContext: async (repositoryPath, path) =>
     describeLaunch({
       runtime: 'claude-code',

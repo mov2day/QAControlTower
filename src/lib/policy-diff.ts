@@ -17,6 +17,7 @@ export const currentConfig = (binding: Binding): PublishedConfig => ({
   budgets: binding.budgets,
   reviewPolicy: binding.reviewPolicy,
   mcpAccess: binding.mcpAccess ?? [],
+  ...(binding.pluginAccess?.length ? { pluginAccess: binding.pluginAccess } : {}),
   baseline: binding.baseline ?? null,
   defaultModel: binding.defaultModel,
   revokedSkills: (binding.revokedSkills ?? []).map((entry) => entry.id),
@@ -24,6 +25,7 @@ export const currentConfig = (binding: Binding): PublishedConfig => ({
   ...(binding.requiredGuarantees?.length
     ? { requiredGuarantees: [...binding.requiredGuarantees].sort() }
     : {}),
+  ...(binding.commandOutputFolders?.length ? { commandOutputFolders: [...binding.commandOutputFolders] } : {}),
 })
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
@@ -200,6 +202,24 @@ export function diffPolicy(published: PublishedConfig, binding: Binding): Policy
     }
   }
 
+  const pluginIds = new Set([...(published.pluginAccess ?? []), ...(now.pluginAccess ?? [])].map((p) => p.id))
+  for (const id of pluginIds) {
+    const before = published.pluginAccess?.find((entry) => entry.id === id)
+    const after = now.pluginAccess?.find((entry) => entry.id === id)
+    if (same(before, after)) continue
+    const names = (entry?: { skills: string[]; agents: string[] }) => [...(entry?.skills ?? []), ...(entry?.agents ?? [])]
+    const stageNote =
+      before && after && !same(before.stages, after.stages)
+        ? `stages ${(before.stages ?? ['all']).join(', ')} to ${(after.stages ?? ['all']).join(', ')}`
+        : ''
+    const detail = [listChange(names(before), names(after)), stageNote].filter(Boolean).join('; ')
+    changes.push({
+      section: 'skills',
+      label: `Plugin ${id}`,
+      detail: !before ? `allowed${detail ? ` (${detail})` : ''}` : !after ? 'removed' : detail || 'changed',
+    })
+  }
+
   if (!same(published.offline, now.offline)) {
     changes.push({
       section: 'runtime',
@@ -210,6 +230,8 @@ export function diffPolicy(published: PublishedConfig, binding: Binding): Policy
           : 'timings changed',
     })
   }
+  const outputs = listChange(published.commandOutputFolders, now.commandOutputFolders)
+  if (outputs) changes.push({ section: 'access', label: 'Test command output folders', detail: outputs })
   const guarantees = listChange(published.requiredGuarantees, now.requiredGuarantees)
   if (guarantees) changes.push({ section: 'runtime', label: 'Required guarantees', detail: guarantees })
 

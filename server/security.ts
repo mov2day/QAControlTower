@@ -21,7 +21,7 @@ export function requiredPermission(method: string, pathname: string): Permission
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/probe$/.test(pathname)) return 'read'
   if (method === 'POST' && /^\/api\/bindings\/[^/]+\/(rules-check|pattern-counts)$/.test(pathname))
     return 'read'
-  if (method === 'POST' && /^\/api\/bindings\/[^/]+\/(apply-template|discard-draft)$/.test(pathname))
+  if (method === 'POST' && /^\/api\/bindings\/[^/]+\/(apply-template|discard-draft|replicate)$/.test(pathname))
     return 'bindings:write'
   if (
     method === 'POST' &&

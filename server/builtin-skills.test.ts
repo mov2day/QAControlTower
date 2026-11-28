@@ -61,6 +61,7 @@ describe('shipped skills', () => {
 describe('QA craft skills', () => {
   it('are built in, apply to any stack, and ship their reference files', async () => {
     expect(Object.keys(CRAFT_SKILLS).sort()).toEqual([
+      'env-setup',
       'qa-failure-triage',
       'qa-non-functional',
       'qa-test-design',
@@ -80,7 +81,8 @@ describe('QA craft skills', () => {
     expect(craftSkillsForAgent('planner')).toEqual(['qa-test-design', 'qa-non-functional'])
     expect(craftSkillsForAgent('executer')).toEqual(['qa-failure-triage'])
     expect(craftSkillsForAgent('verifier')).toEqual(['qa-failure-triage', 'qa-test-review'])
-    expect(craftSkillsForAgent('reviewer')).toEqual(Object.keys(CRAFT_SKILLS))
+    expect(craftSkillsForAgent('reviewer')).toEqual(Object.keys(CRAFT_SKILLS).filter((id) => id !== 'env-setup'))
+    expect(craftSkillsForAgent('setup')).toEqual(['env-setup'])
     expect(craftSkillsForAgent('orchestrator')).toEqual([])
     expect(craftSkillsForAgent('web-reader')).toEqual([])
   })

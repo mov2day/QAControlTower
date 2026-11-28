@@ -23,6 +23,7 @@ describe('roles', () => {
     expect(requiredPermission('GET', '/api/state')).toBe('read')
     expect(requiredPermission('PUT', '/api/bindings/bnd_1')).toBe('bindings:write')
     expect(requiredPermission('POST', '/api/bindings/bnd_1/publish')).toBe('publish')
+    expect(requiredPermission('POST', '/api/bindings/bnd_1/replicate')).toBe('bindings:write')
     expect(requiredPermission('POST', '/api/bindings/bnd_1/discard-draft')).toBe('bindings:write')
     expect(requiredPermission('GET', '/api/bindings/bnd_1/published-config')).toBe('read')
     expect(requiredPermission('POST', '/api/bindings/bnd_1/revoke')).toBe('revoke')

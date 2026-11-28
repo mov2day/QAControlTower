@@ -318,6 +318,16 @@ export async function handleHook(input, context) {
       if (call.tool !== "task" || rules.role !== "orchestrator" || input.agent_id || !policy.pipeline) return {}
       const pipeline = policy.pipeline
       const child = call.target
+      // An on-demand helper (setup) sits outside the stage order: it runs once per human approval, and the
+      // pipeline resumes where it stopped afterwards, so it never touches the stage records.
+      if ((pipeline.helpers || []).includes(child)) {
+        const approved = state.helperApprovals || (state.helperApprovals = {})
+        if (!approved[child]) {
+          return refuse("task", child, "HELPER-NEEDS-APPROVAL", "The " + child + " agent installs software, so a person must approve it first. Tell the user what it will run and ask them to type /approve " + child + ", then delegate again.")
+        }
+        delete approved[child]
+        return {}
+      }
       expireStale()
       const busy = Object.values(state.pending).concat(Object.values(state.running))[0]
       if (busy) {
@@ -493,6 +503,19 @@ export async function handleHook(input, context) {
           summary: message,
           payload: accepted ? { kind: "scope", intent: wanted, source: "override" } : undefined,
         })
+        return context(message)
+      }
+      if (command && (policy.pipeline.helpers || []).includes((command[2].trim().split(/\s+/)[0] || "").toLowerCase())) {
+        const helper = command[2].trim().split(/\s+/)[0].toLowerCase()
+        const approve = command[1] === "approve"
+        if (approve) (state.helperApprovals || (state.helperApprovals = {}))[helper] = true
+        else if (state.helperApprovals) delete state.helperApprovals[helper]
+        const message = approve
+          ? "[Control Tower] A human approved the '" + helper + "' agent for one run. Delegate to it now with exactly the commands you described, then resume the original request at the stage that was waiting on it."
+          : "[Control Tower] A human declined the '" + helper + "' agent. Do not run it; say what could not be done without it and stop."
+        const ruleId = approve ? "HUMAN-APPROVE" : "HUMAN-REJECT"
+        trace({ category: "review", status: "allowed", tool: "command", target: helper, ruleId, summary: message })
+        report({ kind: "pipeline", tool: "command", target: helper, ruleId, detail: message })
         return context(message)
       }
       if (command) {

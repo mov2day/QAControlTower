@@ -49,6 +49,12 @@ export const REVIEW_RUBRIC: Record<Stage, string> = {
     '- An assertion was deleted, loosened or skipped, or retries were added to hide a failure.',
     '- Fixed sleeps, dependence on another test or on its order, or reliance on data the test did not create.',
     '- A secret, token or real personal data is written into the code.',
+    'For Playwright tests, these are also blocking:',
+    '- A locator is a layout selector, `.nth()` on a list or text that changes per run without a stated reason.',
+    '- Each test signs in through the UI, hard-codes a host, or relies on records it did not create.',
+    '- A test only asserts that a control is visible after a click, not the state the click should cause.',
+    '- Reusable widgets or roles are driven by copy-pasted steps instead of a fixture or component object.',
+    'Minor: a missing @smoke or feature tag, missing trace or screenshot configuration, a missing accessibility check.',
     'Minor: naming, small duplication, a helper that could be reused.',
   ].join('\n'),
   execute: [

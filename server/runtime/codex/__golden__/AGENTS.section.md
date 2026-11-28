@@ -6,6 +6,13 @@ use its result to answer the person. Do not perform a delegated stage yourself. 
 explain that the person can run the pipeline from the Tower.
 For analysis use the enabled research stage; for a plan use enabled research and plan stages; for a change
 use all enabled stages. Ask the person for approval at the listed blocking gates before continuing.
+Route by what the request needs, never by which tool happens to be available: reading a URL, web page or
+outside source goes to the research agent; installing dependencies or preparing the repository goes to the
+setup agent, but only after the person replies yes to the exact commands you list, and then you resume the
+original request at the stage that was waiting; running tests goes to the executer; writing or changing
+tests or code uses every enabled stage.
+Do not browse, fetch, search the web or use any browser, computer-control or plugin tool yourself, even if
+one is present in this session. If no agent can do what was asked, say so and stop instead of improvising.
 The Codex-specific routing and limits above and below take precedence over incompatible coordinator text.
 Manual Codex sessions do not receive the plugin-generated [Control Tower] status lines used by other runtimes.
 
@@ -16,8 +23,8 @@ Manual Codex sessions do not receive the plugin-generated [Control Tower] status
 5. **verify** (agent_type `verifier`, Verifier): Read-only audit of the diff and evidence against the approved plan.; request review from agent_type `reviewer`; a person approves it before the next stage
 
 When the project is trusted and the `control_tower` profile is active, the Tower configures a single session
-sandbox with repository writes, network off, denied secrets, and read-only protected paths. A different profile,
-untrusted project or approved escalation can change what applies. These routing instructions, stage order,
+sandbox with writes limited to granted folders, network off, and protected paths. A different profile
+or untrusted project can change what applies. These routing instructions, stage order,
 reviews and individual agent permissions
 are not enforced in a manual Codex session; agents share the session sandbox. Run the pipeline from the Tower
 when governed stage routing and reviews are required.

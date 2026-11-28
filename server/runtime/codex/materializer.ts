@@ -25,6 +25,9 @@ import type { DeployRequest, RuntimeMaterializer } from '../types.js'
 import { compileCodex, type CodexConfig } from './compile.js'
 import { towerCodexHome } from './driver-home.js'
 import { CODEX_LAYOUT } from './layout.js'
+import { readMcpServerTable, serverDefinition, userCodexHome } from './mcp-discovery.js'
+import { installTowerPlugins } from './plugin-sync.js'
+import { discoverCodexPlugins, readCodexPluginServers } from './plugins.js'
 import { InvalidCodexFileError, mergeAgentsMd, mergeCodexConfig, type CodexManifest } from './merge.js'
 import {
   readCodexConfig,
@@ -46,8 +49,12 @@ const OWNED_GITIGNORE = 'state/\nsecret.json\n'
 export interface CodexMaterializerOptions {
   /** Codex's configuration folder for readback; defaults to the Tower's own home. */
   codexHome?: string
+  /** The person's own Codex folder, read for the definitions of servers they allow; defaults to `~/.codex`. */
+  userCodexHome?: string
   command?: string
   version?: (cwd: string) => Promise<string | null>
+  /** Installs allowed plugins into the Tower's home; replaced in tests. */
+  installPlugins?: typeof installTowerPlugins
   readConfig?: (repositoryPath: string, options: CodexQueryOptions) => Promise<ConfigReadResponse>
 }
 
@@ -71,6 +78,18 @@ const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
 /** MCP servers Codex knows for this repository, from its effective configuration. */
 export const mcpServersOf = (response: ConfigReadResponse | null): string[] =>
   Object.keys(((response?.config ?? {}) as TomlTable).mcp_servers ?? {})
+
+/**
+ * Servers the Tower itself wrote a definition for (a command or address in the manifest). They are not Codex's own,
+ * so they are never "switched off" with a bare `enabled = false`, which would leave an invalid entry.
+ */
+export const injectedServers = (previous: CodexManifest | null): string[] => [
+  ...new Set(
+    (previous?.settings ?? [])
+      .filter((entry) => entry.path[0] === 'mcp_servers' && ['command', 'url'].includes(entry.path[2]))
+      .map((entry) => entry.path[1]),
+  ),
+]
 
 /**
  * Writes Codex's own files (`.codex/config.toml`, `.codex/agents`, `.codex/skills`, an `AGENTS.md` section) plus
@@ -122,8 +141,39 @@ export class CodexMaterializer implements RuntimeMaterializer {
       )
       return null
     })
-    const config = compileCodex(binding, { repositoryPath: repo, mcpServers: mcpServersOf(before) })
+    // Allowed plugins are installed into the Tower's home now, so a plugin Codex cannot install is reported at
+    // publish and not first discovered by a stage that runs without it.
+    const pluginIds = (binding.pluginAccess ?? []).map((entry) => entry.id)
+    if (pluginIds.length > 0) {
+      const sync = await (this.options.installPlugins ?? installTowerPlugins)({
+        ids: pluginIds,
+        userHome: this.options.userCodexHome ?? userCodexHome(),
+        query: this.query(),
+        cwd: repo,
+      })
+      notes.push(...sync.notes)
+    }
     const previous = JSON.parse((await readText(join(repo, MANIFEST))) ?? 'null') as CodexManifest | null
+    const injected = injectedServers(previous)
+    const own = (binding.mcpAccess ?? []).map((entry) => entry.server)
+    const userHome = this.options.userCodexHome ?? userCodexHome()
+    const userServers =
+      own.length > 0
+        ? {
+            ...(await readCodexPluginServers(userHome)),
+            ...(await readMcpServerTable(join(userHome, 'config.toml'))),
+          }
+        : {}
+    const config = compileCodex(binding, {
+      repositoryPath: repo,
+      plugins: (await discoverCodexPlugins(userHome).catch(() => [])).map((plugin) => plugin.id),
+      mcpServers: mcpServersOf(before).filter((name) => !injected.includes(name)),
+      mcpDefinitions: Object.fromEntries(
+        Object.entries(userServers)
+          .filter(([name]) => own.includes(name))
+          .map(([name, entry]) => [name, serverDefinition(entry)]),
+      ),
+    })
     // Everything that can refuse does so before the first byte is written.
     const { merged, agentsMd } = await this.prepare(repo, config, previous)
     const agentFiles = config.agents.map((agent) => agent.file)
@@ -272,9 +322,16 @@ export class CodexMaterializer implements RuntimeMaterializer {
     const known = (previous?.settings ?? [])
       .filter((entry) => entry.path[0] === 'mcp_servers')
       .map((entry) => entry.path[1])
+      .filter((name) => !injectedServers(previous).includes(name))
     const config = compileCodex(
       { ...binding, status: 'revoked' },
-      { repositoryPath: repo, mcpServers: known },
+      {
+        repositoryPath: repo,
+        mcpServers: known,
+        plugins: (await discoverCodexPlugins(this.options.userCodexHome ?? userCodexHome()).catch(() => [])).map(
+          (plugin) => plugin.id,
+        ),
+      },
     )
     const { merged, agentsMd } = await this.prepare(repo, config, previous)
     await write(repo, AGENTS_MD, agentsMd)

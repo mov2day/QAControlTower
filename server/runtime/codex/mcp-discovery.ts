@@ -6,10 +6,30 @@ import { listLocalTools, mcpReaderId } from '../../mcp.js'
 import { parseToml, type TomlTable } from './toml.js'
 
 /**
- * MCP servers as Codex configures them (`[mcp_servers.<name>]`). The Tower drives Codex from its own home and
- * never applies the person's `~/.codex` to a run, so servers found there are listed for information and cannot be
- * granted until that decision changes. Reading them is read-only: nothing is written to or copied from that folder.
+ * MCP servers as Codex configures them (`[mcp_servers.<name>]`). The Tower drives Codex from its own home, so the
+ * person's `~/.codex` servers are not applied to a run by themselves. They are listed, and the person can allow
+ * one: only then does publishing write its definition (see `serverDefinition`) into the repository's Codex config.
+ * Reading is read-only: nothing is written to the person's folder.
  */
+
+/**
+ * What is safe to copy into a repository file for a user-level server: how to start or reach it, never values that
+ * may be secrets. Environment variables are forwarded by name (`env_vars`) from the Tower's own environment.
+ */
+export function serverDefinition(entry: TomlTable): TomlTable {
+  const out: TomlTable = {}
+  for (const key of ['command', 'url', 'cwd', 'bearer_token_env_var'] as const) {
+    if (typeof entry[key] === 'string') out[key] = entry[key]
+  }
+  const args = strings(entry.args)
+  if (args.length > 0) out.args = args
+  const names = [
+    ...(isTable(entry.env) ? Object.keys(entry.env) : []),
+    ...strings(entry.env_vars),
+  ]
+  if (names.length > 0) out.env_vars = [...new Set(names)]
+  return out
+}
 
 /** The person's own Codex folder: `CODEX_HOME`, else `~/.codex`. */
 export const userCodexHome = (env: NodeJS.ProcessEnv = process.env): string =>
@@ -52,7 +72,7 @@ async function describe(
 ): Promise<McpServerInfo> {
   const { name, entry, source, base } = found
   const remote = typeof entry.url === 'string'
-  const grantable = source !== 'user'
+  const grantable = true
   const info: McpServerInfo = {
     name,
     readerId: mcpReaderId(name),
@@ -63,11 +83,11 @@ async function describe(
     source,
     refreshedAt,
     grantable,
-    ...(grantable
-      ? {}
-      : {
-          note: 'Found in your own Codex configuration. The Tower runs Codex from its own home, so this server is not available in a Tower run.',
-        }),
+    ...(source === 'user'
+      ? {
+          note: 'Found in your own Codex configuration. Allowing it copies its command and address, never its secret values, into the repository’s .codex/config.toml.',
+        }
+      : {}),
   }
   if (remote)
     return { ...info, error: 'Remote servers cannot be listed by the Tower; add tool names manually.' }
@@ -100,6 +120,8 @@ export async function discoverCodexMcp(input: {
   effective: Record<string, TomlTable>
   towerHome: string
   userHome: string
+  /** Servers the person's enabled plugins provide, by name; listed as grantable, never started by the plugin. */
+  pluginServers?: Record<string, TomlTable>
 }): Promise<McpServerInfo[]> {
   const project = await readMcpServerTable(join(input.repositoryPath, '.codex', 'config.toml'))
   const user = await readMcpServerTable(join(input.userHome, 'config.toml'))
@@ -113,6 +135,9 @@ export async function discoverCodexMcp(input: {
     ...Object.entries(user)
       .filter(([name]) => !(name in input.effective) && resolve(input.userHome) !== resolve(input.towerHome))
       .map(([name, entry]) => ({ name, entry, source: 'user' as McpSource, base: input.userHome })),
+    ...Object.entries(input.pluginServers ?? {})
+      .filter(([name]) => !(name in input.effective))
+      .map(([name, entry]) => ({ name, entry, source: 'plugin' as McpSource, base: input.userHome })),
   ]
   const refreshedAt = new Date().toISOString()
   return Promise.all(found.map((item) => describe(item, input.repositoryPath, refreshedAt)))

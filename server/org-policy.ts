@@ -133,6 +133,8 @@ export const configSnapshot = (binding: Binding): PublishedConfig => ({
   budgets: binding.budgets,
   reviewPolicy: binding.reviewPolicy,
   mcpAccess: binding.mcpAccess ?? [],
+  // Only when set, so bindings from before plugins keep their hash.
+  ...(binding.pluginAccess?.length ? { pluginAccess: binding.pluginAccess } : {}),
   baseline: binding.baseline ?? null,
   defaultModel: binding.defaultModel,
   revokedSkills: (binding.revokedSkills ?? []).map((entry) => entry.id),
@@ -141,6 +143,8 @@ export const configSnapshot = (binding: Binding): PublishedConfig => ({
   ...(binding.requiredGuarantees?.length
     ? { requiredGuarantees: [...binding.requiredGuarantees].sort() }
     : {}),
+  // Only when set, so bindings from before output folders keep their hash.
+  ...(binding.commandOutputFolders?.length ? { commandOutputFolders: [...binding.commandOutputFolders] } : {}),
 })
 
 /** Identity of everything an agent runs under, so unpublished edits can be told from what is enforced. */
@@ -162,8 +166,22 @@ export function restorePublishedConfig(binding: Binding, config: PublishedConfig
   binding.budgets = copy.budgets
   binding.reviewPolicy = copy.reviewPolicy
   binding.mcpAccess = copy.mcpAccess
+  binding.pluginAccess = copy.pluginAccess?.length ? copy.pluginAccess : undefined
   binding.baseline = copy.baseline ?? undefined
   binding.defaultModel = copy.defaultModel
   binding.offline = copy.offline ?? undefined
   binding.requiredGuarantees = copy.requiredGuarantees?.length ? copy.requiredGuarantees : undefined
+  binding.commandOutputFolders = copy.commandOutputFolders?.length ? copy.commandOutputFolders : undefined
+}
+
+/**
+ * The binding as a run must see it: the configuration that was published, with the live parts (revocation,
+ * revoked skills) left as they are. Saved but unpublished edits never reach a run through this.
+ */
+export function publishedBinding(binding: Binding): Binding {
+  const config = binding.lastDeployment?.config
+  if (!config) return binding
+  const copy = structuredClone(binding)
+  restorePublishedConfig(copy, config)
+  return copy
 }

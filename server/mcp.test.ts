@@ -76,6 +76,19 @@ describe('MCP readers', () => {
     expect(permissionOf(config, 'implementer').task).toBe('deny')
   })
 
+  it('rebuilds reader tools and delegation from current grants when agent records contain stale capabilities', () => {
+    const source = binding()
+    const writer = source.agents.find((agent) => agent.id === 'implementer')!
+    writer.mcpTools = ['old_write']
+    writer.pluginSkills = ['old:skill']
+    writer.authority.delegation = { enabled: true, allowedAgents: ['mcp-aria-android-qa'], maxDepth: 1 }
+    const policy = compilePluginPolicy(source, 'http://t')
+    expect(policy.agents.implementer.mcpTools).toEqual([])
+    expect(policy.agents.implementer.skills).not.toContain('old:skill')
+    expect(policy.agents.implementer.delegation.allowedAgents).toEqual([])
+    expect(policy.agents.research.delegation.allowedAgents).toContain('mcp-aria-android-qa')
+  })
+
   it('tells a stage agent which readers it can use', () => {
     const planner = compileConfig(binding()).agent.planner as { prompt: string }
     expect(planner.prompt).toContain('- mcp-aria-android-qa:')

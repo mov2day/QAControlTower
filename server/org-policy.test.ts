@@ -228,7 +228,7 @@ describe('configHash', () => {
     const b = binding()
     const before = configHash(b)
     expect(configHash(binding())).toBe(before)
-    b.agents.find((a) => a.id === 'implementer')!.authority.edit.allow = ['tests/**']
+    b.agents.find((a) => a.id === 'implementer')!.authority.edit.allow = ['tests/generated/**']
     const edited = configHash(b)
     expect(edited).not.toBe(before)
     b.baseline = { denyRead: [], denyEdit: ['x/**'], denyCommands: [] }

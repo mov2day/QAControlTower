@@ -134,6 +134,7 @@ export interface TemplateResult {
   reviewPolicy: ReviewPolicy
   governance: NonNullable<Binding['governance']>
   offline: OfflineConfig
+  commandOutputFolders?: string[]
 }
 
 /**
@@ -183,6 +184,10 @@ export function applyTemplate(binding: Binding, templateId: string, input: Templ
       ...executer.authority.bash,
       default: 'deny',
       allow: params.command ? [params.command] : [],
+      deny: [
+        ...executer.authority.bash.deny,
+        ...(template.stack === 'playwright' ? ['npx playwright test*--update-snapshots*', 'npx playwright codegen*'] : []),
+      ],
     }
   }
   const reader = get('web-reader')
@@ -213,5 +218,9 @@ export function applyTemplate(binding: Binding, templateId: string, input: Templ
     },
     governance: { requireInstructionApproval: true },
     offline: { mode: 'fail-closed', ttlMinutes: 24 * 60, graceMinutes: 0 },
+    // Reports, traces and screenshots, so the test command can produce evidence without writing application source.
+    ...(template.stack === 'playwright'
+      ? { commandOutputFolders: ['test-results', 'playwright-report', 'blob-report'] }
+      : {}),
   }
 }

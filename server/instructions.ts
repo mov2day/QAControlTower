@@ -106,9 +106,17 @@ export function approveInstruction(
 }
 
 /** Records which revision each agent ran under for this policy version. */
-export function markPublished(binding: Binding, policyVersion: number) {
-  for (const agent of binding.agents) {
-    const hash = sha256(agent.prompt)
+export function markPublished(
+  binding: Binding,
+  policyVersion: number,
+  /** The instructions that were actually deployed; defaults to what the binding holds now. */
+  sent: { agentId: string; hash: string }[] = binding.agents.map((agent) => ({
+    agentId: agent.id,
+    hash: sha256(agent.prompt),
+  })),
+) {
+  for (const { agentId, hash } of sent) {
+    const agent = { id: agentId }
     const version = (binding.instructionVersions ?? []).findLast(
       (entry) => entry.agentId === agent.id && entry.hash === hash,
     )

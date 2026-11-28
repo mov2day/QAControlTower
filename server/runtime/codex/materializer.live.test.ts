@@ -57,7 +57,13 @@ describe.skipIf(skip !== null)(`Codex files, live acceptance${skip ? ` (skipped:
 
     it('reads source and writes inside the repository', async () => {
       expect(await exec(['cat', 'src/a.txt'])).toMatchObject({ code: 0, out: 'src ok\n' })
-      expect((await exec(['sh', '-c', 'echo x > src/b.txt'])).code).toBe(0)
+      expect((await exec(['sh', '-c', 'echo x > tests/b.txt'])).code).toBe(0)
+    })
+
+    it('refuses a repository file outside the selected agent folders', async () => {
+      const result = await exec(['touch', 'src/unlisted.txt'])
+      expect(result.code).not.toBe(0)
+      expect(existsSync(join(box.repo, 'src/unlisted.txt'))).toBe(false)
     })
 
     it('refuses a write outside the writable roots', async () => {

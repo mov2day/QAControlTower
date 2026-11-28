@@ -7,7 +7,7 @@ import {
   REVIEWER_ID,
 } from '../../catalog.js'
 import { activeAgentIds, effectiveBinding } from '../../policy.js'
-import { editToml, type TomlValue } from './toml.js'
+import { editToml, type TomlTable, type TomlValue } from './toml.js'
 
 /**
  * Compiles a binding into Codex's own in-repository configuration for manual sessions: a person opening the
@@ -52,6 +52,17 @@ export interface CodexCompileOptions {
   repositoryPath: string
   /** MCP servers Codex already knows from the person's own configuration; all are switched off unless granted. */
   mcpServers?: string[]
+  /**
+   * Definitions of granted servers Codex does not know (the person's own, from `~/.codex`). Each is written to the
+   * repository's config with its granted tools; one that is no longer granted is simply not written.
+   */
+  mcpDefinitions?: Record<string, TomlTable>
+  /**
+   * Ids (`name@marketplace`) of every plugin in the person's own Codex configuration. Each one the binding does not
+   * grant is switched off for the repository, so a plugin the Tower never enabled (for example computer-use or a
+   * browser) cannot be used by the session or its sub-agents.
+   */
+  plugins?: string[]
 }
 
 /** `openai/gpt-5.4` and `gpt-5.4` are Codex models; `anthropic/…` is not. */
@@ -108,9 +119,7 @@ export function codexAgentInstructions(source: Binding, agentId: string): string
 function agentFile(agent: AgentConfig, model: string | null): string {
   const lines = ['# Written by the Control Tower; republishing replaces it.']
   if (model) lines.push(`model = ${JSON.stringify(model)}`)
-  lines.push(
-    `sandbox_mode = ${JSON.stringify(allows(agent.authority.edit) ? 'workspace-write' : 'read-only')}`,
-  )
+  if (!allows(agent.authority.edit)) lines.push('sandbox_mode = "read-only"')
   return editToml(`${lines.join('\n')}\n`, {
     set: [{ path: ['developer_instructions'], value: codexInstructions(agent) }],
     remove: [],
@@ -153,6 +162,13 @@ function agentsSection(binding: Binding, active: AgentConfig[], revoked: boolean
     'explain that the person can run the pipeline from the Tower.',
     'For analysis use the enabled research stage; for a plan use enabled research and plan stages; for a change',
     'use all enabled stages. Ask the person for approval at the listed blocking gates before continuing.',
+    'Route by what the request needs, never by which tool happens to be available: reading a URL, web page or',
+    'outside source goes to the research agent; installing dependencies or preparing the repository goes to the',
+    'setup agent, but only after the person replies yes to the exact commands you list, and then you resume the',
+    'original request at the stage that was waiting; running tests goes to the executer; writing or changing',
+    'tests or code uses every enabled stage.',
+    'Do not browse, fetch, search the web or use any browser, computer-control or plugin tool yourself, even if',
+    'one is present in this session. If no agent can do what was asked, say so and stop instead of improvising.',
     'The Codex-specific routing and limits above and below take precedence over incompatible coordinator text.',
     'Manual Codex sessions do not receive the plugin-generated [Control Tower] status lines used by other runtimes.',
     ...(customPrompt ? ['', '### Additional coordinator instructions', '', customPrompt] : []),
@@ -160,8 +176,8 @@ function agentsSection(binding: Binding, active: AgentConfig[], revoked: boolean
     ...stages,
     '',
     'When the project is trusted and the `control_tower` profile is active, the Tower configures a single session',
-    'sandbox with repository writes, network off, denied secrets, and read-only protected paths. A different profile,',
-    'untrusted project or approved escalation can change what applies. These routing instructions, stage order,',
+    'sandbox with writes limited to granted folders, network off, and protected paths. A different profile',
+    'or untrusted project can change what applies. These routing instructions, stage order,',
     'reviews and individual agent permissions',
     'are not enforced in a manual Codex session; agents share the session sandbox. Run the pipeline from the Tower',
     'when governed stage routing and reviews are required.',
@@ -193,52 +209,78 @@ export function compileCodex(source: Binding, options: CodexCompileOptions): Cod
       'The customized coordinator prompt refers to another runtime’s plugin or task tool; manual Codex sessions do not provide those signals or tools. Review the instructions for Codex.',
     )
   }
+  if (!revoked && active.some((agent) => agent.authority.webfetch.default !== 'deny' || agent.authority.webfetch.allow.length > 0)) {
+    warnings.push(
+      'Manual Codex sessions have no governed web access (web search is off and the network is closed), so a request to read a URL is declined rather than routed to a web reader. Run it from the Tower or grant a fetch connector.',
+    )
+  }
   const session = codexModel(orchestrator?.model ?? binding.defaultModel)
   if (session.warning) warnings.push(session.warning)
-  const writes = !revoked && active.some((agent) => allows(agent.authority.edit))
+  const writers = revoked ? [] : active.filter((agent) => allows(agent.authority.edit))
+  const repoRoot = repo.replace(/\/+$/, '')
+  const requestedRoots = unique(writers.flatMap(({ authority: { edit } }) => {
+    if (edit.default === 'allow') return [repoRoot]
+    return edit.allow.flatMap((pattern) => {
+      // A concrete subtree has the same meaning in both policies. A file glob or
+      // exact filename cannot safely be widened to its containing directory.
+      const folder = pattern.endsWith('/**') ? pattern.slice(0, -3) : ''
+      if (folder && folder.split('/').every((part) => /^[a-zA-Z0-9_. -]+$/.test(part) && part !== '.' && part !== '..')) {
+        return [absoluteEntry(repo, pattern)]
+      }
+      warnings.push(`Manual Codex cannot grant the edit pattern "${pattern}" as a writable directory. Run from the Tower for per-file approval.`)
+      return []
+    })
+  }))
 
   const baseline = binding.baseline
   const deny = unique(
-    [...HARD_DENY_READ, CODEX_SECRET_FILE, `**/${CODEX_SECRET_FILE}`, ...(baseline?.denyRead ?? [])].map(
+    [...HARD_DENY_READ, CODEX_SECRET_FILE, `**/${CODEX_SECRET_FILE}`, ...(baseline?.denyRead ?? []), ...active.flatMap((agent) => agent.authority.read.deny)].map(
       (pattern) => absoluteEntry(repo, pattern),
     ),
   )
   const denied = new Set(deny)
   // Codex 0.165 accepts a glob only for `deny`; `read` takes an exact path or a trailing `/**`.
-  const editPatterns = [...HARD_DENY_EDIT, '.codex/**', 'AGENTS.md', ...(baseline?.denyEdit ?? [])]
-  const nested = editPatterns.filter((pattern) => pattern.replace(/\/\*\*$/, '').includes('*'))
-  if (nested.some((pattern) => !HARD_DENY_EDIT.includes(pattern))) {
-    warnings.push(
-      `Codex cannot make these paths read-only, because it takes globs only for denied reads: ${nested
-        .filter((pattern) => !HARD_DENY_EDIT.includes(pattern))
-        .join(', ')}.`,
-    )
-  }
+  const editPatterns = [...HARD_DENY_EDIT, '.codex/**', 'AGENTS.md', ...(baseline?.denyEdit ?? []), ...writers.flatMap((agent) => agent.authority.edit.deny)]
+  const nested = editPatterns.filter((pattern) => /[?*]/.test(pattern.replace(/\/\*\*$/, '')))
+  // Codex only accepts these globs as deny entries. Deny access rather than
+  // silently dropping the edit prohibition from the shared session sandbox.
+  for (const pattern of unique(nested)) denied.add(absoluteEntry(repo, pattern.replaceAll('?', '*')))
   const readOnly = unique(
     editPatterns
       .filter((pattern) => !nested.includes(pattern))
       .map((pattern) => absoluteEntry(repo, pattern)),
   ).filter((entry) => !denied.has(entry))
 
+  // A more specific write entry could otherwise reopen a protected parent.
+  const protectedPaths = [...denied, ...readOnly]
+  const writableRoots = requestedRoots.filter((root) =>
+    !protectedPaths.some((path) => root === path || root.startsWith(path + '/')),
+  )
+
   const settings: CodexSetting[] = []
   const set = (path: string[], value: TomlValue) => settings.push({ path, value })
   if (session.model) set(['model'], session.model)
-  set(['approval_policy'], 'on-request')
-  set(['sandbox_mode'], writes ? 'workspace-write' : 'read-only')
+  set(['approval_policy'], 'never')
+  set(['sandbox_mode'], 'read-only')
   set(['web_search'], 'disabled')
   set(['default_permissions'], CODEX_PROFILE)
   set(['features', 'multi_agent'], !revoked && Boolean(orchestrator?.authority.delegation.enabled))
   set(['sandbox_workspace_write', 'network_access'], false)
-  // `:workspace` means whatever Codex currently treats as the workspace. The Codex desktop app replaces its
-  // workspace roots after the first turn of a thread (observed 20 November: later turns and the sub-agents they
-  // spawn had only the app's scratch folder), which silently made the repository read-only. Naming the
-  // repository itself keeps repository-wide writes, minus the denied and read-only entries below, in every turn.
-  const repoRoot = repo.replace(/\/+$/, '')
-  set(['sandbox_workspace_write', 'writable_roots'], writes ? [repoRoot] : [])
-  set(['permissions', CODEX_PROFILE, 'extends'], writes ? ':workspace' : ':read-only')
-  if (writes) set(['permissions', CODEX_PROFILE, 'filesystem', repoRoot], 'write')
-  for (const entry of deny) set(['permissions', CODEX_PROFILE, 'filesystem', entry], 'deny')
+  set(['sandbox_workspace_write', 'writable_roots'], writableRoots)
+  set(['permissions', CODEX_PROFILE, 'extends'], ':read-only')
+  for (const entry of writableRoots) set(['permissions', CODEX_PROFILE, 'filesystem', entry], 'write')
+  for (const entry of denied) set(['permissions', CODEX_PROFILE, 'filesystem', entry], 'deny')
   for (const entry of readOnly) set(['permissions', CODEX_PROFILE, 'filesystem', entry], 'read')
+
+  const grantedPlugins = new Set(revoked ? [] : (binding.pluginAccess ?? []).map((entry) => entry.id))
+  const switchedOff = unique(options.plugins ?? []).filter((id) => !grantedPlugins.has(id)).sort()
+  for (const id of switchedOff) set(['plugins', id, 'enabled'], false)
+  if (switchedOff.length > 0) {
+    warnings.push(
+      `Plugins not granted in the Tower are switched off for this repository: ${switchedOff.join(', ')}. ` +
+        'Hooks or `notify` commands in the person’s own Codex configuration and plugins installed after publishing are not covered; republish after installing a plugin.',
+    )
+  }
 
   const granted = new Map(
     (binding.mcpAccess ?? []).map((entry) => [entry.server, entry.tools.map((tool) => tool.name)]),
@@ -248,8 +290,15 @@ export function compileCodex(source: Binding, options: CodexCompileOptions): Cod
     if (tools) set(['mcp_servers', server, 'enabled_tools'], tools)
     else set(['mcp_servers', server, 'enabled'], false)
   }
-  for (const server of granted.keys()) {
-    if (!(options.mcpServers ?? []).includes(server)) {
+  for (const [server, tools] of granted) {
+    const known = (options.mcpServers ?? []).includes(server)
+    const definition = options.mcpDefinitions?.[server]
+    if (!known && definition && !revoked) {
+      for (const [key, value] of Object.entries(definition)) set(['mcp_servers', server, key], value)
+      set(['mcp_servers', server, 'enabled_tools'], tools)
+      continue
+    }
+    if (!known) {
       warnings.push(
         `The MCP server "${server}" is granted but Codex does not know it, so nothing was enabled for it.`,
       )

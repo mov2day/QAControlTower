@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import type { McpServerInfo, McpSource } from '../../../src/types.js'
+import type { ConnectorInfo, McpServerInfo, McpSource } from '../../../src/types.js'
 import { listLocalTools, mcpReaderId } from '../../mcp.js'
 import { MANAGED_SETTINGS_PATHS } from './managed-settings.js'
+import { discoverClaudeConnectors, connectorServerName } from './connectors.js'
 import { TOWER_SERVER } from './tools.js'
 
 /** One MCP server entry as Claude Code's own config files write it. */
@@ -27,6 +28,9 @@ export interface ClaudeMcpLocations {
   configDir?: string
   /** The folder of the organisation's `managed-mcp.json`; null to skip it. */
   managedDir?: string | null
+  /** Account connectors, as `claude mcp list` reports them. Defaults to asking Claude Code, except when a different
+   * home is given: connectors belong to the signed-in account, not to a folder, so there is nothing to ask. */
+  connectors?: (repositoryPath: string) => Promise<ConnectorInfo[]>
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -149,7 +153,23 @@ export async function discoverClaudeMcpServers(
   const resolved = typeof locations === 'string' ? { home: locations, managedDir: null } : locations
   const sources = await readClaudeMcpSources(repositoryPath, resolved)
   const refreshedAt = new Date().toISOString()
-  return Promise.all(
+  // Account connectors (Atlassian, GitHub…) are not in any file; Claude Code itself reports them. Their tools
+  // cannot be listed without a model, so they are granted by naming tools, like hosted servers.
+  const connectors: McpServerInfo[] = (await (resolved.connectors ?? (resolved.home ? async () => [] : discoverClaudeConnectors))(repositoryPath).catch(() => []))
+    .filter((connector) => connector.source === 'account')
+    .map((connector) => ({
+      name: connectorServerName(connector.id),
+      readerId: mcpReaderId(connectorServerName(connector.id)),
+      type: 'remote' as const,
+      enabled: !/fail|auth/i.test(connector.status),
+      tools: [],
+      error: 'Connector tools cannot be listed by the Tower; add tool names manually (for example getJiraIssue).',
+      source: 'account' as const,
+      refreshedAt,
+      grantable: true,
+      note: `Your claude.ai connector "${connector.name}" (${connector.status}). Allowing it starts Tower runs without the strict MCP filter that hides account connectors; the repository's grants and the Tower hook still decide which tools run.`,
+    }))
+  const fromFiles = await Promise.all(
     Object.entries(sources).map(async ([name, { entry, source }]): Promise<McpServerInfo> => {
       const base = { name, readerId: mcpReaderId(name), enabled: true, source, refreshedAt, grantable: true }
       if (!entry.command) {
@@ -176,4 +196,5 @@ export async function discoverClaudeMcpServers(
       }
     }),
   )
+  return [...fromFiles, ...connectors]
 }

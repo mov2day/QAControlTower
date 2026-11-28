@@ -1,8 +1,8 @@
 # Keys listed in .codex/control-tower/managed.json are set by the Control Tower and restored on every
 # publish. Everything else here is yours.
 model = "gpt-5.4"
-approval_policy = "on-request"
-sandbox_mode = "workspace-write"
+approval_policy = "never"
+sandbox_mode = "read-only"
 web_search = "disabled"
 default_permissions = "control_tower"
 
@@ -11,13 +11,14 @@ multi_agent = true
 
 [sandbox_workspace_write]
 network_access = false
-writable_roots = ["/work/demo"]
+writable_roots = ["/work/demo/docs/plans", "/work/demo/tests"]
 
 [permissions.control_tower]
-extends = ":workspace"
+extends = ":read-only"
 
 [permissions.control_tower.filesystem]
-"/work/demo" = "write"
+"/work/demo/docs/plans" = "write"
+"/work/demo/tests" = "write"
 "/work/demo/*.env" = "deny"
 "/work/demo/**/.env" = "deny"
 "/work/demo/*.env.*" = "deny"
@@ -32,6 +33,9 @@ extends = ":workspace"
 "/work/demo/**/.opencode/control-tower/secret.json" = "deny"
 "/work/demo/.codex/control-tower/secret.json" = "deny"
 "/work/demo/**/.codex/control-tower/secret.json" = "deny"
+"/work/demo/**/.opencode/**" = "deny"
+"/work/demo/**/.git/**" = "deny"
+"/work/demo/**/.github/workflows/**" = "deny"
 "/work/demo/.opencode" = "read"
 "/work/demo/.git" = "read"
 "/work/demo/.github/workflows" = "read"
@@ -60,6 +64,10 @@ config_file = "agents/implementer.toml"
 [agents.executer]
 description = "Runs only the allowlisted verification commands and reports results."
 config_file = "agents/executer.toml"
+
+[agents.setup]
+description = "Installs dependencies and browsers and prepares the repository to run, after a person approves."
+config_file = "agents/setup.toml"
 
 [agents.verifier]
 description = "Read-only audit of the diff and evidence against the approved plan."

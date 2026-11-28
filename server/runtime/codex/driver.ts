@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Binding, CommandRecord, LaunchContext, Usage } from '../../../src/types.js'
 import type { PluginPolicy } from '../../policy.js'
@@ -84,6 +84,11 @@ export interface CodexDriverOptions {
    * from here; a stage without a binding does not start.
    */
   binding(repositoryPath: string): Binding | null | undefined
+  /**
+   * Plugins this repository allowed, made ready in the Tower's home just before its server starts and written into
+   * the home's config. Absent: none is loaded.
+   */
+  plugins?(repositoryPath: string): Promise<{ id: string; marketplace: string; source: string }[]>
   /**
    * The Tower's own Codex home, signed in once by the person (`driver-home.ts`); defaults to
    * `towerCodexHome()`. The driver rewrites its `config.toml`. Never `~/.codex`, and there is no fallback to it.
@@ -337,7 +342,8 @@ export class CodexDriver implements RuntimeDriver {
         sandbox: stageSandbox(policy, agent, repositoryPath),
       })),
     )
-    writeFileSync(join(codexHome, 'config.toml'), codexConfigToml([...this.profiles.values()].flat()))
+    const plugins = (await this.options.plugins?.(repositoryPath)) ?? []
+    writeFileSync(join(codexHome, 'config.toml'), codexConfigToml([...this.profiles.values()].flat(), plugins))
     const transport =
       this.options.connect?.(repositoryPath, codexHome) ??
       spawnAppServer({ codexHome, cwd: repositoryPath, env: childEnvironment(process.env).env })
@@ -468,7 +474,11 @@ export class CodexDriver implements RuntimeDriver {
         if (session && item.type === 'fileChange') {
           session.announced.set(
             item.id,
-            item.changes.map((change) => change.path),
+            item.changes.flatMap((change) =>
+              change.kind.type === 'update' && change.kind.move_path
+                ? [change.path, resolve(session.repositoryPath, change.kind.move_path)]
+                : [change.path],
+            ),
           )
         }
         return
@@ -528,9 +538,16 @@ export class CodexDriver implements RuntimeDriver {
           for (const change of item.changes) {
             session.changed.push({
               file: relative(session.repositoryPath, change.path) || change.path,
-              status: change.kind.type,
+              status: change.kind.type === 'update' && change.kind.move_path ? 'delete' : change.kind.type,
               patch: change.diff,
             })
+            if (change.kind.type === 'update' && change.kind.move_path) {
+              session.changed.push({
+                file: relative(session.repositoryPath, resolve(session.repositoryPath, change.kind.move_path)),
+                status: 'add',
+                patch: change.diff,
+              })
+            }
           }
         }
         return
@@ -566,6 +583,10 @@ export class CodexDriver implements RuntimeDriver {
       case 'item/fileChange/requestApproval': {
         const request = params as FileChangeRequestApprovalParams
         if (!session || !server) return { decision: 'decline' }
+        if (request.grantRoot != null) {
+          refuse('edit', request.grantRoot, 'The Tower approves individual file changes only.')
+          return { decision: 'decline' }
+        }
         const paths = session.announced.get(request.itemId) ?? []
         if (!paths.length) {
           refuse('edit', '(unknown)', 'Codex asked to change files it had not announced; declined.')

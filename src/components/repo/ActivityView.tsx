@@ -3,7 +3,7 @@ import { Link, NavLink, useNavigate } from 'react-router'
 import { api } from '../../api'
 import type { Tower } from '../../hooks/useTower'
 import { ACTIVITY_VIEWS, repoPath, type ActivityView as View, type NextStep } from '../../lib/readiness'
-import { isActiveRun, type Binding, type Role, type Run, type Stage } from '../../types'
+import { isActiveRun, type Binding, type Role, type Run, type RunScope, type Stage } from '../../types'
 import { ReinstatementPanel } from '../ReinstatementPanel'
 import { RunTimeline } from '../RunTimeline'
 import { TestHistoryPanel } from '../TestHistoryPanel'
@@ -30,6 +30,25 @@ export function ActivityView({ binding, runs, view, canRun, next, role, tower, f
   useEffect(() => {
     if (focusTask > 0) taskInput.current?.focus()
   }, [focusTask])
+  const [preview, setPreview] = useState<{ policyVersion: number; scope: RunScope } | null>(null)
+  useEffect(() => {
+    const text = task.trim()
+    if (text.length < 8 || binding.status !== 'published') {
+      setPreview(null)
+      return
+    }
+    let live = true
+    const timer = setTimeout(() => {
+      api
+        .scopePreview(binding.id, text)
+        .then((found) => live && setPreview(found))
+        .catch(() => live && setPreview(null))
+    }, 300)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [task, binding.id, binding.status, binding.policyVersion])
   const activeRun = runs.find(isActiveRun)
   const neverPublished = binding.status === 'draft' && !binding.lastDeployment
 
@@ -94,7 +113,7 @@ export function ActivityView({ binding, runs, view, canRun, next, role, tower, f
                 <button
                   type="button"
                   className="primary"
-                  disabled={!canRun || task.trim().length < 8 || busy !== null}
+                  disabled={!canRun || task.trim().length < 8 || busy !== null || Boolean(preview?.scope.blocked)}
                   onClick={() =>
                     guard('run', async () => {
                       await api.startRun(binding.id, task.trim(), activeRun !== undefined)
@@ -106,6 +125,17 @@ export function ActivityView({ binding, runs, view, canRun, next, role, tower, f
                   {activeRun ? 'Queue run' : 'Start run'}
                 </button>
               </div>
+              {preview && (
+                <p className={preview.scope.blocked ? 'notice' : 'hint'} aria-live="polite">
+                  {preview.scope.blocked ?? (
+                    <>
+                      Will run {preview.scope.stages.join(', then ')} under policy v{preview.policyVersion}
+                      {preview.scope.skipped.length > 0 && `, skipping ${preview.scope.skipped.join(', ')}`}.{' '}
+                      {preview.scope.reason}
+                    </>
+                  )}
+                </p>
+              )}
               {activeRun && canRun && (
                 <p className="hint">
                   {activeRun.id} is still {activeRun.status.replace(/_/g, ' ')} here. One run at a time works

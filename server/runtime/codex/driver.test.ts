@@ -429,7 +429,7 @@ describe('CodexDriver', () => {
   })
 
   /** A turn that proposes one patch per entry, each touching the given paths, then completes. */
-  const patchTurns = (server: ReturnType<typeof harness>['server'], patches: string[][]) => {
+  const patchTurns = (server: ReturnType<typeof harness>['server'], patches: string[][], moveTo?: string, grantRoot?: string) => {
     const decisions: unknown[] = []
     server.on('turn/steer', (params) => ({ turnId: params.expectedTurnId }))
     server.on('turn/start', (params) => {
@@ -440,7 +440,7 @@ describe('CodexDriver', () => {
           const id = `fc_${++n}`
           const changes = paths.map((path) => ({
             path: join(params.cwd, path),
-            kind: { type: 'update', move_path: null },
+            kind: { type: 'update', move_path: moveTo ?? null },
             diff: '+x',
           }))
           server.notify('item/started', {
@@ -452,6 +452,7 @@ describe('CodexDriver', () => {
             threadId: params.threadId,
             turnId,
             itemId: id,
+            grantRoot,
           })
           decisions.push(answer.decision)
         }
@@ -466,6 +467,18 @@ describe('CodexDriver', () => {
     })
     return decisions
   }
+
+  it.each([
+    ['docs/locked.ts', undefined, 'decline'],
+    ['src/renamed.ts', undefined, 'accept'],
+    [undefined, '/repo', 'decline'],
+  ] as const)('checks move destination %s and directory grant %s', async (moveTo, grantRoot, expected) => {
+    const { driver, server } = harness()
+    const decisions = patchTurns(server, [['src/a.ts']], moveTo, grantRoot)
+    const session = await driver.createSession('/repo', 'Implement')
+    await driver.prompt('/repo', session.id, { agent: 'implementer', text: 'go' })
+    expect(decisions).toEqual([expected])
+  })
 
   it('tells the turn which part of a declined mixed patch it may send again', async () => {
     const { driver, server } = harness()

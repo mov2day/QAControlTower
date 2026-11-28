@@ -70,6 +70,9 @@ const NEGATED_CHANGE =
 const PLAN_ONLY = /\b(?:plan|planning|design)\s+only\b/i
 const READ_ONLY = /\b(?:analysis|research|review|read[- ]only|investigation)\s+only\b|\bread[- ]only\b/i
 
+export const hasExplicitScopeCeiling = (task: string) =>
+  READ_ONLY.test(task) || PLAN_ONLY.test(task) || NEGATED_CHANGE.test(task)
+
 const words = (text: string) => text.toLowerCase().match(/[a-z']+/g) ?? []
 
 export function classifyTask(task: string): {
@@ -125,7 +128,7 @@ export function classifyTask(task: string): {
 
 /**
  * Picks the stages for a request from the stages the repository enabled. Never adds a stage that is
- * disabled, and never returns an empty list.
+ * disabled, and never returns an empty list, except when the request's own ceiling (analysis or plan only) leaves no compatible stage: that is reported as `blocked`.
  */
 export function selectStages(task: string, enabled: Stage[], override?: ScopeIntent | null): RunScope {
   const decided = override
@@ -137,9 +140,15 @@ export function selectStages(task: string, enabled: Stage[], override?: ScopeInt
   const wanted = new Set(INTENT_STAGES[intent])
   let stages = enabled.filter((stage) => wanted.has(stage))
   let reason = decided.reason
+  let blocked: string | undefined
   if (stages.length === 0) {
-    stages = [...enabled]
-    reason = `${reason} None of those stages is enabled here, so every enabled stage runs.`
+    if (decided.intent && intent !== 'change') {
+      // The request set a ceiling (analysis or plan only). Running other stages would exceed it, so stop instead.
+      blocked = `This request is ${intent === 'analysis' ? 'analysis' : 'plan'} only, but this repository has no ${INTENT_STAGES[intent].join(' or ')} stage enabled. Enable ${INTENT_STAGES[intent].join(' or ')} in the pipeline, or start a run that is allowed to change code.`
+    } else {
+      stages = [...enabled]
+      reason = `${reason} None of those stages is enabled here, so every enabled stage runs.`
+    }
   }
   return {
     intent,
@@ -148,5 +157,6 @@ export function selectStages(task: string, enabled: Stage[], override?: ScopeInt
     source,
     reason,
     matched: decided.matched,
+    ...(blocked ? { blocked } : {}),
   }
 }

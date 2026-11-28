@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { dropWrites, emptyEntry, grantAll, grantState, isWrite, revokeAll, toolsOf } from '../lib/mcp-grants'
-import { STAGES, type McpAccess, type McpServerInfo, type Stage } from '../types'
+import { STAGES, type McpAccess, type McpServerInfo, type McpToolInfo, type Stage } from '../types'
 
 interface Props {
   repositoryPath: string
@@ -17,6 +17,7 @@ const SOURCE_LABEL: Record<NonNullable<McpServerInfo['source']>, string> = {
   managed: 'your organisation',
   tower: "the Tower's home",
   runtime: 'the runtime',
+  account: 'your account',
 }
 
 /** The most recent check among the listed servers, as a local time. */
@@ -32,6 +33,10 @@ export function McpAccessPanel({ repositoryPath, access, onChange }: Props) {
   const [servers, setServers] = useState<McpServerInfo[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Tools fetched on request for account connectors, by server; asking costs one short model call.
+  const [fetched, setFetched] = useState<Record<string, McpToolInfo[]>>({})
+  const [fetching, setFetching] = useState<string | null>(null)
+  const [fetchError, setFetchError] = useState<Record<string, string>>({})
   const [manual, setManual] = useState<Record<string, string>>({})
   const [open, setOpen] = useState<Set<string>>(new Set())
   // What "Allow this server" grants: only read-only tools until the person turns this off for the server.
@@ -87,8 +92,22 @@ export function McpAccessPanel({ repositoryPath, access, onChange }: Props) {
   }
 
   const known = new Set((servers ?? []).map((server) => server.name))
+  const listTools = async (server: string) => {
+    setFetching(server)
+    setFetchError({ ...fetchError, [server]: '' })
+    try {
+      setFetched({ ...fetched, [server]: await api.connectorTools(repositoryPath, server) })
+    } catch (caught) {
+      setFetchError({ ...fetchError, [server]: caught instanceof Error ? caught.message : 'Listing failed.' })
+    } finally {
+      setFetching(null)
+    }
+  }
+
   const listed: McpServerInfo[] = [
-    ...(servers ?? []),
+    ...(servers ?? []).map((server) =>
+      fetched[server.name] ? { ...server, tools: fetched[server.name], error: null } : server,
+    ),
     ...access
       .filter((entry) => !known.has(entry.server))
       .map((entry) => ({
@@ -195,7 +214,7 @@ export function McpAccessPanel({ repositoryPath, access, onChange }: Props) {
                 open the list and pick tools one by one.
               </p>
             )}
-            {server.grantable === false && server.note && <p className="hint">{server.note}</p>}
+            {server.note && <p className="hint">{server.note}</p>}
             {server.error && <p className="hint">{server.error}</p>}
             {expanded && (
               <>
@@ -222,6 +241,15 @@ export function McpAccessPanel({ repositoryPath, access, onChange }: Props) {
                     )
                   })}
                 </ul>
+                {server.source === 'account' && canGrant && (
+                  <div className="row">
+                    <button type="button" disabled={fetching === server.name} onClick={() => void listTools(server.name)}>
+                      {fetching === server.name ? 'Asking Claude Code…' : 'List tools'}
+                    </button>
+                    <span className="hint">One short model call on your Claude login; nothing is called on the connector.</span>
+                    {fetchError[server.name] && <span className="error">{fetchError[server.name]}</span>}
+                  </div>
+                )}
                 {server.type === 'remote' && canGrant && (
                   <div className="row">
                     <input

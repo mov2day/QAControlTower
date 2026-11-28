@@ -1,3 +1,4 @@
+import { configSnapshot } from './org-policy.js'
 // @vitest-environment node
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -533,6 +534,24 @@ describe('repair authorization', () => {
     })
     expect(fake.prompts).toEqual(['implementer', 'executer', 'implementer', 'executer'])
     expect(store.get().audit.some((e) => e.detail.includes('Authorized by dana (owner)'))).toBe(true)
+  })
+
+  it('judges the repair budget by the published settings, not by a saved draft edit', async () => {
+    failing()
+    const orchestrator = new Orchestrator(store, fake.pool)
+    const binding = await seed(humanRepair())
+    const run = await orchestrator.startRun(binding, 'task')
+    await until(run.id, (r) => r.status === 'awaiting_review')
+    await store.update((state) => {
+      const target = state.bindings.find((entry) => entry.id === binding.id)!
+      const published = structuredClone(configSnapshot(target))
+      published.budgets.maxRepairAttempts = 0
+      target.lastDeployment = { config: published } as never
+      target.budgets.maxRepairAttempts = 5 // a saved, unpublished edit
+    })
+    await expect(
+      orchestrator.authorizeRepair(run.id, 'Try again', 'dana (owner)'),
+    ).rejects.toMatchObject({ code: 'budget_spent' })
   })
 
   it('refuses authorization when no repair is pending or the budget is spent, and rejecting ends the run', async () => {

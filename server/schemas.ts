@@ -28,13 +28,12 @@ const agent = z.object({
   name: z.string().min(1).max(200),
   description: z.string().max(2000),
   stage: z.enum(STAGES).nullable(),
-  role: z.enum(['stage', 'reviewer', 'web-reader', 'mcp-reader', 'orchestrator']).optional(),
+  role: z.enum(['stage', 'reviewer', 'web-reader', 'mcp-reader', 'orchestrator', 'setup']).optional(),
   mode: z.enum(['primary', 'subagent', 'all']),
   model: z.string().max(200).nullable(),
   prompt: z.string().max(50_000),
   builtIn: z.boolean(),
   skills: z.array(z.string().regex(SKILL_ID).max(100)).max(100),
-  mcpTools: z.array(z.string().max(200)).max(200).optional(),
   authority,
 })
 
@@ -71,6 +70,22 @@ const model = z
   )
   .nullable()
 
+/** A repository-relative folder: no absolute path, no `..`, no globs, and never a control or git folder. */
+const outputFolder = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine(
+    (value) =>
+      !value.startsWith('/') &&
+      !/^[A-Za-z]:/.test(value) &&
+      !value.split(/[\\/]/).some((part) => part === '..' || part === '') &&
+      !/[*?[\]{}]/.test(value) &&
+      !/^\.(git|claude|codex|opencode|agents)(\/|$)/.test(value),
+    'Use a plain folder inside the repository, such as test-results.',
+  )
+
 export const bindingPatch = z.object({
   runtime: z.enum(RUNTIME_IDS).optional(),
   requiredGuarantees: z.array(z.enum(GUARANTEE_IDS)).max(GUARANTEE_IDS.length).optional(),
@@ -79,6 +94,7 @@ export const bindingPatch = z.object({
   budgets: budgets.optional(),
   defaultModel: model.optional(),
   governance: z.object({ requireInstructionApproval: z.boolean() }).optional(),
+  commandOutputFolders: z.array(outputFolder).max(20).optional(),
   baseline: z.object({ denyRead: patterns, denyEdit: patterns, denyCommands: patterns }).optional(),
   offline: z
     .object({
@@ -95,6 +111,13 @@ export const bindingPatch = z.object({
         .max(24 * 60),
     })
     .optional(),
+})
+
+export const replicateBody = z.object({
+  /** Runtimes to give this workflow to; omit for every other runtime. */
+  runtimes: z.array(z.enum(RUNTIME_IDS)).max(RUNTIME_IDS.length).optional(),
+  /** Also overwrite the shared workflow of a sibling that already exists. */
+  sync: z.boolean().optional(),
 })
 
 export const createBindingBody = z.object({
@@ -243,6 +266,11 @@ export const applyTemplateBody = z.object({
     })
     .partial()
     .default({}),
+})
+
+export const connectorToolsBody = z.object({
+  repositoryPath: z.string().max(500),
+  server: z.string().regex(/^claude_ai_[A-Za-z0-9_]{1,100}$/),
 })
 
 export const importSkillBody = z.object({

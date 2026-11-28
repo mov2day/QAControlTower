@@ -33,3 +33,21 @@ describe('Claude Code MCP configuration', () => {
     expect(server.error).toMatch(/add tool names manually/)
   })
 })
+
+describe('account connectors in discovery', () => {
+  it('lists a claude.ai connector as a grantable server named as Claude Code names its tools', async () => {
+    const { discoverClaudeMcpServers } = await import('./mcp-config.js')
+    const servers = await discoverClaudeMcpServers('/nowhere', {
+      home: '/nowhere',
+      managedDir: null,
+      connectors: async () => [
+        { id: 'claude.ai Atlassian MCP', name: 'Atlassian MCP', description: null, runtime: 'claude-code', source: 'account', status: 'Connected', reachesRuns: false, note: '' },
+        { id: 'claude.ai Gmail', name: 'Gmail', description: null, runtime: 'claude-code', source: 'account', status: 'Needs authentication', reachesRuns: false, note: '' },
+      ],
+    })
+    expect(servers.map((s) => [s.name, s.source, s.grantable, s.enabled])).toEqual([
+      ['claude_ai_Atlassian_MCP', 'account', true, true],
+      ['claude_ai_Gmail', 'account', true, false],
+    ])
+  })
+})

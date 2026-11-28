@@ -1,13 +1,13 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import type { AgentRole, Binding, OfflineConfig, PatternPolicy, Stage } from '../src/types.js'
+import type { AgentRole, Binding, OfflineConfig, PatternPolicy, PluginAccess, Stage } from '../src/types.js'
 import { DEFAULT_OFFLINE } from '../src/types.js'
 import { asksWhenExhausted, REVIEW_RUBRIC, roundsFor } from './auto-review.js'
 import { canonicalJson } from './hash.js'
-import { HARD_DENY_READ, ORCHESTRATOR_ID, REVIEWER_ID } from './catalog.js'
+import { HARD_DENY_READ, ORCHESTRATOR_ID, REVIEWER_ID, SETUP_ID } from './catalog.js'
 import { mcpReaderAgent, mcpReaderId, mcpToolKey } from './mcp.js'
 
 /** Bump whenever compiled output changes meaning, so older deployments are forced to republish. */
-export const COMPILER_VERSION = 14
+export const COMPILER_VERSION = 15
 
 const grantedAccess = (binding: Binding) =>
   (binding.mcpAccess ?? []).filter((entry) => entry.tools.length > 0)
@@ -24,26 +24,81 @@ export const mcpWriteToolKeys = (binding: Binding): string[] =>
   )
 
 /** The binding as compiled: one reader per granted MCP server, reachable only from its granted stages. */
+/** Whether a plugin may be used by an agent: any working agent unless the plugin was limited to named stages. */
+export function pluginAppliesTo(binding: Binding, plugin: PluginAccess, agentId: string): boolean {
+  if (!plugin.stages) return true
+  return binding.pipeline.some(
+    (gate) => gate.enabled && gate.agentId === agentId && plugin.stages!.includes(gate.stage),
+  )
+}
+
+/**
+ * Allowed plugins are loaded whole into Claude Code runs, so every working agent (or each stage the plugin was limited to) may call their skills and, where
+ * it may delegate at all, their agents. A plugin's own agents are not configured here, so the policy's floor
+ * (read-only) governs what they may do. Skills are carried apart from `skills` so none is preloaded.
+ */
+function withPluginAccess(binding: Binding, agents: Binding['agents']): Binding['agents'] {
+  const runsPlugins = binding.runtime === 'claude-code' || binding.runtime === 'codex'
+  const allPlugins = runsPlugins ? (binding.pluginAccess ?? []) : []
+  if (allPlugins.length === 0) return agents
+  return agents.map((agent) => {
+    if (agent.role === 'web-reader' || agent.role === 'mcp-reader') return agent
+    const plugins = allPlugins.filter((plugin) => pluginAppliesTo(binding, plugin, agent.id))
+    if (plugins.length === 0) return agent
+    const skills = plugins.flatMap((plugin) => plugin.skills)
+    // Only Claude Code delegates to a plugin's own agents by name.
+    const pluginAgents = binding.runtime === 'claude-code' ? plugins.flatMap((plugin) => plugin.agents) : []
+    const delegation = agent.authority.delegation
+    return {
+      ...agent,
+      pluginSkills: skills,
+      authority: delegation.enabled && pluginAgents.length > 0
+        ? {
+            ...agent.authority,
+            delegation: {
+              ...delegation,
+              allowedAgents: [...new Set([...delegation.allowedAgents, ...pluginAgents])],
+            },
+          }
+        : agent.authority,
+    }
+  })
+}
+
 export function effectiveBinding(binding: Binding): Binding {
   const stageTargets = [
     ...binding.pipeline.filter((gate) => gate.enabled).map((gate) => gate.agentId),
     ...(autoReviewed(binding).length > 0 ? [REVIEWER_ID] : []),
+    ...(binding.agents.some((agent) => agent.id === SETUP_ID) ? [SETUP_ID] : []),
   ]
-  const withOrchestrator = binding.agents.map((agent) =>
-    agent.id === ORCHESTRATOR_ID
-      ? {
-          ...agent,
-          authority: {
-            ...agent.authority,
-            delegation: { ...agent.authority.delegation, enabled: true, allowedAgents: stageTargets },
+  // Reader roles and their tool lists are derived at publish time from repository
+  // grants. Older or imported agent records must not carry those grants forward.
+  const readerIds = new Set([
+    ...grantedAccess(binding).map((entry) => mcpReaderId(entry.server)),
+    ...binding.agents.filter((agent) => agent.role === 'mcp-reader').map((agent) => agent.id),
+  ])
+  const withOrchestrator = binding.agents
+    .filter((agent) => agent.role !== 'mcp-reader')
+    .map(({ mcpTools: _tools, pluginSkills: _skills, ...agent }) => {
+      const delegation = agent.authority.delegation
+      const allowedAgents = agent.id === ORCHESTRATOR_ID ? stageTargets : delegation.allowedAgents
+      return {
+        ...agent,
+        authority: {
+          ...agent.authority,
+          delegation: {
+            ...delegation,
+            enabled: agent.id === ORCHESTRATOR_ID || delegation.enabled,
+            allowedAgents: allowedAgents.filter((id) => !readerIds.has(id)),
           },
-        }
-      : agent,
-  )
+        },
+      }
+    })
+  const withPlugins = withPluginAccess(binding, withOrchestrator)
   const access = grantedAccess(binding)
-  if (access.length === 0) return { ...binding, agents: withOrchestrator }
+  if (access.length === 0) return { ...binding, agents: withPlugins }
   const readers = access.map(mcpReaderAgent)
-  const agents = withOrchestrator
+  const agents = withPlugins
     .filter((agent) => !readers.some((reader) => reader.id === agent.id))
     .map((agent) => {
       const extra = access
@@ -124,6 +179,8 @@ export function pipelineNote(binding: Binding): string {
 export interface ManualPipeline {
   orchestratorId: string
   reviewerId: string
+  /** Agents outside the pipeline the orchestrator may delegate to once a person types `/approve <id>`. */
+  helpers: string[]
   maxReviewRounds: number
   gates: Array<{
     stage: Stage
@@ -142,6 +199,7 @@ function compileManualPipeline(binding: Binding): ManualPipeline {
   return {
     orchestratorId: ORCHESTRATOR_ID,
     reviewerId: REVIEWER_ID,
+    helpers: binding.agents.some((agent) => agent.id === SETUP_ID) ? [SETUP_ID] : [],
     maxReviewRounds: binding.budgets.maxReviewRounds ?? 2,
     gates: binding.pipeline
       .filter((gate) => gate.enabled)
@@ -182,6 +240,8 @@ export interface PluginPolicy {
   pipeline: ManualPipeline
   /** Applied to any agent the Tower did not configure, e.g. `build` in a manual session. */
   floor: PluginAgentRules
+  /** Folders (relative to the repository) a sandboxed test command may write to; absent means the whole checkout. */
+  commandOutputFolders?: string[]
   /** Set while an organisation-wide emergency deny is in force; the plugin denies every tool. */
   orgDeny?: { reason: string; at: string } | null
   /** Signature and validity window, added by `signPolicy`. */
@@ -224,7 +284,7 @@ export function compilePluginPolicy(source: Binding, towerUrl: string): PluginPo
       edit: agent.authority.edit,
       bash: agent.authority.bash,
       webfetch: agent.authority.webfetch,
-      skills: agent.skills.filter((id) => !revoked.includes(id)),
+      skills: [...agent.skills.filter((id) => !revoked.includes(id)), ...(agent.pluginSkills ?? [])],
       delegation: {
         enabled: agent.authority.delegation.enabled,
         allowedAgents: agent.authority.delegation.allowedAgents,
@@ -244,6 +304,7 @@ export function compilePluginPolicy(source: Binding, towerUrl: string): PluginPo
     mcpWriteTools: mcpWriteToolKeys(binding),
     pipeline: compileManualPipeline(binding),
     floor: structuredClone(FLOOR),
+    ...(binding.commandOutputFolders?.length ? { commandOutputFolders: [...binding.commandOutputFolders] } : {}),
   }
 }
 

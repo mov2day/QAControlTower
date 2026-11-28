@@ -3,11 +3,12 @@ import { Link } from 'react-router'
 import type { Tower } from '../../hooks/useTower'
 import { changesBySection, type PolicyChange } from '../../lib/policy-diff'
 import { POLICY_SECTIONS, repoPath, type Lamp, type NextStep, type PolicySection } from '../../lib/readiness'
-import type { Binding, PolicyFileStatus, ProviderModel, SkillRef } from '../../types'
+import { DEFAULT_RUNTIME, type Binding, type PolicyFileStatus, type ProviderModel, type SkillRef } from '../../types'
 import { AgentEditor, type AgentSection } from '../AgentEditor'
-import { BaselinePanel } from '../BaselinePanel'
+import { BaselinePanel, OutputFoldersPanel } from '../BaselinePanel'
 import { InstructionHistory } from '../InstructionHistory'
 import { McpAccessPanel } from '../McpAccessPanel'
+import { PluginsPanel } from '../PluginsPanel'
 import { MemoryPanel } from '../MemoryPanel'
 import { OfflinePanel } from '../OfflinePanel'
 import { PipelinePanel } from '../PipelinePanel'
@@ -19,6 +20,7 @@ import { StatusStrip } from '../StatusStrip'
 import { TemplatePanel } from '../TemplatePanel'
 import { EffectiveConfiguration } from '../runtime/EffectiveConfiguration'
 import { ChangeList } from '../runtime/PublishDialog'
+import { RuntimeCoveragePanel } from '../runtime/RuntimeCoveragePanel'
 import { RuntimeTab } from '../runtime/RuntimeTab'
 import { SectionNav } from '../ui/SectionNav'
 import { PolicySummary } from './PolicySummary'
@@ -106,7 +108,12 @@ export function PolicyView({
           </div>
         )}
 
-        {section === 'access' && <BaselinePanel binding={binding} patch={patch} />}
+        {section === 'access' && (
+          <div className="stack">
+            <BaselinePanel binding={binding} patch={patch} />
+            <OutputFoldersPanel binding={binding} patch={patch} />
+          </div>
+        )}
 
         {section === 'agents' && (
           <div className="stack">
@@ -183,6 +190,14 @@ export function PolicyView({
           <div className="stack">
             <SkillCatalogPanel binding={binding} skills={skills} busy={busy} guard={guard} />
             <SkillGovernancePanel binding={binding} skills={skills} busy={busy} guard={guard} />
+            <PluginsPanel
+              repositoryPath={binding.repositoryPath}
+              runtime={binding.runtime ?? DEFAULT_RUNTIME}
+              access={binding.mcpAccess ?? []}
+              pluginAccess={binding.pluginAccess ?? []}
+              warnings={deployment?.verification.warnings}
+              onChange={(grants) => patch(grants)}
+            />
             <McpAccessPanel
               repositoryPath={binding.repositoryPath}
               access={binding.mcpAccess ?? []}
@@ -194,6 +209,7 @@ export function PolicyView({
         {section === 'runtime' && (
           <div className="stack">
             <RuntimeTab binding={binding} />
+            <RuntimeCoveragePanel binding={binding} tower={tower} />
             <OfflinePanel binding={binding} status={policy} patch={patch} />
             <MemoryPanel bindingId={binding.id} guard={guard} />
           </div>
@@ -202,7 +218,19 @@ export function PolicyView({
         {section === 'checks' && (
           <div className="stack">
             {deployment ? (
-              <EffectiveConfiguration binding={binding} report={deployment.verification} />
+              <>
+                {(deployment.verification.warnings ?? []).length > 0 && (
+                  <section className="panel">
+                    <h3>Publish warnings</h3>
+                    <ul className="skill-list">
+                      {deployment.verification.warnings!.map((warning) => (
+                        <li key={warning}>{warning}</li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+                <EffectiveConfiguration binding={binding} report={deployment.verification} />
+              </>
             ) : (
               <p className="empty">Publish once to see what the runtime resolved for each agent.</p>
             )}

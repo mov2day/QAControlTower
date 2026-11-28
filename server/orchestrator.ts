@@ -1,3 +1,4 @@
+import { publishedBinding } from './org-policy.js'
 import { deriveProposals, memorySection as memorySectionOf, type RepoMemory } from './repo-memory.js'
 import { randomUUID } from 'node:crypto'
 import type {
@@ -8,6 +9,7 @@ import type {
   DenialRecord,
   EscalationReason,
   Run,
+  RunScope,
   ScopeIntent,
   Stage,
   StageRun,
@@ -15,7 +17,7 @@ import type {
 } from '../src/types.js'
 import { appendAudit, type AuditInput } from './audit.js'
 import { StageReviewer } from './stage-review.js'
-import { selectStages } from './stage-scope.js'
+import { hasExplicitScopeCeiling, selectStages } from './stage-scope.js'
 import { summarizeRunUsage } from './usage.js'
 import {
   archiveAttempt,
@@ -77,6 +79,43 @@ export interface ControlOutcome {
 
 export { assessExecution, planTextOf }
 export type { SessionOwner }
+
+/** A binding as its runs see it: the published configuration, with revocation still live. */
+const publishedOf = (state: TowerState, bindingId: string): Binding | null => {
+  const live = state.bindings.find((entry) => entry.id === bindingId)
+  return live ? publishedBinding(live) : null
+}
+
+/**
+ * The stages a task would run, decided the same way at launch, when queuing, and for the preview beside
+ * "Start run". `blocked` is set when the request's ceiling leaves nothing it may run.
+ */
+export function resolveRunScope(binding: Binding, task: string, scopeOverride?: ScopeIntent): RunScope {
+  const enabledStages = binding.pipeline.filter((gate) => gate.enabled).map((gate) => gate.stage)
+  const selected = selectStages(task, enabledStages, scopeOverride)
+  // A triage pipeline exists to run the tests and classify the result, so an "investigate why"
+  // request is not narrowed to research the way it would be on a change pipeline.
+  if (
+    binding.budgets.onTestFailure === 'report' &&
+    !scopeOverride &&
+    selected.intent === 'analysis' &&
+    !selected.blocked &&
+    !hasExplicitScopeCeiling(task) &&
+    enabledStages.includes('execute') &&
+    enabledStages.every((stage) => ['research', 'execute', 'verify'].includes(stage))
+  ) {
+    return {
+      ...selected,
+      intent: 'change',
+      stages: enabledStages,
+      skipped: [],
+      source: 'default',
+      reason: 'This repository investigates failures, so every enabled stage runs.',
+      blocked: undefined,
+    }
+  }
+  return selected
+}
 
 export class Orchestrator {
   /** Lets the in-repo plugin resolve which governed agent owns a live session. */
@@ -182,21 +221,8 @@ export class Orchestrator {
     scopeOverride?: ScopeIntent,
   ): Promise<Run> {
     const enabled = binding.pipeline.filter((gate) => gate.enabled)
-    const enabledStages = enabled.map((gate) => gate.stage)
-    const selected = selectStages(task, enabledStages, scopeOverride)
-    // A triage pipeline exists to run the tests and classify the result, so an "investigate why"
-    // request is not narrowed to research the way it would be on a change pipeline.
-    const scope: typeof selected =
-      binding.budgets.onTestFailure === 'report' && !scopeOverride
-        ? {
-            ...selected,
-            intent: 'change',
-            stages: enabledStages,
-            skipped: [],
-            source: 'default',
-            reason: 'This repository investigates failures, so every enabled stage runs.',
-          }
-        : selected
+    const scope = resolveRunScope(binding, task, scopeOverride)
+    if (scope.blocked) throw new ControlError(scope.blocked, 409, 'scope_blocked')
     const stages: StageRun[] = enabled
       .filter((gate) => scope.stages.includes(gate.stage))
       .map((gate) => ({
@@ -331,7 +357,8 @@ export class Orchestrator {
   }
 
   private bindingOf(run: Run): Binding | null {
-    return this.store.get().bindings.find((binding) => binding.id === run.bindingId) ?? null
+    const live = this.store.get().bindings.find((binding) => binding.id === run.bindingId)
+    return live ? publishedBinding(live) : null
   }
 
   /**
@@ -1006,7 +1033,7 @@ export class Orchestrator {
 
   /** Environment facts a resume or approval must respect; emergency deny and revocation always win. */
   private environmentOf(state: TowerState, run: Run): ResumeEnvironment & { binding: Binding | null } {
-    const binding = state.bindings.find((entry) => entry.id === run.bindingId) ?? null
+    const binding = publishedOf(state, run.bindingId)
     return {
       binding,
       bindingRevoked: binding?.status === 'revoked' || binding === null,
@@ -1259,7 +1286,7 @@ export class Orchestrator {
   ): Promise<ControlOutcome> {
     const ctx = this.contextOf(reason, actor, options)
     return this.control(runId, 'repair', ctx, (state, run) => {
-      const binding = state.bindings.find((entry) => entry.id === run.bindingId)
+      const binding = publishedOf(state, run.bindingId) ?? undefined
       if (run.status !== 'awaiting_review' || run.escalation?.reason !== 'repair_authorization' || !binding) {
         throw new ControlError(
           'This run is not waiting for repair authorization.',
@@ -1374,7 +1401,7 @@ export class Orchestrator {
       await this.tx(true, (state) => {
         const target = state.runs.find((entry) => entry.id === run.id)
         if (!target) return
-        const binding = state.bindings.find((entry) => entry.id === target.bindingId) ?? null
+        const binding = publishedOf(state, target.bindingId)
         const interrupted = this.interruptedStages(target, binding)
         const control = controlOf(target)
         const previous = target.status

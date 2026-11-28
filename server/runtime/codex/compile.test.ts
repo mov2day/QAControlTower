@@ -50,22 +50,34 @@ describe('compileCodex', () => {
     const { data } = configOf(binding())
     expect(data).toMatchObject({
       model: 'gpt-5.4',
-      approval_policy: 'on-request',
-      sandbox_mode: 'workspace-write',
+      approval_policy: 'never',
+      sandbox_mode: 'read-only',
       web_search: 'disabled',
       default_permissions: CODEX_PROFILE,
       features: { multi_agent: true },
-      sandbox_workspace_write: { network_access: false, writable_roots: [REPO] },
+      sandbox_workspace_write: { network_access: false, writable_roots: [REPO + '/docs/plans', REPO + '/tests'] },
     })
-    expect(getPath(data, ['permissions', CODEX_PROFILE, 'extends'])).toBe(':workspace')
+    expect(getPath(data, ['permissions', CODEX_PROFILE, 'extends'])).toBe(':read-only')
   })
 
-  it('names the repository itself as writable, so a changed Codex workspace root cannot make it read-only', () => {
+  it('grants only the explicit repository folders, regardless of the workspace root', () => {
     const entries = filesystem(configOf(binding()).data)
-    expect(entries[REPO]).toBe('write')
+    expect(entries[REPO]).toBeUndefined()
+    expect(entries[REPO + '/tests']).toBe('write')
     // The more specific denied and read-only entries still narrow it.
     expect(entries[`${REPO}/.git`]).toBe('read')
     expect(entries[`${REPO}/*.env`]).toBe('deny')
+  })
+
+  it('omits unrepresentable and escaping write patterns and carries agent denials into the sandbox', () => {
+    const source = binding()
+    source.agents.find((agent) => agent.id === 'implementer')!.authority.edit = {
+      default: 'deny', allow: ['specs/**', '**/*.spec.ts', '../outside/**', '.git/objects/**'], deny: ['specs/locked/**'],
+    }
+    const { compiled, data } = configOf(source)
+    expect(getPath(data, ['sandbox_workspace_write', 'writable_roots'])).toEqual([REPO + '/docs/plans', REPO + '/specs'])
+    expect(filesystem(data)[REPO + '/specs/locked']).toBe('read')
+    expect(compiled.warnings.join(' ')).toContain('**/*.spec.ts')
   })
 
   it('keeps repository-wide writes when the edit policy is everything except denied, whatever it allow-lists', () => {
@@ -84,8 +96,8 @@ describe('compileCodex', () => {
     for (const pattern of HARD_DENY_READ) expect(entries[absoluteEntry(REPO, pattern)]).toBe('deny')
     expect(entries[`${REPO}/.codex/control-tower/secret.json`]).toBe('deny')
     expect(entries[`${REPO}/.git`]).toBe('read')
-    // Codex takes globs only for deny, so nested copies are not listed.
-    expect(entries[`${REPO}/**/.git/**`]).toBeUndefined()
+    // A nested protected directory is denied even when it is inside a writable folder.
+    expect(entries[`${REPO}/**/.git/**`]).toBe('deny')
     expect(entries[`${REPO}/.codex`]).toBe('read')
     expect(entries[`${REPO}/.github/workflows`]).toBe('read')
     expect(entries[`${REPO}/AGENTS.md`]).toBe('read')
@@ -130,6 +142,20 @@ describe('compileCodex', () => {
     expect(getPath(data, ['mcp_servers', 'github', 'enabled'])).toBe(false)
     expect(getPath(data, ['mcp_servers', 'docs', 'enabled_tools'])).toEqual(['search'])
     expect(compiled.warnings.join(' ')).toContain('not in a quarantined reader')
+  })
+
+  it('writes the definition of a granted user-level server, and nothing for one that is not granted', () => {
+    const mcpDefinitions = { mine: { command: 'npx', args: ['-y', 'x'], env_vars: ['TOKEN'] }, other: { command: 'y' } }
+    const source = binding({
+      mcpAccess: [{ server: 'mine', tools: [{ name: 'ping', write: false }], stages: ['research'] }],
+    })
+    const data = parseToml(
+      renderCodexConfig(compileCodex(source, { repositoryPath: REPO, mcpServers: [], mcpDefinitions }).settings),
+    ).data
+    expect(getPath(data, ['mcp_servers', 'mine', 'command'])).toBe('npx')
+    expect(getPath(data, ['mcp_servers', 'mine', 'env_vars'])).toEqual(['TOKEN'])
+    expect(getPath(data, ['mcp_servers', 'mine', 'enabled_tools'])).toEqual(['ping'])
+    expect(getPath(data, ['mcp_servers', 'other'])).toBeUndefined()
   })
 
   it('leaves the model unset and warns for a model Codex cannot run', () => {
@@ -193,4 +219,29 @@ describe('codexModel', () => {
     ['anthropic/claude', null],
     [null, null],
   ])('%s → %s', (input, expected) => expect(codexModel(input).model).toBe(expected))
+})
+
+describe('compileCodex plugin containment', () => {
+  const plugins = ['computer-use@openai-bundled', 'browser@openai-bundled', 'github@openai-curated']
+
+  it('switches off every plugin the binding does not grant', () => {
+    const source = binding({ pluginAccess: [{ id: 'github@openai-curated', skills: [], agents: [] }] } as Partial<Binding>)
+    const compiled = compileCodex(source, { repositoryPath: REPO, plugins })
+    const data = parseToml(renderCodexConfig(compiled.settings)).data
+    expect(getPath(data, ['plugins', 'computer-use@openai-bundled', 'enabled'])).toBe(false)
+    expect(getPath(data, ['plugins', 'browser@openai-bundled', 'enabled'])).toBe(false)
+    expect(getPath(data, ['plugins', 'github@openai-curated', 'enabled'])).toBeUndefined()
+    expect(compiled.warnings.join(' ')).toMatch(/computer-use@openai-bundled/)
+  })
+
+  it('switches off all of them when revoked', () => {
+    const source = binding({
+      status: 'revoked',
+      pluginAccess: [{ id: 'github@openai-curated', skills: [], agents: [] }],
+    } as Partial<Binding>)
+    const data = parseToml(
+      renderCodexConfig(compileCodex(source, { repositoryPath: REPO, plugins }).settings),
+    ).data
+    expect(getPath(data, ['plugins', 'github@openai-curated', 'enabled'])).toBe(false)
+  })
 })

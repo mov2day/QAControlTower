@@ -156,3 +156,63 @@ export function BaselinePanel({
     </section>
   )
 }
+
+/** Where an approved test command may write. Separate from what agents may edit: this is about the command's own files. */
+export function OutputFoldersPanel({
+  binding,
+  patch,
+}: {
+  binding: Binding
+  patch: (changes: Partial<Binding>) => unknown
+}) {
+  const folders = binding.commandOutputFolders ?? []
+  const [draft, setDraft] = useState('')
+  const add = () => {
+    const value = draft.trim().replace(/\/+$/, '')
+    if (!value || folders.includes(value)) return
+    patch({ commandOutputFolders: [...folders, value] })
+    setDraft('')
+  }
+  return (
+    <section className="panel output-folders">
+      <h3>Where test commands may write</h3>
+      <p className="hint">
+        Agents' own edit rules do not cover what a test command writes. List the folders it may use for reports,
+        traces and screenshots, and a command run through Claude Code can no longer change application source.
+        {folders.length === 0 && ' With none listed, a command may write anywhere in the repository.'} Codex
+        and OpenCode confine commands by their own sandbox settings.
+      </p>
+      <ul className="rule-rows">
+        {folders.map((folder) => (
+          <li key={folder} className="rule-row">
+            <code className="pattern">{folder}</code>
+            <button
+              type="button"
+              aria-label={`Remove ${folder}`}
+              onClick={() => {
+                patch({ commandOutputFolders: folders.filter((item) => item !== folder) })
+              }}
+            >
+              ×
+            </button>
+          </li>
+        ))}
+        {folders.length === 0 && <li className="empty">Whole repository.</li>}
+      </ul>
+      <div className="row rule-add">
+        <input
+          aria-label="Add a folder for test command output"
+          value={draft}
+          placeholder="e.g. test-results"
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') add()
+          }}
+        />
+        <button type="button" onClick={add}>
+          Add
+        </button>
+      </div>
+    </section>
+  )
+}

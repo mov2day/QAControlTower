@@ -92,6 +92,7 @@ export function PublishDialog({
   binding,
   changes,
   reasons = [],
+  unexplained = false,
   onClose,
   onConfirm,
 }: {
@@ -100,6 +101,8 @@ export function PublishDialog({
   changes?: PolicyChange[] | null
   /** Why a republish is needed apart from edits. */
   reasons?: string[]
+  /** The configuration hash differs from the published one, whether or not the list above can say why. */
+  unexplained?: boolean
   onClose: () => void
   onConfirm: () => void
 }) {
@@ -120,7 +123,9 @@ export function PublishDialog({
             <ChangeList changes={changes} />
           ) : (
             <p className="hint">
-              {changes
+              {changes && unexplained
+                ? 'Something changed that this list cannot name. Review the saved configuration before publishing.'
+                : changes
                 ? reasons.length > 0
                   ? 'No edits of yours. The same configuration is written again.'
                   : 'Nothing was edited. The same configuration is written again.'

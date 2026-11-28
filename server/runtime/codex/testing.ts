@@ -56,7 +56,7 @@ export function makeSandbox(): Sandbox {
   const repo = join(root, 'repo')
   const untrustedHome = join(root, 'home-untrusted')
   const trustedHome = join(root, 'home-trusted')
-  for (const dir of [join(repo, 'src'), untrustedHome, trustedHome]) mkdirSync(dir, { recursive: true })
+  for (const dir of [join(repo, 'src'), join(repo, 'tests'), untrustedHome, trustedHome]) mkdirSync(dir, { recursive: true })
   execFileSync('git', ['init', '-q'], { cwd: repo })
   writeFileSync(join(repo, 'src', 'a.txt'), 'src ok\n')
   writeFileSync(join(repo, '.env'), 'SECRET=1\n')
