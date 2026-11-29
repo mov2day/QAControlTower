@@ -12,7 +12,7 @@ export const RUN_COMMAND = 'run_command'
 export const RUN_COMMAND_TOOL = `mcp__${TOWER_SERVER}__${RUN_COMMAND}`
 
 /** Tools with no authority to decide: they touch nothing outside the session. */
-const FREE_TOOLS = new Set(['TodoWrite'])
+const FREE_TOOLS = new Set(['TodoWrite', 'SubagentHandback'])
 
 const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS'])
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])

@@ -1099,7 +1099,7 @@ export class Outbox {
 // table does not know is refused, so a new built-in tool cannot slip past the policy.
 // ---------------------------------------------------------------------------
 
-const CLAUDE_FREE_TOOLS = new Set(["TodoWrite"])
+const CLAUDE_FREE_TOOLS = new Set(["TodoWrite", "SubagentHandback"])
 const CLAUDE_READ_TOOLS = new Set(["Read", "Glob", "Grep", "LS"])
 const CLAUDE_EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"])
 const CLAUDE_DELEGATION_TOOLS = new Set(["Agent", "Task"])

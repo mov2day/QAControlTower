@@ -38,6 +38,7 @@ describe('toNeutral', () => {
   it('maps other MCP tools to their Tower key, and refuses names it does not know', () => {
     expect(call('mcp__github__get_issue', {})).toEqual({ tool: 'mcp', target: 'github_get_issue' })
     expect(call('TodoWrite', {})).toBe('free')
+    expect(call('SubagentHandback', {})).toBe('free')
     expect(call('Monitor', {})).toBe('unknown')
     expect(call('BashOutput', {})).toBe('unknown')
   })
