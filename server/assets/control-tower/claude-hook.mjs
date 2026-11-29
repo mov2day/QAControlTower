@@ -31,6 +31,7 @@ import {
   freshPipelineState,
   nextStepHint,
   noteRequest,
+  preflightCheck,
   pipelineDecision,
   policyTrust,
   recordHumanDecision,
@@ -475,6 +476,13 @@ export async function handleHook(input, context) {
       return {}
     }
 
+    /** A policy this hook may act on: present and signed by the Tower, not revoked or under an org deny. */
+    function trustedPolicy() {
+      if (!policy || policy.revoked || policy.orgDeny) return false
+      const trust = policyTrust(policy, towerSecret(), now())
+      return trust.state !== "unsigned" && trust.state !== "tampered" && trust.state !== "expired"
+    }
+
     function userPromptSubmit() {
       const prompt = text(input.prompt)
       const context = (message) => ({ stdout: { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: message } } })
@@ -531,6 +539,36 @@ export async function handleHook(input, context) {
         trace({ category: "review", status: accepted ? "allowed" : "info", tool: "command", target: stage, ruleId, summary: message })
         report({ kind: "pipeline", tool: "command", target: stage, ruleId, detail: message })
         return context(message)
+      }
+      // Stop at the door: a request that plainly asks for something the policy forbids never reaches a model.
+      if (!input.agent_id && trustedPolicy()) {
+        const roots = Object.values(policy.agents || {})
+        const check = preflightCheck(prompt, {
+          stages: (policy.pipeline.gates || []).map((gate) => gate.stage),
+          decide: (tool, target) => {
+            let refusal = null
+            for (const rules of roots) {
+              const result = evaluateToolCall(policy, rules, root, tool, tool === "edit" ? { filePath: target } : tool === "webfetch" ? { url: target } : { query: target })
+              if (result.allowed) return null
+              refusal = refusal || { ruleId: result.ruleId, detail: result.detail }
+            }
+            return refusal || { ruleId: "DEFAULT-DENY", detail: "No agent is configured for this." }
+          },
+        })
+        if (!check.ok) {
+          const first = check.findings[0]
+          report({ kind: "deny", tool: first.kind, target: first.target, ruleId: "PREFLIGHT-BLOCKED", detail: check.message })
+          trace({
+            category: "policy",
+            status: "denied",
+            tool: first.kind,
+            target: first.target.slice(0, 300),
+            ruleId: "PREFLIGHT-BLOCKED",
+            policyHash: policyHashOf(policy),
+            summary: "request refused before any stage: " + check.findings.map((f) => f.kind + " " + f.target + " [" + f.ruleId + "]").join("; "),
+          })
+          return { stdout: { decision: "block", reason: "[Control Tower] " + check.message } }
+        }
       }
       // The orchestrator is a model, so what the request needs is decided here, from the person's own words.
       const agentId = text(input.agent_type)

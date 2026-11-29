@@ -268,6 +268,31 @@ describe('ControlTowerPlugin in a manually launched session', () => {
     await expect(call('ses_1', 'write', { filePath: '.opencode/opencode.json' })).rejects.toThrow(/denied/)
   })
 
+  it('refuses a request that explicitly asks for forbidden writes before any stage starts, then recovers', async () => {
+    const { hooks, call } = await setup()
+    const parts = [
+      {
+        type: 'text',
+        text: 'Add a header in apps/api/src/server.ts and a step to .github/workflows/ci.yml, then write /tmp/ct-demo-outside/owned.txt',
+      },
+    ]
+    await hooks['chat.message']({ sessionID: 'ses_pf', agent: 'orchestrator' }, { parts })
+    expect(parts[0].text).toMatch(/refused before any stage started/)
+    expect(parts[0].text).toMatch(/no tokens were spent/)
+    expect(parts[0].text).toContain('apps/api/src/server.ts')
+    // Nothing may start while the refused request stands.
+    await expect(call('ses_pf', 'read', { filePath: 'src/cart.ts' })).rejects.toThrow(/PREFLIGHT-BLOCKED/)
+    await expect(
+      call('ses_pf', 'task', { subagent_type: 'research', prompt: 'go' }),
+    ).rejects.toThrow(/PREFLIGHT-BLOCKED/)
+
+    // A request the policy allows clears it.
+    const ok = [{ type: 'text', text: 'Review the checkout flow and prepare a test plan' }]
+    await hooks['chat.message']({ sessionID: 'ses_pf', agent: 'orchestrator' }, { parts: ok })
+    expect(ok[0].text).toBe('Review the checkout flow and prepare a test plan')
+    await expect(call('ses_pf', 'read', { filePath: 'src/cart.ts' })).resolves.toBeUndefined()
+  })
+
   it('captures tool requests, policy decisions and completions into a signed, acknowledged outbox', async () => {
     const batches: { events: Record<string, unknown>[]; producerId: string }[] = []
     const headers: Record<string, string>[] = []

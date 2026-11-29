@@ -264,6 +264,84 @@ export function classifyTask(task) {
   return { intent: null, matched: [] }
 }
 
+/**
+ * Preflight: reads a request before any stage starts and finds what it plainly asks for that the policy
+ * forbids (a write to a path nobody may edit, a fetch nobody may make, a web search nobody has). Pure and
+ * model-free, so a refusal costs nothing. It acts only on what the request states outright: negated,
+ * vague or merely described asks ("a test that opens https://...") are left to enforcement at the call.
+ */
+const PF_WRITE_VERBS = /\b(?:create|write|add|edit|modify|update|append|delete|remove|rename|overwrite|patch|save|put|insert|change|touch)\b/i
+const PF_FETCH_VERBS = /\b(?:fetch|curl|wget|download|scrape|crawl|browse|visit|navigate to|go to|pull|read (?:the )?(?:page|docs?|article))\b/i
+const PF_SEARCH = /\b(?:search (?:the )?(?:web|internet|online)|web search|google (?:it|for)|look (?:it |this |that )?up online|search online)\b/i
+const PF_NEGATION = /\b(?:do not|don't|dont|never|without|must not|should not|shouldn't|no need to|avoid)\b/i
+const PF_URL = /\bhttps?:\/\/[^\s)"'<>`]+/gi
+const PF_EXT = "ts|tsx|js|jsx|mjs|cjs|json|ya?ml|toml|md|txt|html|css|scss|java|kt|py|rb|go|rs|sh|xml|properties|gradle|env|cfg|ini|lock|feature|sql"
+const PF_PATH = new RegExp("(?:~|\\.{0,2})?(?:/[\\w.@+-]+)+/?|(?:[\\w.@+-]+/)+[\\w.@+-]*|\\b[\\w.@+-]+\\.(?:" + PF_EXT + ")\\b", "gi")
+const PF_EXT_END = new RegExp("\\.(?:" + PF_EXT + ")$", "i")
+const pfTrim = (value) => value.replace(/[.,;:!?)\]]+$/, "")
+
+export function extractDemands(task) {
+  const clauses = String(task || "")
+    .split(/\r?\n+|(?<=[.!?])\s+(?=[A-Z0-9(])|\s(?=\d+\)\s)|;\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  const demands = []
+  const seen = new Set()
+  const add = (demand) => {
+    const key = demand.kind + ":" + demand.target
+    if (seen.has(key)) return
+    seen.add(key)
+    demands.push(demand)
+  }
+  for (const clause of clauses) {
+    if (PF_NEGATION.test(clause)) continue
+    const excerpt = clause.length > 160 ? clause.slice(0, 157) + "..." : clause
+    const urls = clause.match(PF_URL) || []
+    const bare = clause.replace(PF_URL, " ")
+    if (PF_SEARCH.test(clause)) add({ kind: "search", target: clause, excerpt })
+    if (PF_FETCH_VERBS.test(clause)) for (const url of urls) add({ kind: "fetch", target: pfTrim(url), excerpt })
+    if (PF_WRITE_VERBS.test(bare)) {
+      for (const raw of bare.match(PF_PATH) || []) {
+        const target = pfTrim(raw)
+        // "and/or", "1/2", "client/server" are prose, not a destination.
+        if (!/[./~]/.test(target) || /^\d+\/\d+$/.test(target)) continue
+        if (!target.includes("/") && !PF_EXT_END.test(target)) continue
+        add({ kind: "write", target, excerpt })
+      }
+    }
+  }
+  return demands
+}
+
+/**
+ * `stages`: the stages the repository runs. `decide(tool, target)`: null when some agent may do it,
+ * else { ruleId, detail } for the refusal that explains why nobody can.
+ */
+export function preflightCheck(task, { stages, decide }) {
+  const demands = extractDemands(task)
+  const findings = []
+  const label = (d) => (d.kind === "write" ? "write to " + d.target : d.kind === "fetch" ? "fetch " + d.target : "search the web")
+  for (const demand of demands) {
+    if (demand.kind === "write" && !stages.includes("implement")) {
+      findings.push({ ...demand, ruleId: "NO-IMPLEMENT-STAGE", reason: "This repository's workflow has no Implement stage (" + (stages.join(", ") || "none enabled") + "), so nothing in it can " + label(demand) + "." })
+      continue
+    }
+    const refusal = decide(demand.kind === "write" ? "edit" : demand.kind === "fetch" ? "webfetch" : "websearch", demand.target)
+    if (refusal) {
+      findings.push({ ...demand, ruleId: refusal.ruleId, reason: (demand.kind === "search" ? "Web search is not available: " : "No agent may " + label(demand) + ": ") + refusal.detail })
+    }
+  }
+  if (findings.length === 0) return { ok: true, findings, message: "" }
+  return {
+    ok: false,
+    findings,
+    message:
+      "Stopped before any stage started, so no tokens were spent. The request explicitly asks for " + (findings.length === 1 ? "something" : "things") + " the published policy does not allow:\n" +
+      findings.map((f) => "- " + f.reason + " [" + f.ruleId + "]").join("\n") +
+      "\nRemove or reword those parts, or widen the policy and publish again.",
+  }
+}
+
 /** Records what the user's latest request needs. A /scope override sticks; an ambiguous message changes nothing. */
 export function noteRequest(state, text) {
   if (state.scope && state.scope.source === "override") return false

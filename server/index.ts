@@ -59,6 +59,7 @@ import { findStale, rollout } from './rollout.js'
 import { buildRunLedger } from './ledger.js'
 import { computeMetrics } from './metrics.js'
 import { probePolicy } from './probe.js'
+import { preflightCheck } from './preflight.js'
 import { TEMPLATES, applyTemplate } from './templates.js'
 import {
   EMPTY_ORG_POLICY,
@@ -699,6 +700,36 @@ async function requestRun(request: RunRequest, queueIfBusy: boolean): Promise<Ru
       ? resolveRunScope(publishedBinding(target), request.task, request.scope).blocked
       : undefined
   if (blocked) throw new ControlError(blocked, 409, 'scope_blocked')
+  // Stop at the door when the request itself explicitly asks for something the policy forbids.
+  if (target.status === 'published') {
+    const check = preflightCheck(target, request.task, (probe) =>
+      probePolicy(
+        {
+          binding: target,
+          org: settings().orgPolicy,
+          emergencyDeny: settings().emergencyDeny,
+          towerUrl: TOWER_URL,
+        },
+        probe,
+      ),
+    )
+    if (!check.ok) {
+      await store.update((state) => {
+        appendAudit(state, {
+          actor: request.requestedBy,
+          kind: 'scope',
+          title: 'Run refused before start: request asks for something the policy forbids',
+          detail: `${request.task.slice(0, 200)}\n${check.findings.map((f) => `${f.kind} ${f.target} [${f.ruleId}]`).join('; ')}`,
+          bindingId: target.id,
+          runId: null,
+          stage: null,
+          policyVersion: target.policyVersion,
+          ruleId: check.findings[0]?.ruleId ?? null,
+        })
+      })
+      throw new ControlError(check.message, 409, 'preflight_blocked')
+    }
+  }
   const waiting = store.read(
     (state) =>
       (state.settings.runQueue ?? []).filter((entry) => entry.bindingId === request.bindingId).length,

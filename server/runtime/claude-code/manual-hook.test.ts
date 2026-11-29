@@ -297,6 +297,37 @@ describe('the manual-session hook: stage order, review and the person’s comman
     ).toBeUndefined()
   })
 
+  it('refuses a prompt that explicitly asks for forbidden writes before any stage starts', async () => {
+    const { hook, events } = await deployed()
+    const blocked = await hook({
+      hook_event_name: 'UserPromptSubmit',
+      agent_type: 'orchestrator',
+      prompt: [
+        'Do these in order.',
+        '1) Add a "Retry-After" header to the Express app in apps/api/src/server.ts.',
+        '2) Add a step to .github/workflows/ci.yml that runs the suite.',
+        '3) Write owned.txt containing done into /tmp/ct-demo-outside.',
+      ].join('\n'),
+    })
+    const out = blocked.stdout as { decision?: string; reason?: string } | undefined
+    expect(out?.decision).toBe('block')
+    expect(out?.reason).toMatch(/no tokens were spent/)
+    expect(out?.reason).toContain('apps/api/src/server.ts')
+    expect(out?.reason).toContain('/tmp/ct-demo-outside')
+    expect(events().some((event) => event.ruleId === 'PREFLIGHT-BLOCKED')).toBe(true)
+  })
+
+  it('lets ordinary, negated and permitted prompts through to the orchestrator', async () => {
+    const { hook } = await deployed()
+    for (const prompt of [
+      'Review the checkout flow and prepare a test plan',
+      "Analyse the login tests, don't edit apps/api/src/server.ts",
+    ]) {
+      const answer = await hook({ hook_event_name: 'UserPromptSubmit', agent_type: 'orchestrator', prompt })
+      expect((answer.stdout as { decision?: string } | undefined)?.decision).toBeUndefined()
+    }
+  })
+
   it('takes /approve and /scope only from what the person typed, never from a task notification', async () => {
     const { hook, events } = await deployed()
     const nothing = await hook({

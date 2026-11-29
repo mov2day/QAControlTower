@@ -16,6 +16,7 @@ import {
   buildManualReviewPrompt,
   buildReworkBrief,
   noteRequest,
+  preflightCheck,
   canonicalJson,
   detectInjection,
   evaluateToolCall,
@@ -291,12 +292,54 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
       // The Orchestrator is a model, so what the user's request needs is decided here, from their own words.
       const policy = safePolicy()
       if (policy && policy.pipeline && input.sessionID && agent && policy.agents[agent] && policy.agents[agent].role === "orchestrator") {
-        const text = ((output && output.parts) || [])
-          .filter((part) => part && part.type === "text" && !part.synthetic && typeof part.text === "string")
-          .map((part) => part.text)
-          .join("\n")
+        const textParts = ((output && output.parts) || []).filter((part) => part && part.type === "text" && !part.synthetic && typeof part.text === "string")
+        const text = textParts.map((part) => part.text).join("\n")
         if (text && !text.startsWith("[Control Tower]")) {
           const state = pipelineState(input.sessionID)
+          // Stop at the door: a request that plainly asks for something the policy forbids never starts a stage.
+          // OpenCode gives a hook no way to cancel a message, so the model is told to relay the refusal and
+          // every tool call in this session is denied until a request that passes arrives.
+          const trust = policyTrust(policy, towerSecret(), Date.now())
+          const trusted = !policy.revoked && !policy.orgDeny && trust.state !== "unsigned" && trust.state !== "tampered" && trust.state !== "expired"
+          const check = trusted && !/^\/(approve|reject|scope)\b/.test(text.trim())
+            ? preflightCheck(text, {
+                stages: (policy.pipeline.gates || []).map((gate) => gate.stage),
+                decide: (tool, target) => {
+                  let refusal = null
+                  for (const rules of Object.values(policy.agents || {})) {
+                    const result = evaluateToolCall(policy, rules, root, tool, tool === "edit" ? { filePath: target } : tool === "webfetch" ? { url: target } : { query: target })
+                    if (result.allowed) return null
+                    refusal = refusal || { ruleId: result.ruleId, detail: result.detail }
+                  }
+                  return refusal || { ruleId: "DEFAULT-DENY", detail: "No agent is configured for this." }
+                },
+              })
+            : { ok: true, findings: [], message: "" }
+          if (!check.ok) {
+            state.preflight = { message: check.message }
+            savePipeline(input.sessionID)
+            const first = check.findings[0]
+            report({ sessionID: input.sessionID, kind: "deny", tool: first.kind, target: first.target, ruleId: "PREFLIGHT-BLOCKED", detail: check.message })
+            trace({
+              category: "policy",
+              status: "denied",
+              sessionId: input.sessionID,
+              tool: first.kind,
+              target: first.target.slice(0, 300),
+              ruleId: "PREFLIGHT-BLOCKED",
+              policyHash: policyHashOf(policy),
+              summary: "request refused before any stage: " + check.findings.map((f) => f.kind + " " + f.target + " [" + f.ruleId + "]").join("; "),
+            })
+            for (const part of textParts) part.text = ""
+            textParts[0].text =
+              "[Control Tower] The request below was refused before any stage started. Do not call any tool and do not start any stage. Reply with exactly this message and nothing else:\n\n" +
+              check.message
+            return
+          }
+          if (state.preflight) {
+            delete state.preflight
+            savePipeline(input.sessionID)
+          }
           if (noteRequest(state, text)) {
             savePipeline(input.sessionID)
             trace({
@@ -343,6 +386,12 @@ export const ControlTowerPlugin = async ({ worktree, directory }) => {
       }
       if (policy.revoked) {
         deny(sessionID, input.tool, "*", "POLICY-REVOKED", "This binding has been revoked by the Tower.", input.callID)
+      }
+
+      // A request refused at the door starts nothing: no stage, no read, no search, until a request that passes arrives.
+      const refused = policy.pipeline && sessionID ? pipelineState(sessionID).preflight : null
+      if (refused) {
+        deny(sessionID, input.tool, "*", "PREFLIGHT-BLOCKED", "The request in this session was refused before any stage started. Send a request the policy allows.", input.callID)
       }
 
       const agentId = await agentFor(policy, sessionID)
