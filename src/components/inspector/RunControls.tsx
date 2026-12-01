@@ -103,7 +103,7 @@ export function RunControls({ run, role, onChanged }: Props) {
     (run.status === 'awaiting_review' && held)
 
   return (
-    <section className="run-controls" aria-label="Run controls">
+    <section className={`run-controls${waiting ? ' needs-decision' : ''}`} aria-label="Run controls">
       <h3>Controls</h3>
       {NOTICE[run.status] && (
         <p className={`banner ${run.status === 'recovery_required' ? 'warn' : ''}`} role="status">

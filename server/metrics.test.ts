@@ -61,6 +61,24 @@ describe('computeMetrics', () => {
     expect(computeMetrics(data, 30, now, { runtime: 'unknown', launchPath: 'unknown' }).runs.total).toBe(1)
     expect(computeMetrics(data, 30, now, { runtime: 'unknown', launchPath: 'tower' }).runs.total).toBe(0)
   })
+  it('buckets runs per day, zero days included, and sizes the previous window', () => {
+    const data = state([
+      run({ id: 'a', startedAt: at(0, -60) }),
+      run({ id: 'b', startedAt: at(0, -30), status: 'failed' }),
+      run({ id: 'c', startedAt: at(2), status: 'awaiting_review', endedAt: null }),
+      run({ id: 'edge', startedAt: at(30, 5) }),
+      run({ id: 'prev1', startedAt: at(40) }),
+      run({ id: 'prev2', startedAt: at(45), status: 'failed' }),
+      run({ id: 'ancient', startedAt: at(100) }),
+    ])
+    const metrics = computeMetrics(data, 30, now)
+    expect(metrics.daily).toHaveLength(30)
+    expect(metrics.daily.at(-1)).toEqual({ date: '2026-03-31', runs: 2, passed: 1, failed: 1, waiting: 0 })
+    expect(metrics.daily.find((day) => day.date === '2026-03-29')).toMatchObject({ runs: 1, waiting: 1 })
+    expect(metrics.daily.find((day) => day.date === '2026-03-30')).toMatchObject({ runs: 0 })
+    expect(metrics.daily.reduce((sum, day) => sum + day.runs, 0)).toBe(metrics.runs.total)
+    expect(metrics.previous).toEqual({ runs: 2, passed: 1, finished: 2 })
+  })
   it('is well-defined with no runs', () => {
     const metrics = computeMetrics(state([]), 30, now)
     expect(metrics.runs).toEqual({ total: 0, byStatus: {}, meanMinutes: null, meanRepairs: null })
@@ -111,6 +129,33 @@ describe('computeMetrics', () => {
       { ruleId: 'SKILL-NOT-SELECTED', count: 1 },
     ])
     expect(metrics.escalations).toEqual([{ reason: 'assertion_changed', count: 2 }])
+  })
+
+  it('counts denials from attempts superseded by a rework round', () => {
+    const denial = (ruleId: string) => ({ at: 't', tool: 'edit', ruleId, target: 'x', detail: '' })
+    const metrics = computeMetrics(
+      state([
+        run({
+          id: 'a',
+          stages: [stage({ stage: 'implement', denials: [] })] as never,
+          attempts: [
+            {
+              id: 'att_1',
+              ordinal: 1,
+              cause: 'initial',
+              previousAttemptId: null,
+              supersededBy: 'review_revision',
+              archivedAt: at(1, 5),
+              stage: stage({ stage: 'implement', denials: [denial('DEFAULT-DENY'), denial('DEFAULT-DENY')] }),
+            },
+          ] as never,
+        }),
+      ]),
+      30,
+      now,
+    )
+    expect(metrics.denials).toEqual([{ ruleId: 'DEFAULT-DENY', count: 2 }])
+    expect(metrics.repositories[0].denials).toBe(2)
   })
 
   it('measures how long humans take to decide, and how many are still waiting', () => {

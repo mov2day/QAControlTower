@@ -1199,6 +1199,9 @@ export interface Metrics {
       | null
   }
   repositories: { name: string; runs: number; passed: number; denials: number }[]
+  /** Per-day counts across the window, oldest first; absent from servers that predate the charts. */
+  daily?: { date: string; runs: number; passed: number; failed: number; waiting: number }[]
+  previous?: { runs: number; passed: number; finished: number }
 }
 
 export interface WebhookInfo {

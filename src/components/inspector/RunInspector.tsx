@@ -7,6 +7,7 @@ import { attemptsOf, formatDuration, incompleteCallIds, STAGE_LABEL } from '../.
 import {
   isActiveRun,
   type Role,
+  type Run,
   type RunAttemptsResponse,
   type TraceEvent,
   type TraceFilter,
@@ -46,6 +47,36 @@ interface Props {
   role: Role
   onChanged?: () => void
   onSignOut?: (reason?: string) => void
+}
+
+const STEP_STATE: Record<string, 'done' | 'current' | 'bad' | 'todo'> = {
+  passed: 'done',
+  running: 'current',
+  awaiting_review: 'current',
+  failed: 'bad',
+}
+
+/** Where the run is in its pipeline, one dot per stage; the state is also spelled out for screen readers. */
+export function StageStepper({ stages }: { stages: Run['stages'] }) {
+  if (stages.length === 0) return null
+  return (
+    <ol className="stepper" aria-label="Pipeline progress">
+      {stages.map((stage, index) => {
+        const state = STEP_STATE[stage.status] ?? 'todo'
+        return (
+          <li
+            key={stage.stage}
+            className={`step ${state}`}
+            aria-current={state === 'current' ? 'step' : undefined}
+          >
+            <span aria-hidden="true">{state === 'done' ? '✓' : state === 'bad' ? '✕' : index + 1}</span>
+            {STAGE_LABEL[stage.stage]}
+            <small className="sr-only"> {stage.status.replace(/_/g, ' ')}</small>
+          </li>
+        )
+      })}
+    </ol>
+  )
 }
 
 export function RunInspector({ role, onChanged, onSignOut }: Props) {
@@ -259,152 +290,161 @@ export function RunInspector({ role, onChanged, onSignOut }: Props) {
         </div>
       )}
 
-      <section className="overview" aria-label="Run overview">
-        <dl>
-          <div>
-            <dt>Outcome</dt>
-            <dd>{run.status.replace(/_/g, ' ')}</dd>
-          </div>
-          <div>
-            <dt>Current stage</dt>
-            <dd>{current ? STAGE_LABEL[current.stage] : live ? 'between stages' : 'finished'}</dd>
-          </div>
-          <div>
-            <dt>Elapsed</dt>
-            <dd>{formatDuration(elapsed)}</dd>
-          </div>
-          <div>
-            <dt>Policy</dt>
-            <dd>
-              v{run.policyVersion}{' '}
-              {run.snapshot ? (
-                <code>{run.snapshot.hash.slice(0, 12)}</code>
-              ) : (
-                <span className="badge warn">snapshot unavailable</span>
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>Review</dt>
-            <dd>
-              {waiting
-                ? 'waiting for a person'
-                : run.stages.some((s) => s.review)
-                  ? 'decided'
-                  : 'no human review needed'}
-            </dd>
-          </div>
-          <div>
-            <dt>Evidence</dt>
-            <dd>
-              {detail.events ?? 0} event(s)
-              {detail.coverage && detail.coverage.incompleteCalls.length > 0 && (
-                <span className="badge warn">{detail.coverage.incompleteCalls.length} incomplete</span>
-              )}
-            </dd>
-          </div>
-        </dl>
-      </section>
+      <StageStepper stages={run.stages} />
 
-      <div id="run-decision-controls">
-        <RunControls
-          run={run}
-          role={role}
-          onChanged={async () => {
-            await refresh()
-            onChanged?.()
-          }}
-        />
-      </div>
+      <div className="inspector-grid">
+        <aside className="decision" id="run-decision-controls" aria-label="Decision and controls">
+          <RunControls
+            run={run}
+            role={role}
+            onChanged={async () => {
+              await refresh()
+              onChanged?.()
+            }}
+          />
+        </aside>
+        <div className="inspector-main">
+          <section className="overview" aria-label="Run overview">
+            <dl>
+              <div>
+                <dt>Outcome</dt>
+                <dd>{run.status.replace(/_/g, ' ')}</dd>
+              </div>
+              <div>
+                <dt>Current stage</dt>
+                <dd>{current ? STAGE_LABEL[current.stage] : live ? 'between stages' : 'finished'}</dd>
+              </div>
+              <div>
+                <dt>Elapsed</dt>
+                <dd>{formatDuration(elapsed)}</dd>
+              </div>
+              <div>
+                <dt>Policy</dt>
+                <dd>
+                  v{run.policyVersion}{' '}
+                  {run.snapshot ? (
+                    <code>{run.snapshot.hash.slice(0, 12)}</code>
+                  ) : (
+                    <span className="badge warn">snapshot unavailable</span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>Review</dt>
+                <dd>
+                  {waiting
+                    ? 'waiting for a person'
+                    : run.stages.some((s) => s.review)
+                      ? 'decided'
+                      : 'no human review needed'}
+                </dd>
+              </div>
+              <div>
+                <dt>Evidence</dt>
+                <dd>
+                  {detail.events ?? 0} event(s)
+                  {detail.coverage && detail.coverage.incompleteCalls.length > 0 && (
+                    <span className="badge warn">{detail.coverage.incompleteCalls.length} incomplete</span>
+                  )}
+                </dd>
+              </div>
+            </dl>
+          </section>
 
-      <nav className="inspector-stage-rail" aria-label="Filter by stage">
-        <button
-          type="button"
-          aria-pressed={!filters.stage}
-          onClick={() => onFilters({ stage: '', attempt: '' })}
-        >
-          All stages
-        </button>
-        {run.stages.map((stage) => (
-          <button
-            key={stage.stage}
-            type="button"
-            aria-label={`Filter to ${STAGE_LABEL[stage.stage]} stage`}
-            aria-pressed={filters.stage === stage.stage}
-            onClick={() =>
-              onFilters({ stage: filters.stage === stage.stage ? '' : stage.stage, attempt: '' })
-            }
-          >
-            {STAGE_LABEL[stage.stage]} <span>{stage.status.replace(/_/g, ' ')}</span>
-          </button>
-        ))}
-      </nav>
-
-      <div className="inspector-body">
-        {params.get('session') && (
-          <p className="banner warn session-filter">
-            Showing only session <code>{params.get('session')}</code>.{' '}
-            <button type="button" className="link" onClick={() => update({ session: null })}>
-              Show all sessions
+          <nav className="inspector-stage-rail" aria-label="Filter by stage">
+            <button
+              type="button"
+              aria-pressed={!filters.stage}
+              onClick={() => onFilters({ stage: '', attempt: '' })}
+            >
+              All stages
             </button>
-          </p>
-        )}
-        <TraceTimeline
-          stream={stream}
-          attempts={attempts}
-          filters={filters}
-          onFilters={onFilters}
-          incomplete={incomplete}
-          selectedId={selectedId}
-          onSelect={(eventId) => update({ event: eventId })}
-          live={live}
-          agents={agents}
-        />
-        {selectedId && (
-          <aside className="inspector-side" aria-label="Selected event">
-            <button type="button" className="inspector-side-close" onClick={() => update({ event: null })}>
-              Close event details
-            </button>
-            {selected ? (
-              <EventDetails
-                event={selected}
-                related={related}
-                incomplete={selected.callId !== null && incomplete.has(selected.callId)}
-                onSelect={(eventId) => update({ event: eventId })}
-                onFilterSession={(sessionId) => update({ session: sessionId })}
-              />
-            ) : selectedId ? (
-              <p className="banner warn" role="status">
-                Event {selectedId} was not found in this run.
+            {run.stages.map((stage) => (
+              <button
+                key={stage.stage}
+                type="button"
+                aria-label={`Filter to ${STAGE_LABEL[stage.stage]} stage`}
+                aria-pressed={filters.stage === stage.stage}
+                onClick={() =>
+                  onFilters({ stage: filters.stage === stage.stage ? '' : stage.stage, attempt: '' })
+                }
+              >
+                {STAGE_LABEL[stage.stage]} <span>{stage.status.replace(/_/g, ' ')}</span>
+              </button>
+            ))}
+          </nav>
+
+          <div className="inspector-body">
+            {params.get('session') && (
+              <p className="banner warn session-filter">
+                Showing only session <code>{params.get('session')}</code>.{' '}
+                <button type="button" className="link" onClick={() => update({ session: null })}>
+                  Show all sessions
+                </button>
               </p>
-            ) : null}
-          </aside>
-        )}
-      </div>
+            )}
+            <TraceTimeline
+              stream={stream}
+              attempts={attempts}
+              filters={filters}
+              onFilters={onFilters}
+              incomplete={incomplete}
+              selectedId={selectedId}
+              onSelect={(eventId) => update({ event: eventId })}
+              live={live}
+              agents={agents}
+            />
+            {selectedId && (
+              <aside className="inspector-side" aria-label="Selected event">
+                <button
+                  type="button"
+                  className="inspector-side-close"
+                  onClick={() => update({ event: null })}
+                >
+                  Close event details
+                </button>
+                {selected ? (
+                  <EventDetails
+                    event={selected}
+                    related={related}
+                    incomplete={selected.callId !== null && incomplete.has(selected.callId)}
+                    onSelect={(eventId) => update({ event: eventId })}
+                    onFilterSession={(sessionId) => update({ session: sessionId })}
+                  />
+                ) : selectedId ? (
+                  <p className="banner warn" role="status">
+                    Event {selectedId} was not found in this run.
+                  </p>
+                ) : null}
+              </aside>
+            )}
+          </div>
 
-      <div className="page-tabs" role="tablist" aria-label="Run records">
-        {(
-          [
-            ['attempts', 'Attempts'],
-            ['ledger', 'Usage and ledger'],
-            ['evidence', 'Test evidence'],
-            ['snapshot', 'Policy snapshot'],
-            ['coverage', 'Evidence coverage'],
-          ] as const
-        ).map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
-            {label}
-          </button>
-        ))}
-      </div>
-      <div role="tabpanel">
-        {tab === 'evidence' && (
-          <EvidencePanel runId={run.id} role={role} attempts={attempts} refreshKey={attemptKey} />
-        )}
-        {tab === 'attempts' && <AttemptsPanel runId={run.id} refreshKey={attemptKey} />}
-        {tab === 'ledger' && <LedgerPanel runId={run.id} refreshKey={attemptKey} />}
-        {tab === 'snapshot' && <SnapshotPanel runId={run.id} />}
-        {tab === 'coverage' && <CoveragePanel detail={detail} />}
+          <div className="page-tabs" role="tablist" aria-label="Run records">
+            {(
+              [
+                ['attempts', 'Attempts'],
+                ['ledger', 'Usage and ledger'],
+                ['evidence', 'Test evidence'],
+                ['snapshot', 'Policy snapshot'],
+                ['coverage', 'Evidence coverage'],
+              ] as const
+            ).map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div role="tabpanel">
+            {tab === 'evidence' && (
+              <EvidencePanel runId={run.id} role={role} attempts={attempts} refreshKey={attemptKey} />
+            )}
+            {tab === 'attempts' && <AttemptsPanel runId={run.id} refreshKey={attemptKey} />}
+            {tab === 'ledger' && <LedgerPanel runId={run.id} refreshKey={attemptKey} />}
+            {tab === 'snapshot' && <SnapshotPanel runId={run.id} />}
+            {tab === 'coverage' && <CoveragePanel detail={detail} />}
+          </div>
+        </div>
       </div>
     </div>
   )

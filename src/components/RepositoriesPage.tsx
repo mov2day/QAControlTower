@@ -6,12 +6,14 @@ import { repoPath, repoStatus } from '../lib/readiness'
 import { RUNTIME_NAMES } from '../lib/runtimes'
 import type { Repository, RuntimeId } from '../types'
 import { GovernDialog } from './runtime/GovernDialog'
+import { Icon } from './ui/Icon'
 
 /** Every repository the Tower can see: governed ones with their policy state, the rest ready to be governed. */
 export function RepositoriesPage({ tower }: { tower: Tower }) {
   const navigate = useNavigate()
   const { state, repositories, repositoriesLoaded, opening } = tower
   const [choosing, setChoosing] = useState<Repository | null>(null)
+  const [query, setQuery] = useState('')
   const [learned, setLearned] = useState<
     Record<string, Record<'proposed' | 'approved' | 'rejected', number>>
   >({})
@@ -23,9 +25,15 @@ export function RepositoriesPage({ tower }: { tower: Tower }) {
       .catch(() => setLearned({}))
   }, [state.bindings.length])
 
-  const governed = state.bindings.filter((binding) => binding.status !== 'revoked')
+  const needle = query.trim().toLowerCase()
+  const governed = state.bindings.filter(
+    (binding) =>
+      binding.status !== 'revoked' && (!needle || binding.repositoryName.toLowerCase().includes(needle)),
+  )
   const available = repositories.filter(
-    (repository) => !state.bindings.some((binding) => binding.repositoryPath === repository.path),
+    (repository) =>
+      !state.bindings.some((binding) => binding.repositoryPath === repository.path) &&
+      (!needle || repository.name.toLowerCase().includes(needle)),
   )
 
   const open = async (repository: Repository, runtime: RuntimeId) => {
@@ -47,6 +55,18 @@ export function RepositoriesPage({ tower }: { tower: Tower }) {
         <h2>Repositories</h2>
         <p className="meta">Governed repositories and the ones you can bring under governance.</p>
       </header>
+      <div className="toolbar">
+        <label className="field">
+          <Icon name="search" />
+          <input
+            type="search"
+            placeholder="Filter repositories…"
+            aria-label="Filter repositories"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+      </div>
       <div className="repo-columns">
         <section className="panel" aria-labelledby="governed-heading">
           <div className="panel-head">
@@ -65,7 +85,7 @@ export function RepositoriesPage({ tower }: { tower: Tower }) {
           ) : (
             <ul className="row-list">
               {governed.map((binding) => (
-                <li key={binding.id}>
+                <li key={binding.id} className={`tone-${repoStatus(binding).tone}`}>
                   <Link to={`/bindings/${binding.id}`}>
                     <span>
                       <b>{binding.repositoryName}</b>

@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA Control Tower — UX refresh mock (v3)</title>
+<style>
+:root{
+  --bg:#f1f5f1;--panel:#fff;--panel-2:#f6f9f6;--line:#dbe5dc;--line-strong:#a9bcae;--text:#183027;--muted:#58705f;
+  --accent:#17684d;--accent-2:#2fa27a;--on-ink:#fff;--ok:#1b7f55;--warn:#b26a00;--bad:#c0392b;
+  --ok-bg:#e4f4ea;--ok-fg:#216c46;--warn-bg:#fff0d2;--warn-fg:#8a5400;--bad-bg:#fde9e6;--bad-fg:#a1362b;--n-bg:#edf2ee;--n-fg:#3f5748;
+  --side:#112d23;--side-hi:rgba(200,238,118,.10);--side-muted:#8fb4a1;--lime:#c8ee76;--sel:#e3f2e6;
+  --shadow:0 1px 2px rgba(20,60,40,.05),0 8px 24px -8px rgba(20,60,40,.12);--glass:rgba(255,255,255,.72);
+  --mono:ui-monospace,'SF Mono',Menlo,monospace;--sans:'Avenir Next','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;
+}
+body.dark{
+  --bg:#0d1511;--panel:#15201a;--panel-2:#1b2820;--line:#2b3d32;--line-strong:#4d6755;--text:#e6efe7;--muted:#a1b6a6;--accent:#8ad6ae;--accent-2:#4cc38a;--on-ink:#0d1a13;
+  --ok-bg:#183a29;--ok-fg:#8fe0b2;--warn-bg:#3b2f12;--warn-fg:#f2c977;--bad-bg:#3d1e1b;--bad-fg:#ffb4ad;--n-bg:#212f26;--n-fg:#c3d3c6;--sel:#1b3a2b;
+  --shadow:0 8px 24px -10px rgba(0,0,0,.6);--glass:rgba(21,32,26,.75);--side:#0a1b14;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#dcebdf,transparent),#e6ece6;color:var(--text);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+body.dark{background:radial-gradient(1200px 600px at 20% -10%,#14281d,transparent),#070c09}
+button{font:inherit;color:inherit;cursor:pointer}
+.mockbar{position:sticky;top:0;z-index:80;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 20px;background:rgba(11,26,19,.92);backdrop-filter:blur(10px);color:#e5eee6}
+.mockbar b{font-size:13px;margin-right:6px}
+.mockbar .tabs{display:flex;gap:4px}
+.mockbar button{background:transparent;border:1px solid #2f5742;color:#cfe8d6;border-radius:7px;padding:5px 12px;font-size:13px;transition:.15s}
+.mockbar button:hover{border-color:var(--lime)}
+.mockbar button[aria-selected=true]{background:var(--lime);color:#173b2c;border-color:var(--lime);font-weight:700}
+.sp{flex:1}
+.changes{max-width:1320px;margin:16px auto 0;padding:0 20px}
+.changes details{background:var(--glass);backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:12px;padding:12px 16px;box-shadow:var(--shadow)}
+.changes summary{cursor:pointer;font-weight:700}
+.changes ul{margin:8px 0 0;padding-left:18px;color:var(--muted);display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:2px 28px}
+.changes b{color:var(--text)}
+.frame{max-width:1320px;margin:16px auto 40px;padding:0 20px}
+.app{position:relative;display:grid;grid-template-columns:var(--sw,252px) 1fr;min-height:820px;background:var(--bg);color:var(--text);border-radius:18px;overflow:hidden;border:1px solid var(--line);box-shadow:0 30px 80px -30px rgba(0,30,15,.45);transition:grid-template-columns .25s cubic-bezier(.4,0,.2,1)}
+.app.collapsed{--sw:70px}
+/* sidebar */
+.side{background:radial-gradient(260px 200px at 0% 0%,rgba(200,238,118,.16),transparent 70%),radial-gradient(300px 300px at 100% 100%,rgba(47,162,122,.18),transparent 70%),var(--side);color:#e5eee6;padding:16px 12px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.brand{display:flex;align-items:center;gap:10px;padding:2px 8px 16px;font-weight:700;white-space:nowrap;letter-spacing:-.01em}
+.logo{width:32px;height:32px;border-radius:10px;background:linear-gradient(135deg,#d9f58f,#8fd05a);color:#12331f;display:grid;place-items:center;font-size:16px;flex:none;box-shadow:0 0 0 4px rgba(200,238,118,.14),0 6px 18px rgba(200,238,118,.35)}
+.collapse{margin-left:auto;background:none;border:0;color:var(--side-muted);padding:4px 6px;border-radius:6px;transition:.2s}
+.collapse:hover{background:var(--side-hi)}
+.app.collapsed .collapse svg{transform:rotate(180deg)}
+.search{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:8px 10px;color:var(--side-muted);font-size:13px;margin:0 0 10px;white-space:nowrap;overflow:hidden;cursor:pointer;transition:.15s;text-align:left;width:100%}
+.search:hover{background:rgba(255,255,255,.1);border-color:rgba(200,238,118,.4)}
+kbd{font:11px var(--mono);border:1px solid rgba(255,255,255,.2);border-radius:5px;padding:0 6px;color:#c4dccf;margin-left:auto}
+.slabel{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--side-muted);margin:14px 10px 4px;white-space:nowrap}
+.nav a{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:10px;color:#cfe4d8;text-decoration:none;cursor:pointer;white-space:nowrap;position:relative;transition:.15s}
+.nav a:hover{background:var(--side-hi);transform:translateX(2px)}
+.nav a[aria-current=page]{background:linear-gradient(90deg,rgba(200,238,118,.2),rgba(200,238,118,.05));color:#fff;font-weight:650}
+.nav a[aria-current=page]::before{content:"";position:absolute;left:-12px;top:9px;bottom:9px;width:4px;border-radius:0 4px 4px 0;background:var(--lime);box-shadow:0 0 12px var(--lime)}
+.ico{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.badge-n{margin-left:auto;background:#f9d77a;color:#5a3600;border-radius:999px;font-size:11px;font-weight:800;padding:0 7px;line-height:18px;animation:glow 2s infinite}
+@keyframes glow{50%{box-shadow:0 0 0 5px rgba(249,215,122,.18)}}
+.app.collapsed :is(.lbl,.search span,.search kbd,.slabel,.repos,.brand .name,.badge-n,.foot){display:none}
+.app.collapsed .search{justify-content:center}
+.repos{display:grid;gap:1px}
+.repos a{display:flex;align-items:center;gap:9px;padding:6px 10px;border-radius:8px;color:#b4cfc0;font-size:13px;cursor:pointer}
+.repos a:hover{background:var(--side-hi)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:#5d7e6c}
+.dot.ok{background:#a4d989;box-shadow:0 0 8px #a4d98999}.dot.warn{background:#f0bd5a;box-shadow:0 0 8px #f0bd5a99}.dot.bad{background:#ec9488;box-shadow:0 0 8px #ec948899}
+.foot{margin-top:auto;padding:12px 10px;border-top:1px solid rgba(255,255,255,.1);font-size:12px;color:var(--side-muted)}
+.foot b{color:#e5eee6}
+/* top */
+.main{display:flex;flex-direction:column;min-width:0;position:relative}
+.top{display:flex;align-items:center;gap:12px;padding:10px 28px;border-bottom:1px solid var(--line);background:var(--glass);backdrop-filter:blur(12px);position:sticky;top:0;z-index:5}
+.crumbs{color:var(--muted);font-size:13px;margin:0}.crumbs strong{color:var(--text)}
+.iconbtn{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;width:36px;height:36px;display:grid;place-items:center;color:var(--muted);transition:.15s}
+.iconbtn:hover{border-color:var(--accent);color:var(--accent);transform:translateY(-1px)}
+.iconbtn .pip{position:absolute;top:6px;right:6px;width:9px;height:9px;border-radius:50%;background:#e0970f;border:2px solid var(--panel)}
+.user{display:flex;align-items:center;gap:9px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px 14px 3px 3px;transition:.15s}
+.user:hover{border-color:var(--accent)}
+.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,#8fd9b1,#2fa27a);color:#06261a;display:grid;place-items:center;font-weight:800;font-size:13px}
+.user small{display:block;color:var(--muted);line-height:1.1;font-size:11px}.user span{line-height:1.2;font-size:13px;font-weight:650;text-align:left}
+.page{padding:24px 30px 44px;display:grid;gap:18px;align-content:start;animation:in .35s ease both}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+h1{font-size:24px;margin:0;letter-spacing:-.02em}
+h3{font-size:15px;margin:0;letter-spacing:-.005em}
+.sub{color:var(--muted);margin:2px 0 0}
+.head{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel);padding:2px;gap:2px}
+.seg button{background:none;border:0;padding:5px 12px;font-size:13px;color:var(--muted);border-radius:8px;transition:.15s}
+.seg button:hover{color:var(--text)}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--on-ink);font-weight:650;box-shadow:0 2px 8px -2px var(--accent)}
+.btn{border:1px solid var(--line-strong);background:var(--panel);border-radius:10px;padding:7px 14px;font-weight:650;font-size:13px;transition:.15s}
+.btn:hover{transform:translateY(-1px);box-shadow:0 4px 12px -4px rgba(0,0,0,.2)}
+.btn.primary{background:linear-gradient(180deg,var(--accent-2),var(--accent));border-color:var(--accent);color:#fff}
+body.dark .btn.primary{color:#07140e;background:linear-gradient(180deg,#9ce3bf,#6cc99b)}
+.btn.sm{padding:4px 11px;font-size:12px;border-radius:8px}
+.btn.ghost{border-color:transparent;background:transparent}
+.field{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:7px 11px;color:var(--muted);min-width:260px;transition:.15s}
+.field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,162,122,.18)}
+.field input{border:0;background:none;outline:0;color:var(--text);font:inherit;width:100%}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:4px 12px;font-size:13px;color:var(--muted);display:inline-flex;gap:7px;align-items:center;transition:.15s}
+.chip:hover{border-color:var(--accent)}
+.chip[aria-pressed=true]{background:var(--sel);border-color:var(--accent);color:var(--accent);font-weight:700}
+.chip i{font-style:normal;font-size:11px;background:var(--n-bg);color:var(--n-fg);border-radius:999px;padding:0 7px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+.card>.ch{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.card>.ch p{margin:0;color:var(--muted);font-size:12.5px}
+.cb{padding:16px 18px}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 11px 2px 9px;font-size:12px;font-weight:650;background:var(--n-bg);color:var(--n-fg);white-space:nowrap}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.pill.ok{background:var(--ok-bg);color:var(--ok-fg)}.pill.warn{background:var(--warn-bg);color:var(--warn-fg)}.pill.bad{background:var(--bad-bg);color:var(--bad-fg)}
+.pill.run::before{animation:pulse 1.2s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 currentColor}70%{box-shadow:0 0 0 6px transparent}}
+/* hero */
+.hero{position:relative;overflow:hidden;border-radius:20px;padding:24px 28px;color:#fff;background:radial-gradient(500px 240px at 90% 0%,rgba(200,238,118,.35),transparent 70%),radial-gradient(400px 300px at 0% 100%,rgba(47,162,122,.6),transparent 70%),linear-gradient(135deg,var(--h1,#0f3b2b),var(--h2,#14563f) 60%,var(--h3,#1c7a58));display:grid;grid-template-columns:1fr auto;gap:24px;align-items:center;box-shadow:0 20px 40px -20px rgba(15,59,43,.7)}
+.hero::after{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.12) 1px,transparent 1px);background-size:18px 18px;mask-image:linear-gradient(90deg,transparent,#000);opacity:.5;pointer-events:none}
+.hero h1{font-size:26px}.hero p{margin:4px 0 14px;opacity:.85;max-width:520px}
+.hero .btn{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.3);color:#fff;backdrop-filter:blur(6px)}
+.hero .btn.primary{background:var(--lime);color:#13341f;border-color:var(--lime)}
+.hero .row{display:flex;gap:10px;flex-wrap:wrap;position:relative;z-index:1}
+.ring{position:relative;width:132px;height:132px;z-index:1}
+.ring svg{transform:rotate(-90deg)}
+.ring .c{position:absolute;inset:0;display:grid;place-items:center;text-align:center;line-height:1.1}
+.ring b{font-size:30px;letter-spacing:-.03em;display:block}.ring small{font-size:9px;opacity:.8;letter-spacing:.08em;text-transform:uppercase;display:block}
+.ring circle.fg{stroke-dasharray:352;stroke-dashoffset:352;animation:ring 1.2s .2s cubic-bezier(.2,.8,.2,1) forwards}
+@keyframes ring{to{stroke-dashoffset:var(--off)}}
+/* needs you */
+.need .ch{background:linear-gradient(90deg,var(--warn-bg),transparent);border-radius:16px 16px 0 0;color:var(--warn-fg)}
+.need .ch p{color:inherit;opacity:.85}
+.qrow{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;padding:13px 18px;border-top:1px solid var(--line);transition:.15s}
+.qrow:hover{background:var(--panel-2)}
+.qrow .age{width:54px;height:54px;border-radius:14px;display:grid;place-items:center;text-align:center;line-height:1.05;background:var(--warn-bg);color:var(--warn-fg);font-weight:800;font-size:16px}
+.qrow .age small{display:block;font-size:10px;font-weight:600;opacity:.8}
+.qrow .age.old{background:var(--bad-bg);color:var(--bad-fg)}
+.qrow b{display:block}.qrow small{color:var(--muted)}
+.acts{display:flex;gap:8px}
+code{font-family:var(--mono);font-size:11.5px;background:var(--n-bg);padding:0 5px;border-radius:4px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+.kpi{padding:16px 18px;transition:.2s;position:relative;overflow:hidden}
+.kpi:hover{transform:translateY(-3px);box-shadow:0 16px 30px -14px rgba(20,60,40,.3)}
+.kpi .l{color:var(--muted);font-size:12.5px;display:flex;justify-content:space-between}
+.kpi .v{font-size:30px;font-weight:800;letter-spacing:-.03em;line-height:1.2;margin:2px 0;font-variant-numeric:tabular-nums}
+.d{font-size:12px;font-weight:650;display:inline-flex;gap:4px;padding:1px 8px;border-radius:999px}
+.d.up{color:var(--ok-fg);background:var(--ok-bg)}.d.down{color:var(--bad-fg);background:var(--bad-bg)}
+.kpi svg.sp{width:100%;height:34px;margin-top:8px;display:block}
+.cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px}
+@media(max-width:1000px){.cols{grid-template-columns:1fr}}
+.bars{list-style:none;margin:0;padding:0;display:grid;gap:11px}
+.bars li{display:grid;grid-template-columns:150px 1fr 34px;gap:10px;align-items:center;font-size:13px}
+.bars .t{height:9px;border-radius:5px;background:var(--panel-2);border:1px solid var(--line);overflow:hidden}
+.bars .t i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent-2));border-radius:5px;transform-origin:left;animation:grow .8s cubic-bezier(.2,.8,.2,1) both}
+@keyframes grow{from{transform:scaleX(0)}}
+.bars .n{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+.donut{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+.donut svg{transform:rotate(-90deg);flex:none}
+.leg{list-style:none;margin:0;padding:0;display:grid;gap:7px;font-size:13px}
+.leg li{display:flex;align-items:center;gap:8px}.leg i{width:10px;height:10px;border-radius:3px}.leg b{margin-left:auto;padding-left:14px}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:650;padding:10px 18px;background:var(--panel-2);border-bottom:1px solid var(--line)}
+td{padding:12px 18px;border-bottom:1px solid var(--line);vertical-align:middle}
+tbody tr{transition:.12s}
+tbody tr:hover{background:var(--panel-2)}
+tbody tr:last-child td{border-bottom:0}
+td a{color:var(--text);font-weight:650;text-decoration:none;cursor:pointer}td a:hover{color:var(--accent)}
+td small{display:block;color:var(--muted);font-weight:400;font-size:12px}
+.rt{display:inline-flex;gap:7px;align-items:center;font-size:12.5px;border:1px solid var(--line);border-radius:8px;padding:1px 9px 1px 6px;background:var(--panel)}
+.rt i{width:16px;height:16px;border-radius:5px;display:grid;place-items:center;font-style:normal;font-size:10px;font-weight:800;color:#fff}
+.rt .cc{background:#d97757}.rt .cx{background:#10a37f}.rt .oc{background:#6b6bd6}
+.when{color:var(--muted);white-space:nowrap}
+.mono{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.right{text-align:right}
+.scroll{overflow:auto}
+.rowacts{opacity:0;transition:.15s}
+tr:hover .rowacts,tr.open .rowacts{opacity:1}
+.expand td{background:var(--panel-2);padding:16px 18px 18px}
+.stepper{display:flex;align-items:flex-start;gap:0}
+.step{flex:1;text-align:center;position:relative;font-size:12px;color:var(--muted)}
+.step::before{content:"";position:absolute;top:11px;left:-50%;right:50%;height:2px;background:var(--line)}
+.step:first-child::before{display:none}
+.step.done::before,.step.cur::before{background:var(--accent-2)}
+.step span{position:relative;z-index:1;display:grid;place-items:center;width:24px;height:24px;margin:0 auto 5px;border-radius:50%;background:var(--panel);border:2px solid var(--line);font-size:11px;font-weight:800}
+.step.done span{background:var(--accent-2);border-color:var(--accent-2);color:#fff}
+.step.cur span{border-color:var(--warn);color:var(--warn);box-shadow:0 0 0 5px rgba(224,151,15,.18)}
+.step.cur{color:var(--text);font-weight:650}
+.tabs2{display:flex;gap:2px}
+.tabs2 button{background:none;border:0;border-bottom:2px solid transparent;padding:8px 14px;color:var(--muted);font-weight:650}
+.tabs2 button[aria-selected=true]{color:var(--accent);border-color:var(--accent)}
+.tabs2 i{font-style:normal;background:var(--n-bg);color:var(--n-fg);border-radius:999px;font-size:11px;padding:0 7px;margin-left:6px}
+.health{display:flex;gap:3px}.health span{width:12px;height:18px;border-radius:3px;background:var(--line)}
+.health .ok{background:var(--ok)}.health .warn{background:#e0970f}.health .bad{background:var(--bad)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px}
+.rcard{padding:18px;display:grid;gap:12px;transition:.2s;cursor:pointer;position:relative;overflow:hidden}
+.rcard::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;background:var(--c,var(--ok))}
+.rcard:hover{transform:translateY(-4px);box-shadow:0 20px 36px -16px rgba(20,60,40,.35);border-color:var(--accent)}
+.rcard .top2{display:flex;gap:12px;align-items:center}
+.rcard .mini{position:relative;width:50px;height:50px;flex:none}.rcard .mini svg{transform:rotate(-90deg)}.rcard .mini b{position:absolute;inset:0;display:grid;place-items:center;font-size:13px}
+.rcard h3{font-size:16px}
+.rcard .meta{display:flex;gap:14px;font-size:12.5px;color:var(--muted)}.rcard .meta b{color:var(--text)}
+.hidden{display:none!important}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* overlays */
+.scrim{position:absolute;inset:0;background:rgba(5,15,10,.45);backdrop-filter:blur(3px);z-index:30;opacity:0;pointer-events:none;transition:.2s}
+.scrim.on{opacity:1;pointer-events:auto}
+.palette{position:absolute;z-index:40;top:110px;left:50%;width:min(580px,92%);transform:translate(-50%,-10px) scale(.98);opacity:0;pointer-events:none;transition:.18s;background:var(--panel);border:1px solid var(--line-strong);border-radius:16px;box-shadow:0 30px 70px -20px rgba(0,0,0,.5);overflow:hidden}
+.palette.on{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+.palette .in{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line);color:var(--muted)}
+.palette input{border:0;background:none;outline:0;color:var(--text);font:inherit;font-size:16px;width:100%}
+.palette ul{list-style:none;margin:0;padding:8px;max-height:320px;overflow:auto}
+.palette li{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;cursor:pointer}
+.palette li small{color:var(--muted);margin-left:auto;font-size:11.5px}
+.palette li.sel,.palette li:hover{background:var(--sel);color:var(--accent)}
+.palette .grp{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:8px 10px 3px;cursor:default;background:none!important}
+.drawer{position:absolute;z-index:40;top:0;right:0;bottom:0;width:360px;max-width:92%;background:var(--panel);border-left:1px solid var(--line);box-shadow:-20px 0 50px -20px rgba(0,0,0,.35);transform:translateX(105%);transition:.28s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column}
+.drawer.on{transform:none}
+.drawer header{display:flex;align-items:center;padding:16px 18px;border-bottom:1px solid var(--line)}
+.drawer .list{overflow:auto;padding:6px 18px 18px;position:relative}
+.drawer .list::before{content:"";position:absolute;left:25px;top:14px;bottom:14px;width:2px;background:var(--line)}
+.ev{display:grid;grid-template-columns:16px 1fr;gap:12px;padding:10px 0;position:relative}
+.ev i{width:16px;height:16px;border-radius:50%;background:var(--panel);border:3px solid var(--accent-2);z-index:1;margin-top:3px}
+.ev.w i{border-color:#e0970f}.ev.b i{border-color:var(--bad)}
+.ev b{font-size:13px;display:block}.ev small{color:var(--muted)}
+.toast{position:absolute;z-index:60;left:50%;bottom:24px;transform:translate(-50%,30px);opacity:0;background:#10261c;color:#e6f6ec;border:1px solid #2f5742;border-radius:12px;padding:10px 16px;box-shadow:0 20px 40px -10px rgba(0,0,0,.5);transition:.25s;display:flex;gap:10px;align-items:center;pointer-events:none}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.toast::before{content:"✓";display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--lime);color:#13341f;font-weight:900;font-size:12px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.swatches{display:flex;gap:5px}.swatches button{width:18px;height:18px;border-radius:50%;padding:0;border:2px solid transparent!important;outline:1px solid #2f5742}
+.swatches button.on{border-color:#fff!important}
+kbd.k{font:11px var(--mono);border:1px solid var(--line-strong);border-radius:5px;padding:0 6px;background:var(--panel);color:var(--text);margin:0 2px}
+body.compact td{padding-top:7px;padding-bottom:7px}body.compact .page{gap:12px}body.compact .qrow{padding:8px 18px}
+.crumbs a{color:var(--muted)}.crumbs a:hover{color:var(--accent)}
+.chiprow{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center}
+.insp{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
+@media(max-width:1050px){.insp{grid-template-columns:1fr}}
+.stack{display:grid;gap:18px}.sticky{position:sticky;top:76px}
+.trace{max-height:380px;overflow:auto;padding:6px 18px 14px;position:relative}
+.trace::before{content:"";position:absolute;left:29px;top:14px;bottom:14px;width:2px;background:var(--line)}
+.tev{display:grid;grid-template-columns:24px 1fr auto;gap:12px;padding:8px 0;position:relative;align-items:start;animation:in .35s ease both}
+.tev .m{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:900;z-index:1;background:var(--ok-bg);color:var(--ok-fg);border:2px solid var(--panel)}
+.tev .m.deny{background:var(--bad-bg);color:var(--bad-fg)}.tev .m.ask{background:var(--warn-bg);color:var(--warn-fg)}.tev .m.info{background:var(--n-bg);color:var(--n-fg)}
+.tev b{font-size:13px}.tev small{display:block;color:var(--muted)}.tev time{color:var(--muted);font:11.5px var(--mono)}
+.live{display:inline-flex;gap:7px;align-items:center}
+.live::before{content:"";width:8px;height:8px;border-radius:50%;background:#e04b3d;animation:pulse 1.2s infinite;color:#e04b3d}
+.live.off::before{background:var(--line-strong);animation:none}
+.decide .ch{background:linear-gradient(90deg,var(--warn-bg),transparent);border-radius:16px 16px 0 0;color:var(--warn-fg)}
+.decide .ch h3{color:inherit}
+.chk{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:13px}
+.chk li{display:flex;gap:9px;align-items:center}.chk .y,.chk .n{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:900;flex:none}
+.chk .y{background:var(--ok-bg);color:var(--ok-fg)}.chk .n{background:var(--bad-bg);color:var(--bad-fg)}.chk em{margin-left:auto;color:var(--muted);font-style:normal;font:11.5px var(--mono)}
+textarea{width:100%;border:1px solid var(--line);background:var(--panel-2);color:var(--text);border-radius:10px;padding:9px 11px;font:inherit;resize:vertical;min-height:62px}
+textarea:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,162,122,.18)}
+.btn.danger{color:var(--bad-fg);border-color:var(--bad)}.btn.block{width:100%;text-align:center}
+.dbtns{display:grid;gap:8px;margin-top:12px}.dbtns .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.diff{font:12px/1.6 var(--mono);padding:8px 0;overflow:auto}.diff div{padding:0 18px;white-space:pre}
+.diff .f{color:var(--muted);background:var(--panel-2);padding:5px 18px;margin-top:6px}.diff .a{background:var(--ok-bg);color:var(--ok-fg)}.diff .d{background:var(--bad-bg);color:var(--bad-fg)}
+.etabs{display:flex;gap:2px;border-bottom:1px solid var(--line);padding:0 10px}
+.etabs button{background:none;border:0;border-bottom:2px solid transparent;padding:11px 12px;color:var(--muted);font-weight:650}
+.etabs button[aria-selected=true]{color:var(--accent);border-color:var(--accent)}
+.lamps{display:flex;gap:10px;flex-wrap:wrap}
+.lamp{display:flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 14px;font-size:13px;font-weight:650}
+.lamp i{width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px var(--ok-bg)}
+.lamp.w i{background:#e0970f;box-shadow:0 0 0 4px var(--warn-bg)}.lamp.b i{background:var(--bad);box-shadow:0 0 0 4px var(--bad-bg)}
+.nextbar{display:flex;gap:12px;align-items:center;padding:12px 16px;border-radius:14px;background:linear-gradient(90deg,var(--warn-bg),transparent);color:var(--warn-fg);font-weight:650}
+.pol{display:grid;grid-template-columns:190px minmax(0,1fr);gap:18px;align-items:start}
+@media(max-width:900px){.pol{grid-template-columns:1fr}}
+.snav{display:grid;gap:2px;position:sticky;top:76px}
+.snav a{padding:8px 12px;border-radius:10px;color:var(--muted);cursor:pointer;font-weight:600;display:flex;gap:8px;align-items:center}
+.snav a:hover{background:var(--panel-2);color:var(--text)}.snav a.on{background:var(--sel);color:var(--accent)}
+.snav i{margin-left:auto;font-style:normal;font-size:11px;background:var(--warn-bg);color:var(--warn-fg);border-radius:999px;padding:0 7px}
+.flow{display:flex;align-items:stretch;gap:0;overflow:auto;padding:18px}
+.node{flex:1;min-width:140px;border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--panel-2);position:relative;transition:.2s}
+.node:hover{border-color:var(--accent);transform:translateY(-3px);box-shadow:0 14px 24px -14px rgba(20,60,40,.4)}
+.node b{display:block;margin-bottom:6px}.node .rc{display:flex;gap:4px;flex-wrap:wrap}
+.node .rc span{font-size:11px;border-radius:6px;padding:0 6px;background:var(--n-bg);color:var(--n-fg)}
+.node .rc .g{background:var(--ok-bg);color:var(--ok-fg)}.node .rc .r{background:var(--bad-bg);color:var(--bad-fg)}.node .rc .y{background:var(--warn-bg);color:var(--warn-fg)}
+.arrow{flex:none;width:34px;display:grid;place-items:center;color:var(--line-strong)}
+.arrow::before{content:"";width:100%;height:2px;background:repeating-linear-gradient(90deg,var(--line-strong) 0 5px,transparent 5px 9px);animation:dash 1s linear infinite}
+@keyframes dash{to{background-position:9px 0}}
+.tri{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.tri button{border:0;background:var(--panel);padding:3px 11px;font-size:12px;font-weight:650;color:var(--muted);border-right:1px solid var(--line)}
+.tri button:last-child{border:0}
+.tri button.on[data-v=allow]{background:var(--ok-bg);color:var(--ok-fg)}.tri button.on[data-v=ask]{background:var(--warn-bg);color:var(--warn-fg)}.tri button.on[data-v=deny]{background:var(--bad-bg);color:var(--bad-fg)}
+.pub{position:sticky;bottom:14px;display:flex;gap:12px;align-items:center;padding:12px 16px;border-radius:16px;background:rgba(16,38,28,.94);backdrop-filter:blur(10px);color:#e6f6ec;box-shadow:0 20px 40px -12px rgba(0,0,0,.5);border:1px solid #2f5742}
+.pub b{color:var(--lime)}.pub .btn{background:transparent;color:#e6f6ec;border-color:#3b6b55}.pub .btn.primary{background:var(--lime);color:#13341f;border-color:var(--lime)}
+.ledger{position:relative;padding:8px 18px 16px}
+.ledger::before{content:"";position:absolute;left:41px;top:20px;bottom:20px;width:2px;background:linear-gradient(var(--accent-2),var(--line))}
+.led{display:grid;grid-template-columns:48px 1fr auto;gap:14px;padding:10px 0;align-items:start;cursor:pointer}
+.led .seq{width:48px;height:26px;border-radius:999px;background:var(--panel);border:2px solid var(--accent-2);display:grid;place-items:center;font:11px var(--mono);z-index:1;font-weight:800}
+.led:hover b{color:var(--accent)}.led b{font-size:13px}.led small{color:var(--muted);display:block}
+.hash{font:11.5px var(--mono);background:var(--n-bg);border-radius:6px;padding:1px 8px;color:var(--n-fg)}
+.led pre{grid-column:2/4;margin:6px 0 0;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;overflow:auto;display:none}
+.led.open pre{display:block}
+.integ{display:flex;gap:16px;align-items:center;padding:16px 18px}
+.integ .shield{width:46px;height:46px;border-radius:14px;background:var(--ok-bg);color:var(--ok-fg);display:grid;place-items:center}
+.integ .shield svg{width:24px;height:24px}
+.prog{height:6px;border-radius:4px;background:var(--n-bg);overflow:hidden;flex:1;max-width:260px}.prog i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent-2))}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></symbol>
+<symbol id="i-repo" viewBox="0 0 24 24"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 19a2 2 0 012-2h13"/></symbol>
+<symbol id="i-run" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></symbol>
+<symbol id="i-audit" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+<symbol id="i-admin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0112 0c0 6 2 7 2 7H4s2-1 2-7zM10 20a2 2 0 004 0"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+</defs></svg>
+
+<div class="mockbar">
+  <b>✳ UX refresh · mock v3 (no app code changed)</b>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-s="overview" aria-selected="true">Overview</button>
+    <button role="tab" data-s="runs" aria-selected="false">Runs</button>
+    <button role="tab" data-s="repos" aria-selected="false">Repositories</button>
+    <button role="tab" data-s="inspect" aria-selected="false">Run inspector</button>
+    <button role="tab" data-s="policy" aria-selected="false">Repo policy</button>
+    <button role="tab" data-s="audit" aria-selected="false">Audit</button>
+  </div>
+  <span class="sp"></span>
+  <span class="swatches" aria-label="Accent"><button data-acc="green" title="Forest" style="background:#17684d"></button><button data-acc="indigo" title="Indigo" style="background:#4b57d6"></button><button data-acc="amber" title="Amber" style="background:#b86b00"></button><button data-acc="rose" title="Rose" style="background:#c0365f"></button></span>
+  <button id="dens">Density</button>
+  <button id="openpal">⌘K palette</button>
+  <button id="theme">☾ Dark / Light</button>
+</div>
+<div class="changes"><details><summary id="chg-title">What changes</summary><ul id="chg"></ul></details></div>
+
+<div class="frame"><div class="app" id="app">
+  <aside class="side">
+    <div class="brand"><span class="logo">✳</span><span class="name">QA Control Tower</span>
+      <button class="collapse" id="collapse" aria-label="Collapse navigation"><svg class="ico"><use href="#i-chev"/></svg></button></div>
+    <button class="search" id="srch"><svg class="ico"><use href="#i-search"/></svg><span>Jump to…</span><kbd>⌘K</kbd></button>
+    <nav class="nav" aria-label="Main">
+      <a data-s="overview"><svg class="ico"><use href="#i-home"/></svg><span class="lbl">Overview</span></a>
+      <a data-s="repos"><svg class="ico"><use href="#i-repo"/></svg><span class="lbl">Repositories</span></a>
+      <a data-s="runs"><svg class="ico"><use href="#i-run"/></svg><span class="lbl">Runs</span><span class="badge-n">3</span></a>
+      <a data-s="audit"><svg class="ico"><use href="#i-audit"/></svg><span class="lbl">Audit</span></a>
+      <a><svg class="ico"><use href="#i-admin"/></svg><span class="lbl">Admin</span></a>
+    </nav>
+    <p class="slabel">Pinned</p>
+    <div class="repos"><a><span class="dot ok"></span>checkout-web</a><a data-s="policy"><span class="dot warn"></span>payments-api</a><a><span class="dot bad"></span>mobile-app</a><a><span class="dot"></span>docs-site</a></div>
+    <div class="foot">Policy <b>v14</b> · org <b>a3f9c1</b></div>
+  </aside>
+
+  <div class="main">
+    <header class="top">
+      <p class="crumbs" id="crumbs"></p><span class="sp"></span>
+      <button class="iconbtn" id="bell" aria-label="Activity, 3 new"><svg class="ico"><use href="#i-bell"/></svg><span class="pip"></span></button>
+      <button class="user" aria-haspopup="menu"><span class="avatar">M</span><span>Muthu<small>admin</small></span></button>
+    </header>
+
+    <!-- OVERVIEW -->
+    <section class="page" id="s-overview">
+      <div class="hero">
+        <div class="row-wrap" style="position:relative;z-index:1">
+          <h1>Good afternoon, Muthu</h1>
+          <p><b>3 runs</b> are waiting on you and <b>1 repository</b> has drifted from its published policy. Everything else is enforcing.</p>
+          <div class="row"><button class="btn primary" data-go="runs">Review 3 waiting runs</button><button class="btn" data-go="repos">Fix mobile-app drift</button></div>
+        </div>
+        <div class="ring"><svg width="132" height="132" viewBox="0 0 132 132"><circle cx="66" cy="66" r="56" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="10"/><circle class="fg" cx="66" cy="66" r="56" fill="none" stroke="#c8ee76" stroke-width="10" stroke-linecap="round" style="--off:28"/></svg><div class="c"><div><b data-count="92">92</b><small>Health</small></div></div></div>
+      </div>
+
+      <div class="card need">
+        <div class="ch"><div><h3>Needs you</h3><p>Paused until a person decides. Oldest first.</p></div><span class="sp"></span><button class="btn sm">Review all</button></div>
+        <div class="qrow"><div class="age old">2h<small>waiting</small></div><div><b>Add retry to payment webhook</b><small>payments-api · Claude Code · failed check <code>unit-tests</code></small></div><div class="acts"><button class="btn sm">Open</button><button class="btn sm primary" data-go="inspect" data-toast="Opening review for “Add retry to payment webhook”">Review</button></div></div>
+        <div class="qrow"><div class="age">48m<small>waiting</small></div><div><b>Fix flaky cart total test</b><small>checkout-web · Codex · rule <code>no-network-writes</code> escalated</small></div><div class="acts"><button class="btn sm">Open</button><button class="btn sm primary" data-go="inspect" data-toast="Opening review for “Fix flaky cart total test”">Review</button></div></div>
+        <div class="qrow"><div class="age">12m<small>waiting</small></div><div><b>Upgrade snapshot baseline</b><small>mobile-app · Claude Code · baseline drift</small></div><div class="acts"><button class="btn sm">Open</button><button class="btn sm primary" data-go="inspect" data-toast="Opening review for “Upgrade snapshot baseline”">Review</button></div></div>
+      </div>
+
+      <div class="head" style="margin-top:4px"><h3 style="font-size:17px">Last 30 days</h3><span class="sp"></span>
+        <div class="seg" role="group" aria-label="Window"><button aria-pressed="false">7d</button><button aria-pressed="true">30d</button><button aria-pressed="false">90d</button></div>
+        <div class="seg" role="group" aria-label="Runtime"><button aria-pressed="true">All</button><button aria-pressed="false">Claude Code</button><button aria-pressed="false">Codex</button><button aria-pressed="false">OpenCode</button></div></div>
+
+      <div class="kpis">
+        <div class="card kpi"><div class="l">Runs</div><div class="v" data-count="128">128</div><span class="d up">▲ 14%</span><svg class="sp" viewBox="0 0 120 34" preserveAspectRatio="none"><defs><linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2fa27a" stop-opacity=".35"/><stop offset="1" stop-color="#2fa27a" stop-opacity="0"/></linearGradient></defs><path d="M0 28 15 23 30 26 45 17 60 19 75 11 90 14 105 7 120 4V34H0z" fill="url(#g1)"/><polyline fill="none" stroke="#2fa27a" stroke-width="2" points="0,28 15,23 30,26 45,17 60,19 75,11 90,14 105,7 120,4"/></svg></div>
+        <div class="card kpi"><div class="l">Pass rate</div><div class="v"><span data-count="86">86</span>%</div><span class="d up">▲ 3 pts</span><svg class="sp" viewBox="0 0 120 34" preserveAspectRatio="none"><polyline fill="none" stroke="#2fa27a" stroke-width="2" points="0,22 20,19 40,24 60,14 80,16 100,10 120,8"/></svg></div>
+        <div class="card kpi"><div class="l">Mean time to decide</div><div class="v"><span data-count="38">38</span> min</div><span class="d down">▲ 9 min slower</span><svg class="sp" viewBox="0 0 120 34" preserveAspectRatio="none"><polyline fill="none" stroke="#c0392b" stroke-width="2" points="0,24 20,26 40,20 60,16 80,18 100,9 120,6"/></svg></div>
+        <div class="card kpi"><div class="l">Repairs per run</div><div class="v">1.4</div><span class="d up">▼ 0.3 fewer</span><svg class="sp" viewBox="0 0 120 34" preserveAspectRatio="none"><polyline fill="none" stroke="#2fa27a" stroke-width="2" points="0,6 20,10 40,9 60,16 80,19 100,24 120,27"/></svg></div>
+      </div>
+
+      <div class="cols">
+        <div class="card"><div class="ch"><div><h3>Runs over time</h3><p>Passed vs. sent to a person, per day</p></div><span class="sp"></span><span class="pill ok">Passed</span><span class="pill warn">Needs a person</span></div>
+          <div class="cb"><svg viewBox="0 0 600 200" style="width:100%;height:200px"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2fa27a" stop-opacity=".4"/><stop offset="1" stop-color="#2fa27a" stop-opacity="0"/></linearGradient></defs>
+            <g stroke="var(--line)" stroke-dasharray="3 5"><line x1="0" y1="40" x2="600" y2="40"/><line x1="0" y1="90" x2="600" y2="90"/><line x1="0" y1="140" x2="600" y2="140"/></g>
+            <path d="M0 150 50 130 100 138 150 100 200 110 250 80 300 92 350 60 400 70 450 40 500 52 550 30 600 24 V190H0z" fill="url(#ga)"/>
+            <polyline fill="none" stroke="#2fa27a" stroke-width="3" stroke-linejoin="round" points="0,150 50,130 100,138 150,100 200,110 250,80 300,92 350,60 400,70 450,40 500,52 550,30 600,24"/>
+            <polyline fill="none" stroke="#e0970f" stroke-width="2.5" stroke-dasharray="1 0" points="0,178 50,172 100,176 150,165 200,170 250,160 300,168 350,150 400,162 450,150 500,156 550,146 600,150"/>
+            <circle cx="600" cy="24" r="5" fill="#2fa27a" stroke="var(--panel)" stroke-width="3"/>
+            <g fill="var(--muted)" font-size="11"><text x="0" y="198">30 Oct</text><text x="280" y="198">13 Nov</text><text x="556" y="198">27 Nov</text></g></svg></div></div>
+        <div class="card"><div class="ch"><div><h3>Outcomes</h3><p>128 runs</p></div></div><div class="cb"><div class="donut">
+          <svg width="130" height="130" viewBox="0 0 130 130"><g fill="none" stroke-width="18"><circle cx="65" cy="65" r="48" stroke="var(--n-bg)"/><circle cx="65" cy="65" r="48" stroke="#2fa27a" stroke-dasharray="259 302" /><circle cx="65" cy="65" r="48" stroke="#e0970f" stroke-dasharray="17 302" stroke-dashoffset="-259"/><circle cx="65" cy="65" r="48" stroke="#c0392b" stroke-dasharray="26 302" stroke-dashoffset="-276"/></g></svg>
+          <ul class="leg"><li><i style="background:#2fa27a"></i>Passed<b>110</b></li><li><i style="background:#e0970f"></i>Needs a person<b>3</b></li><li><i style="background:#c0392b"></i>Failed<b>13</b></li><li><i style="background:var(--n-bg)"></i>Running<b>2</b></li></ul></div></div></div>
+      </div>
+
+      <div class="cols" style="grid-template-columns:1fr 1fr">
+        <div class="card"><div class="ch"><div><h3>Blocked by rule</h3><p>Rules that refused a tool call</p></div></div><div class="cb"><ul class="bars">
+          <li><span>no-network-writes</span><span class="t"><i style="width:100%"></i></span><span class="n">42</span></li><li><span>protect-secrets</span><span class="t"><i style="width:62%"></i></span><span class="n">26</span></li><li><span>no-force-push</span><span class="t"><i style="width:30%"></i></span><span class="n">13</span></li><li><span>stage-scope</span><span class="t"><i style="width:14%"></i></span><span class="n">6</span></li></ul></div></div>
+        <div class="card"><div class="ch"><div><h3>Why runs needed a human</h3><p>Escalation reasons</p></div></div><div class="cb"><ul class="bars">
+          <li><span>check failed</span><span class="t"><i style="width:100%"></i></span><span class="n">18</span></li><li><span>rule escalated</span><span class="t"><i style="width:55%"></i></span><span class="n">10</span></li><li><span>baseline drift</span><span class="t"><i style="width:28%"></i></span><span class="n">5</span></li></ul></div></div>
+      </div>
+
+      <div class="card"><div class="ch"><div><h3>Repository health</h3><p>Colour = outcome of the last 10 runs</p></div><span class="sp"></span><button class="btn sm" data-go="repos">All repositories →</button></div>
+        <div class="scroll"><table><thead><tr><th>Repository</th><th>Policy</th><th>Last 10 runs</th><th class="right">Runs</th><th class="right">Denials</th></tr></thead><tbody>
+        <tr><td><a>checkout-web</a></td><td><span class="pill ok">Published</span></td><td><div class="health"><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="warn"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span></div></td><td class="right">54</td><td class="right">12</td></tr>
+        <tr><td><a>payments-api</a></td><td><span class="pill warn">Unpublished changes</span></td><td><div class="health"><span class="ok"></span><span class="bad"></span><span class="ok"></span><span class="ok"></span><span class="warn"></span><span class="bad"></span><span class="ok"></span><span class="ok"></span><span class="warn"></span><span class="ok"></span></div></td><td class="right">47</td><td class="right">31</td></tr>
+        <tr><td><a>mobile-app</a></td><td><span class="pill bad">Skill drift</span></td><td><div class="health"><span class="warn"></span><span class="bad"></span><span class="bad"></span><span class="ok"></span><span class="warn"></span><span class="ok"></span><span class="ok"></span><span class="bad"></span><span class="ok"></span><span class="warn"></span></div></td><td class="right">27</td><td class="right">19</td></tr>
+        </tbody></table></div></div>
+    </section>
+
+    <!-- RUNS -->
+    <section class="page hidden" id="s-runs">
+      <div class="head"><div><h1>Runs</h1><p class="sub">Every run across governed repositories, newest first. Click a row for its pipeline.</p></div><span class="sp"></span><button class="btn primary" data-toast="Start-a-run dialog would open here">+ Start a run</button></div>
+      <div class="toolbar">
+        <div class="field"><svg class="ico"><use href="#i-search"/></svg><input id="rsearch" placeholder="Search task or repository…" aria-label="Search runs"></div>
+        <div class="chips" role="group" aria-label="Status" id="rchips">
+          <button class="chip" data-f="all" aria-pressed="true">All <i>6</i></button>
+          <button class="chip" data-f="warn" aria-pressed="false">Needs a person <i>3</i></button>
+          <button class="chip" data-f="run" aria-pressed="false">Running <i>1</i></button>
+          <button class="chip" data-f="ok" aria-pressed="false">Passed <i>1</i></button>
+          <button class="chip" data-f="bad" aria-pressed="false">Failed <i>1</i></button>
+        </div><span class="sp"></span>
+        <div class="seg" role="group" aria-label="Runtime"><button aria-pressed="true">All runtimes</button><button aria-pressed="false">Claude Code</button><button aria-pressed="false">Codex</button></div>
+      </div>
+      <div class="card"><div class="scroll"><table><thead><tr><th>Task</th><th>Repository</th><th>Runtime</th><th>Status</th><th>Started</th><th></th></tr></thead><tbody id="rbody"></tbody></table></div></div>
+    </section>
+
+    <!-- REPOS -->
+    <section class="page hidden" id="s-repos">
+      <div class="head"><div><h1>Repositories</h1><p class="sub">Bring a repository under governance, or check on the ones you already govern.</p></div><span class="sp"></span>
+        <div class="seg" role="group" aria-label="View"><button id="vgrid" aria-pressed="true">▦ Cards</button><button id="vlist" aria-pressed="false">☰ List</button></div></div>
+      <div class="toolbar">
+        <div class="tabs2" role="tablist"><button role="tab" aria-selected="true" id="tg">Governed<i>3</i></button><button role="tab" aria-selected="false" id="ta">Available<i>4</i></button></div><span class="sp"></span>
+        <div class="field"><svg class="ico"><use href="#i-search"/></svg><input placeholder="Filter repositories…" aria-label="Filter repositories"></div>
+      </div>
+      <div id="gov">
+        <div class="grid" id="gcards">
+          <div class="card rcard" style="--c:var(--ok)"><div class="top2"><div class="mini"><svg width="50" height="50" viewBox="0 0 50 50"><circle cx="25" cy="25" r="20" fill="none" stroke="var(--n-bg)" stroke-width="6"/><circle cx="25" cy="25" r="20" fill="none" stroke="#2fa27a" stroke-width="6" stroke-linecap="round" stroke-dasharray="126" stroke-dashoffset="9"/></svg><b>93</b></div><div><h3>checkout-web</h3><span class="mono">~/code/checkout-web</span></div></div><div><span class="pill ok">Published · enforcing</span></div><div class="meta"><span><b>54</b> runs</span><span><b>12</b> denials</span><span><b>12</b> memories</span></div><div class="acts"><span class="rt"><i class="cc">C</i>Claude Code</span><span class="sp"></span><button class="btn sm">Manage</button></div></div>
+          <div class="card rcard" style="--c:#e0970f"><div class="top2"><div class="mini"><svg width="50" height="50" viewBox="0 0 50 50"><circle cx="25" cy="25" r="20" fill="none" stroke="var(--n-bg)" stroke-width="6"/><circle cx="25" cy="25" r="20" fill="none" stroke="#e0970f" stroke-width="6" stroke-linecap="round" stroke-dasharray="126" stroke-dashoffset="34"/></svg><b>73</b></div><div><h3>payments-api</h3><span class="mono">~/code/payments-api</span></div></div><div><span class="pill warn">Unpublished changes</span></div><div class="meta"><span><b>47</b> runs</span><span><b>31</b> denials</span><span><b style="color:var(--warn)">3</b> to review</span></div><div class="acts"><span class="rt"><i class="cx">X</i>Codex</span><span class="sp"></span><button class="btn sm primary" data-toast="Publishing payments-api policy…">Publish</button></div></div>
+          <div class="card rcard" style="--c:var(--bad)"><div class="top2"><div class="mini"><svg width="50" height="50" viewBox="0 0 50 50"><circle cx="25" cy="25" r="20" fill="none" stroke="var(--n-bg)" stroke-width="6"/><circle cx="25" cy="25" r="20" fill="none" stroke="#c0392b" stroke-width="6" stroke-linecap="round" stroke-dasharray="126" stroke-dashoffset="62"/></svg><b>51</b></div><div><h3>mobile-app</h3><span class="mono">~/code/mobile-app</span></div></div><div><span class="pill bad">Skill drift</span></div><div class="meta"><span><b>27</b> runs</span><span><b>19</b> denials</span><span><b>2</b> memories</span></div><div class="acts"><span class="rt"><i class="cc">C</i>Claude Code</span><span class="sp"></span><button class="btn sm primary" data-toast="Re-syncing skills for mobile-app…">Fix drift</button></div></div>
+        </div>
+        <div class="card hidden" id="glist"><div class="scroll"><table><thead><tr><th>Repository</th><th>Runtime</th><th>Status</th><th>Memory</th><th></th></tr></thead><tbody>
+          <tr><td><a>checkout-web</a><small class="mono">~/code/checkout-web</small></td><td><span class="rt"><i class="cc">C</i>Claude Code</span></td><td><span class="pill ok">Published · enforcing</span></td><td>12 approved</td><td class="right"><button class="btn sm">Manage</button></td></tr>
+          <tr><td><a>payments-api</a><small class="mono">~/code/payments-api</small></td><td><span class="rt"><i class="cx">X</i>Codex</span></td><td><span class="pill warn">Unpublished changes</span></td><td>8 approved · <b style="color:var(--warn)">3 to review</b></td><td class="right"><button class="btn sm primary">Publish</button></td></tr>
+          <tr><td><a>mobile-app</a><small class="mono">~/code/mobile-app</small></td><td><span class="rt"><i class="cc">C</i>Claude Code</span></td><td><span class="pill bad">Skill drift</span></td><td>2 approved</td><td class="right"><button class="btn sm primary">Fix drift</button></td></tr></tbody></table></div></div>
+      </div>
+      <div class="card hidden" id="avail"><div class="scroll"><table><thead><tr><th>Repository</th><th>Path</th><th></th></tr></thead><tbody>
+        <tr><td><a>docs-site</a></td><td class="mono">~/code/docs-site</td><td class="right"><button class="btn sm primary">Govern…</button></td></tr>
+        <tr><td><a>design-tokens</a></td><td class="mono">~/code/design-tokens</td><td class="right"><button class="btn sm primary">Govern…</button></td></tr>
+        <tr><td><a>infra</a></td><td class="mono">~/code/infra</td><td class="right"><button class="btn sm primary">Govern…</button></td></tr>
+        <tr><td><a>scratch</a></td><td class="mono">~/code/scratch</td><td class="right"><button class="btn sm primary">Govern…</button></td></tr></tbody></table></div></div>
+    </section>
+
+    <!-- INSPECT -->
+    <section class="page hidden" id="s-inspect">
+      <div class="head"><div><p class="crumbs" style="margin:0 0 4px"><a data-s="runs" style="cursor:pointer">Runs</a> / payments-api / <strong>#4821</strong></p><h1>Add retry to payment webhook</h1>
+        <div class="chiprow"><span class="pill warn">Needs a person</span><span class="rt"><i class="cc">C</i>Claude Code 2.1</span><span class="mono">started 2 h ago · 14 min active · 182k tokens</span></div></div>
+        <span class="sp"></span><button class="btn">Copy run link</button><button class="btn danger">Stop run</button></div>
+      <div class="card"><div class="cb"><div class="stepper">
+        <div class="step done"><span>✓</span>Plan</div><div class="step done"><span>✓</span>Implement</div><div class="step done"><span>✓</span>Check</div><div class="step cur"><span>4</span>Review</div><div class="step"><span>5</span>Done</div></div></div></div>
+      <div class="insp">
+        <div class="stack">
+          <div class="card"><div class="ch"><div><h3>Trace</h3><p>Every tool call, with the rule that decided it</p></div><span class="sp"></span><button class="btn sm" id="livebtn"><span class="live" id="livetxt">Live</span></button></div><div class="trace" id="trace"></div></div>
+          <div class="card"><div class="etabs" id="etabs"><button aria-selected="true" data-t="diff">Diff <i style="font-style:normal;font-size:11px;color:var(--muted)">5 files</i></button><button aria-selected="false" data-t="tests">Tests</button><button aria-selected="false" data-t="art">Artifacts</button></div>
+            <div id="t-diff" class="diff"><div class="f">server/webhooks/payment.ts</div><div class="d">- await send(event)</div><div class="a">+ await retry(() => send(event), { attempts: 4, backoff: 'exp' })</div><div class="a">+ log.warn('webhook retried', { id: event.id })</div><div class="f">server/webhooks/payment.test.ts</div><div class="a">+ it('retries on 503 then succeeds', async () => {</div><div class="a">+   mock.failTimes(2)</div><div class="a">+   await expect(handle(evt)).resolves.toBe('ok')</div><div class="a">+ })</div><div class="d">- it.skip('retry', () => {})</div></div>
+            <div id="t-tests" class="cb hidden"><ul class="chk"><li><span class="y">✓</span>webhook.retry.spec<em>1.2s</em></li><li><span class="y">✓</span>webhook.signature.spec<em>0.4s</em></li><li><span class="n">✕</span>webhook.idempotency.spec<em>timeout 5s</em></li></ul></div>
+            <div id="t-art" class="cb hidden"><p class="sub" style="margin:0">trace.json · coverage.html · screenshot-failure.png</p></div></div>
+        </div>
+        <aside class="stack sticky">
+          <div class="card decide"><div class="ch"><div><h3>Your decision</h3><p>Paused 2 h 10 min ago</p></div></div><div class="cb">
+            <p style="margin:0 0 12px">A required check failed after 2 repairs. The change itself stays inside the allowed scope.</p>
+            <ul class="chk"><li><span class="y">✓</span>Typecheck<em>9s</em></li><li><span class="y">✓</span>Lint<em>4s</em></li><li><span class="n">✕</span>unit-tests<em>1 failing</em></li><li><span class="y">✓</span>Scope: 5 files<em>+84 −12</em></li></ul>
+            <textarea id="note" placeholder="Add a note for the agent or the audit trail…" style="margin-top:12px"></textarea>
+            <div class="dbtns"><button class="btn primary block" data-toast="Approved · recorded in audit ledger #2482" id="approve">Approve & continue <kbd class="k" style="color:#fff;border-color:rgba(255,255,255,.5);background:transparent">A</kbd></button><div class="two"><button class="btn block" data-toast="Sent back with your note">Send back</button><button class="btn danger block" data-toast="Run rejected · recorded in audit ledger #2482" id="reject">Reject <kbd class="k">R</kbd></button></div></div></div></div>
+          <div class="card"><div class="ch"><h3>Usage</h3></div><div class="cb"><ul class="bars"><li style="grid-template-columns:90px 1fr 50px"><span>Implement</span><span class="t"><i style="width:100%"></i></span><span class="n">98k</span></li><li style="grid-template-columns:90px 1fr 50px"><span>Repair</span><span class="t"><i style="width:58%"></i></span><span class="n">57k</span></li><li style="grid-template-columns:90px 1fr 50px"><span>Plan</span><span class="t"><i style="width:27%"></i></span><span class="n">27k</span></li></ul></div></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- POLICY -->
+    <section class="page hidden" id="s-policy">
+      <div class="head"><div><p class="crumbs" style="margin:0 0 4px"><a data-s="repos" style="cursor:pointer">Repositories</a> / <strong>payments-api</strong></p><h1>payments-api</h1><div class="chiprow"><span class="pill warn">Unpublished changes</span><span class="rt"><i class="cx">X</i>Codex</span><span class="mono">~/code/payments-api</span></div></div><span class="sp"></span><button class="btn primary" data-toast="Run launcher would open">+ Start a run</button></div>
+      <div class="nextbar">Next step: publish 3 changes so agents run under the new rules. <button class="btn sm" data-toast="Diff view would open">Review changes</button></div>
+      <div class="lamps"><div class="lamp"><i></i>Pipeline</div><div class="lamp"><i></i>Rules</div><div class="lamp w"><i></i>Skills · 1 stale</div><div class="lamp"><i></i>MCP access</div><div class="lamp b"><i></i>Network · 2 unreviewed hosts</div></div>
+      <div class="pol">
+        <nav class="snav" id="snav"><a class="on">Pipeline</a><a>Rules<i>2</i></a><a>Skills<i>1</i></a><a>MCP access</a><a>Allowed sites<i>2</i></a><a>Memory<i>3</i></a><a>History</a></nav>
+        <div class="stack">
+          <div class="card"><div class="ch"><div><h3>Pipeline</h3><p>Stages each run passes through, and the rules that apply</p></div></div><div class="flow">
+            <div class="node"><b>Plan</b><div class="rc"><span class="g">read-only</span><span>no-shell</span></div></div><div class="arrow"></div>
+            <div class="node"><b>Implement</b><div class="rc"><span class="g">edit src/**</span><span class="r">no-force-push</span><span class="y">network: ask</span></div></div><div class="arrow"></div>
+            <div class="node"><b>Check</b><div class="rc"><span class="g">test runner</span><span>max 3 repairs</span></div></div><div class="arrow"></div>
+            <div class="node"><b>Review</b><div class="rc"><span class="y">human required</span><span>auto-review</span></div></div></div></div>
+          <div class="card"><div class="ch"><div><h3>Rules</h3><p>What agents may do without asking</p></div></div><div class="scroll"><table><thead><tr><th>Rule</th><th>Applies to</th><th class="right">Decision</th></tr></thead><tbody id="rules"></tbody></table></div></div>
+          <div class="pub"><span><b>3 unpublished changes</b> · policy v14 → v15</span><span class="sp"></span><button class="btn" data-toast="Diff view would open">View diff</button><button class="btn" data-toast="Changes discarded">Discard</button><button class="btn primary" data-toast="Published v15 · audit ledger #2483">Publish</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- AUDIT -->
+    <section class="page hidden" id="s-audit">
+      <div class="head"><div><h1>Audit</h1><p class="sub">Append-only, hash-chained record of every policy change and decision.</p></div><span class="sp"></span><div class="field"><svg class="ico"><use href="#i-search"/></svg><input placeholder="Search actor, action, run…" aria-label="Search audit"></div></div>
+      <div class="card integ"><div class="shield"><svg class="ico" viewBox="0 0 24 24" style="width:24px;height:24px"><use href="#i-audit"/></svg></div><div><h3>Chain verified</h3><p class="sub" style="margin:0" id="vtxt">2,483 entries · last verified 4 min ago</p></div><span class="sp"></span><div class="prog"><i id="vprog"></i></div><button class="btn primary" id="vbtn">Verify chain</button></div>
+      <div class="toolbar"><div class="chips" role="group"><button class="chip" aria-pressed="true">All</button><button class="chip" aria-pressed="false">Decisions</button><button class="chip" aria-pressed="false">Policy</button><button class="chip" aria-pressed="false">Denials</button><button class="chip" aria-pressed="false">Admin</button></div></div>
+      <div class="card"><div class="ledger" id="ledger"></div></div>
+    </section>
+  </div>
+
+  <div class="scrim" id="scrim"></div>
+  <div class="palette" id="pal" role="dialog" aria-label="Jump to"><div class="in"><svg class="ico"><use href="#i-search"/></svg><input id="pin" placeholder="Jump to a repository, run or page…"><kbd style="color:var(--muted);border-color:var(--line)">esc</kbd></div><ul id="plist"></ul></div>
+  <aside class="drawer" id="drawer" aria-label="Activity"><header><h3>Activity</h3><span class="sp"></span><button class="btn sm ghost" id="dclose">Close ✕</button></header><div class="list">
+    <div class="ev w"><i></i><div><b>Run paused for review</b><small>Upgrade snapshot baseline · mobile-app · 12 min ago</small></div></div>
+    <div class="ev b"><i></i><div><b>Blocked <code>no-network-writes</code></b><small>Fix flaky cart total test · 48 min ago</small></div></div>
+    <div class="ev"><i></i><div><b>Policy v14 published</b><small>checkout-web · by Muthu · 1 h ago</small></div></div>
+    <div class="ev"><i></i><div><b>Run passed</b><small>Cover refund edge cases · payments-api · yesterday</small></div></div>
+    <div class="ev w"><i></i><div><b>Skill drift detected</b><small>mobile-app · yesterday</small></div></div>
+    <div class="ev"><i></i><div><b>Memory approved</b><small>“Use pnpm, not npm” · checkout-web · 2 days ago</small></div></div></div></aside>
+  <div class="toast" id="toast"></div>
+</div></div>
+
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const notes={
+ overview:['Overview',[
+  '<b>Hero band</b> answers “what do I do now?” in one sentence, with two direct actions and a governance-health ring.',
+  '<b>“Needs you” queue</b> shows wait time as a big badge (red when old) with Review inline.',
+  '<b>KPIs gain trend chips + sparklines</b>; numbers count up on load.',
+  '<b>New charts:</b> runs-over-time area chart and an outcomes donut; bars animate in.',
+  '<b>Filters</b> become segmented controls; launch path moves to a “More filters” menu.',
+  '<b>Repository health</b> table with last-10-runs strip replaces the plain 4-column table.']],
+ runs:['Runs',[
+  '<b>Live status chips + search</b> — try “Needs a person” or type “cart”.',
+  '<b>Expand a row</b> to see its pipeline stepper (stages, where it stopped) without leaving the list.',
+  '<b>Row actions appear on hover</b>; Review is primary for paused runs.',
+  '<b>Runtime badges</b> with brand-tinted glyphs; relative times, exact on hover.']],
+ repos:['Repositories',[
+  '<b>Cards or list</b> (toggle top right). Each card has a health ring, a coloured status edge, and the one next action.',
+  '<b>Governed / Available tabs</b> replace two squashed columns.',
+  '<b>Memory</b> summary surfaced as “3 to review” instead of buried in small print.']]};
+notes.inspect=['Run inspector',['<b>Decision card is always in view</b> (sticky): why it paused, check results, diff size, and Approve / Send back / Reject. Press <kbd class="k">A</kbd> or <kbd class="k">R</kbd>.','<b>Live trace</b> streams events as they happen with allow / ask / deny markers; pause it with the Live button.','<b>Evidence in tabs</b> (Diff, Tests, Artifacts) instead of a long scroll; pipeline stepper on top shows where the run is.']];
+notes.policy=['Repository policy',['<b>Readiness lamps</b> and one “next step” sentence stay at the top.','<b>Pipeline as a diagram</b> with rule chips per stage; rules get an Allow / Ask / Deny control.','<b>Publish bar</b> sticks to the bottom with the change count, Diff, Discard and Publish — no hunting for the publish control.']];
+notes.audit=['Audit',['<b>Hash-chain made visible:</b> entries are linked on a rail with short hashes; the integrity badge says verified.','<b>Verify chain</b> runs with progress and a result toast.','<b>Click an entry</b> to see its raw record and previous hash.']];
+const shell=['<b>⌘K palette</b> (press it, or click Jump to…) searches repositories, runs and pages.','<b>Activity drawer</b> — click the bell: a timeline instead of a cramped panel.','<b>Collapsible icon sidebar</b> with glowing active marker and live status dots.','<b>Account menu</b> merges name, role, avatar and Sign out.','<b>Dark mode</b>, four <b>accent themes</b> (swatches above) and a <b>density</b> toggle; reduced-motion respected.','<b>Keyboard:</b> <kbd class="k">g</kbd> then <kbd class="k">o</kbd> / <kbd class="k">r</kbd> / <kbd class="k">a</kbd> / <kbd class="k">p</kbd> to jump between pages.'];
+const runs=[
+ ['Add retry to payment webhook','payments-api','cc','Claude Code','warn','Needs a person','2 h ago','Waiting 2 h · unit-tests failed',3],
+ ['Fix flaky cart total test','checkout-web','cx','Codex','warn','Needs a person','1 h ago','Waiting 48 min · rule escalated',3],
+ ['Migrate auth tests to Playwright','checkout-web','cc','Claude Code','run','Running','22 min ago','Stage 3 of 5 · implementer',2],
+ ['Upgrade snapshot baseline','mobile-app','cc','Claude Code','warn','Needs a person','14 min ago','Waiting 12 min · baseline drift',4],
+ ['Cover refund edge cases','payments-api','cx','Codex','ok','Passed','Yesterday','5 checks passed · 1 repair',5],
+ ['Stabilise login e2e','mobile-app','oc','OpenCode','bad','Failed','2 days ago','2 repairs · gave up',3]];
+const stages=['Plan','Implement','Check','Review','Done'];
+const ALL=['overview','runs','repos','inspect','policy','audit'],navMap={inspect:'runs',policy:'repos'};
+let rf='all',rq='';
+function drawRuns(){
+ const b=$('#rbody');b.innerHTML='';
+ runs.filter(r=>(rf==='all'||r[4]===rf)&&(r[0]+r[1]).toLowerCase().includes(rq)).forEach((r,i)=>{
+  const tr=document.createElement('tr');tr.style.cursor='pointer';
+  tr.innerHTML=`<td><a>${r[0]}</a><small>${r[7]}</small></td><td>${r[1]}</td><td><span class="rt"><i class="${r[2]}">${r[3][0]}</i>${r[3]}</span></td><td><span class="pill ${r[4]} ${r[4]==='run'?'run':''}">${r[5]}</span></td><td class="when">${r[6]}</td><td class="right"><span class="rowacts"><button class="btn sm ${r[4]==='warn'?'primary':''}" data-go="inspect">${r[4]==='warn'?'Review':'Open'}</button></span></td>`;
+  const ex=document.createElement('tr');ex.className='expand hidden';
+  const cur=r[8];
+  ex.innerHTML=`<td colspan="6"><div class="stepper">${stages.map((s,k)=>`<div class="step ${k<cur-1?'done':k===cur-1?(r[4]==='ok'?'done':'cur'):''}"><span>${k<cur-1||(k===cur-1&&r[4]==='ok')?'✓':k+1}</span>${s}</div>`).join('')}</div></td>`;
+  tr.onclick=e=>{if(e.target.closest('button'))return;ex.classList.toggle('hidden');tr.classList.toggle('open')};
+  b.append(tr,ex)});
+ if(!b.children.length)b.innerHTML='<tr><td colspan="6" style="text-align:center;padding:34px;color:var(--muted)">No runs match. Clear filters to see everything.</td></tr>';
+}
+$('#rchips').onclick=e=>{const c=e.target.closest('.chip');if(!c)return;rf=c.dataset.f;$$('#rchips .chip').forEach(x=>x.setAttribute('aria-pressed',x===c));drawRuns()};
+$('#rsearch').oninput=e=>{rq=e.target.value.toLowerCase();drawRuns()};
+function count(){$$('[data-count]').forEach(el=>{const t=+el.dataset.count,t0=performance.now();(function f(n){const p=Math.min(1,(n-t0)/900);el.textContent=Math.round(t*(1-Math.pow(1-p,3)));if(p<1)requestAnimationFrame(f)})(t0)})}
+function show(s){
+ ALL.forEach(id=>{const e=$('#s-'+id);e.classList.toggle('hidden',id!==s);if(id===s){e.style.animation='none';e.offsetHeight;e.style.animation=''}});
+ $$('.mockbar [data-s]').forEach(b=>b.setAttribute('aria-selected',b.dataset.s===s));
+ $$('.nav a').forEach(a=>a.dataset.s===(navMap[s]||s)?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+ $('#crumbs').innerHTML='Workspace / <strong>'+notes[s][0]+'</strong>';
+ $('#chg-title').textContent='What changes · '+notes[s][0]+' (plus shared shell)';
+ $('#chg').innerHTML=notes[s][1].concat(shell).map(t=>'<li>'+t+'</li>').join('');
+ if(s==='overview')count();if(s==='inspect')startLive();else stopLive();if(s==='audit')drawAudit();
+}
+$$('[data-s]').forEach(b=>b.addEventListener('click',()=>show(b.dataset.s)));
+document.addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)show(b.dataset.go)});
+$('#theme').onclick=()=>document.body.classList.toggle('dark');
+$('#collapse').onclick=()=>$('#app').classList.toggle('collapsed');
+$$('.seg').forEach(g=>{if(g.querySelector('#vgrid'))return;g.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;g.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b))})});
+function tab(g){$('#tg').setAttribute('aria-selected',g);$('#ta').setAttribute('aria-selected',!g);$('#gov').classList.toggle('hidden',!g);$('#avail').classList.toggle('hidden',g)}
+$('#tg').onclick=()=>tab(true);$('#ta').onclick=()=>tab(false);
+function view(g){$('#vgrid').setAttribute('aria-pressed',g);$('#vlist').setAttribute('aria-pressed',!g);$('#gcards').classList.toggle('hidden',!g);$('#glist').classList.toggle('hidden',g)}
+$('#vgrid').onclick=()=>view(true);$('#vlist').onclick=()=>view(false);
+// toast
+let tt;document.addEventListener('click',e=>{const b=e.target.closest('[data-toast]');if(!b)return;const t=$('#toast');t.textContent=b.dataset.toast;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2200)});
+// overlays
+const items=[['Pages','Overview','page','overview'],['Pages','Runs','page','runs'],['Pages','Repositories','page','repos'],['Pages','Audit ledger','page','audit'],['Runs','Run #4821 inspector','needs a person','inspect'],['Actions','Publish payments-api policy','action','policy'],['Actions','Verify audit chain','action','audit'],['Repositories','checkout-web','governed',0],['Repositories','payments-api','governed',0],['Repositories','mobile-app','governed',0],['Repositories','docs-site','available',0],['Runs','Add retry to payment webhook','needs a person','runs'],['Runs','Fix flaky cart total test','needs a person','runs']];
+let sel=0,shown=[];
+function drawPal(){const q=$('#pin').value.toLowerCase();shown=items.filter(i=>i[1].toLowerCase().includes(q));sel=Math.min(sel,Math.max(0,shown.length-1));let h='',g='';shown.forEach((i,k)=>{if(i[0]!==g){g=i[0];h+=`<li class="grp">${g}</li>`}h+=`<li data-k="${k}" class="${k===sel?'sel':''}">${i[1]}<small>${i[2]}</small></li>`});$('#plist').innerHTML=h||'<li class="grp">No matches</li>'}
+function openPal(){closeAll();$('#scrim').classList.add('on');$('#pal').classList.add('on');$('#pin').value='';sel=0;drawPal();$('#pin').focus()}
+function closeAll(){['#pal','#drawer'].forEach(s=>$(s).classList.remove('on'));$('#scrim').classList.remove('on')}
+function go(k){const i=shown[k];if(!i)return;closeAll();if(ALL.includes(i[3]))show(i[3]);else if(i[2]==='available'){show('repos');tab(false)}else show('repos')}
+$('#pin').oninput=drawPal;
+$('#pin').onkeydown=e=>{if(e.key==='ArrowDown'){sel=Math.min(sel+1,shown.length-1);drawPal();e.preventDefault()}if(e.key==='ArrowUp'){sel=Math.max(sel-1,0);drawPal();e.preventDefault()}if(e.key==='Enter')go(sel)};
+$('#plist').onclick=e=>{const l=e.target.closest('[data-k]');if(l)go(+l.dataset.k)};
+$('#srch').onclick=openPal;$('#openpal').onclick=openPal;
+$('#bell').onclick=()=>{closeAll();$('#scrim').classList.add('on');$('#drawer').classList.add('on');$('.pip').style.display='none'};
+$('#dclose').onclick=closeAll;$('#scrim').onclick=closeAll;
+addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openPal()}if(e.key==='Escape')closeAll()});
+
+// ---- v3 additions ----
+const pool=[['ok','Read <code>server/webhooks/payment.ts</code>','rule read-src · allow'],['ok','Edit <code>payment.ts</code> (+12 −3)','rule edit-src · allow'],['ask','Run <code>pnpm test webhook</code>','rule shell-tests · ask → approved by policy'],['deny','POST api.stripe.com','rule no-network-writes · deny'],['ok','Run <code>pnpm typecheck</code>','rule shell-tests · allow'],['info','Repair round 3 started','stage Check'],['ok','Edit <code>payment.test.ts</code> (+9 −1)','rule edit-src · allow']];
+const seed=[['info','Run started','stage Plan · Claude Code 2.1'],['ok','Read <code>docs/webhooks.md</code>','rule read-src · allow'],['ok','Edit <code>payment.ts</code> (+34 −5)','rule edit-src · allow'],['deny','Write <code>.env</code>','rule protect-secrets · deny'],['ok','Run <code>pnpm lint</code>','rule shell-tests · allow'],['info','Stage Check: 1 test failing','repair round 1']];
+let clock=[9,2,0],live=true,liv,pi=0;
+const tm=()=>{clock[2]+=17+Math.floor(Math.random()*20);if(clock[2]>=60){clock[2]-=60;clock[1]++}return String(clock[0]).padStart(2,'0')+':'+String(clock[1]).padStart(2,'0')+':'+String(clock[2]).padStart(2,'0')};
+const mk={ok:'✓',deny:'✕',ask:'?',info:'i'};
+function addEv(e,anim=true){const d=document.createElement('div');d.className='tev';if(!anim)d.style.animation='none';d.innerHTML=`<span class="m ${e[0]}">${mk[e[0]]}</span><div><b>${e[1]}</b><small>${e[2]}</small></div><time>${tm()}</time>`;const t=$('#trace');t.append(d);t.scrollTop=t.scrollHeight}
+seed.forEach(e=>addEv(e,false));
+function setLive(v){live=v;$('#livetxt').classList.toggle('off',!v);$('#livetxt').textContent=v?'Live':'Paused'}
+function startLive(){clearInterval(liv);if(!live)return;liv=setInterval(()=>{addEv(pool[pi++%pool.length])},2600)}
+function stopLive(){clearInterval(liv)}
+$('#livebtn').onclick=()=>{setLive(!live);live?startLive():stopLive()};
+$('#etabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;$$('#etabs button').forEach(x=>x.setAttribute('aria-selected',x===b));['diff','tests','art'].forEach(k=>$('#t-'+k).classList.toggle('hidden',k!==b.dataset.t))};
+// rules
+const rules=[['no-force-push','git push --force, branch delete','deny'],['protect-secrets','.env*, **/*.pem, credentials','deny'],['shell-tests','pnpm test, pnpm typecheck, pnpm lint','allow'],['network-writes','POST/PUT/DELETE to any host','ask'],['edit-src','src/**, server/**','allow']];
+$('#rules').innerHTML=rules.map(r=>`<tr><td><b>${r[0]}</b></td><td class="mono">${r[1]}</td><td class="right"><span class="tri">${['allow','ask','deny'].map(v=>`<button data-v="${v}" class="${v===r[2]?'on':''}">${v[0].toUpperCase()+v.slice(1)}</button>`).join('')}</span></td></tr>`).join('');
+$('#rules').onclick=e=>{const b=e.target.closest('button');if(!b)return;b.parentElement.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))};
+$('#snav').onclick=e=>{const a=e.target.closest('a');if(!a)return;$$('#snav a').forEach(x=>x.classList.toggle('on',x===a))};
+// audit
+const aud=[[2483,'Run approved','muthu · run #4809','a91f03c2'],[2482,'Run rejected','muthu · run #4807','7be2d41a'],[2481,'Rule denied: no-network-writes','agent · run #4821','c04a99be'],[2480,'Policy v14 published','muthu · checkout-web','18d7e5f0'],[2479,'Skill drift detected','system · mobile-app','e3b6102c'],[2478,'Memory approved','muthu · “Use pnpm”','5f0c7a8d'],[2477,'Emergency deny lifted','admin · org','b2e4f913']];
+let prevH='0000';
+function drawAudit(){$('#ledger').innerHTML=aud.map((a,i)=>`<div class="led" data-i="${i}"><span class="seq">#${a[0]}</span><div><b>${a[1]}</b><small>${a[2]} · ${i*7+2} min ago</small></div><span class="hash" title="entry hash">${a[3]}</span><pre>{ "seq": ${a[0]}, "action": "${a[1]}", "actor": "${a[2].split(' · ')[0]}",\n  "prev": "${(aud[i+1]||['','','','00000000'])[3]}", "hash": "${a[3]}" }</pre></div>`).join('')}
+$('#ledger').onclick=e=>{const l=e.target.closest('.led');if(l)l.classList.toggle('open')};
+$('#vbtn').onclick=()=>{const p=$('#vprog'),b=$('#vbtn');b.disabled=true;let n=0;const iv=setInterval(()=>{n+=7;p.style.width=Math.min(n,100)+'%';$('#vtxt').textContent='Verifying… '+Math.min(Math.round(n*24.83),2483).toLocaleString()+' / 2,483';if(n>=100){clearInterval(iv);b.disabled=false;$('#vtxt').textContent='2,483 entries · verified just now';const t=$('#toast');t.textContent='Chain intact: 2,483 of 2,483 entries verified';t.classList.add('on');setTimeout(()=>t.classList.remove('on'),2400)}},120)};
+// accents, density, keys, tilt
+const ACC={green:['#17684d','#2fa27a','#e3f2e6','#0f3b2b','#14563f','#1c7a58'],indigo:['#3e49c4','#6b78f0','#e6e8fb','#1b2159','#2a3490','#4b57d6'],amber:['#a85f00','#e0970f','#fbefd6','#4a2c00','#7a4700','#b86b00'],rose:['#b02a55','#e05583','#fbe6ed','#4a1026','#7a1d41','#c0365f']};
+const ACCD={green:['#8ad6ae','#4cc38a','#1b3a2b'],indigo:['#a3adff','#7480f5','#222750'],amber:['#f2c36b','#e0970f','#3b2f12'],rose:['#ff9fbd','#e5628d','#44202e']};
+function setAcc(n){const d=document.body.classList.contains('dark'),c=ACC[n],cd=ACCD[n],b=document.body.style;b.setProperty('--accent',d?cd[0]:c[0]);b.setProperty('--accent-2',d?cd[1]:c[1]);b.setProperty('--sel',d?cd[2]:c[2]);b.setProperty('--h1',c[3]);b.setProperty('--h2',c[4]);b.setProperty('--h3',c[5]);$$('.swatches button').forEach(x=>x.classList.toggle('on',x.dataset.acc===n));curAcc=n}
+let curAcc='green';
+$$('.swatches button').forEach(b=>b.onclick=()=>setAcc(b.dataset.acc));
+$('#theme').addEventListener('click',()=>setAcc(curAcc));
+$('#dens').onclick=()=>document.body.classList.toggle('compact');
+let gk=0;addEventListener('keydown',e=>{if(/INPUT|TEXTAREA/.test(e.target.tagName)||e.metaKey||e.ctrlKey)return;const k=e.key.toLowerCase();
+ if(gk&&Date.now()-gk<900){const m={o:'overview',r:'runs',a:'audit',p:'policy'}[k];gk=0;if(m)show(m);return}
+ if(k==='g'){gk=Date.now();return}
+ if(!$('#s-inspect').classList.contains('hidden')){if(k==='a')$('#approve').click();if(k==='r')$('#reject').click()}});
+document.addEventListener('mousemove',e=>{const c=e.target.closest('.kpi,.rcard');$$('.kpi,.rcard').forEach(x=>{if(x!==c)x.style.transform=''});if(!c)return;const r=c.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;c.style.transform=`perspective(700px) rotateX(${-y*5}deg) rotateY(${x*6}deg) translateY(-3px)`});
+setAcc('green');
+
+drawRuns();show('overview');
+</script>
+</body>
+</html>

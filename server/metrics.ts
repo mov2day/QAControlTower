@@ -37,7 +37,14 @@ export interface Metrics {
     scopes: { intent: string; runs: number }[]
   }
   repositories: { name: string; runs: number; passed: number; denials: number }[]
+  /** One entry per calendar day (UTC) of the window, oldest first, zero days included, for charts. */
+  daily: { date: string; runs: number; passed: number; failed: number; waiting: number }[]
+  /** The window of the same length just before this one, for "up/down versus before" figures. */
+  previous: { runs: number; passed: number; finished: number }
 }
+
+const WAITING_STATUSES = ['awaiting_review', 'paused', 'recovery_required']
+const FAILED_STATUSES = ['failed', 'denied']
 
 const minutesBetween = (from: string | null, to: string | null) => {
   if (!from || !to) return null
@@ -74,13 +81,39 @@ export function computeMetrics(
       (!filter.launchPath || (run.launch?.launchPath ?? 'unknown') === filter.launchPath),
   )
 
+  const matches = (run: Run) =>
+    (!filter.runtime || (run.launch?.runtime ?? 'unknown') === filter.runtime) &&
+    (!filter.launchPath || (run.launch?.launchPath ?? 'unknown') === filter.launchPath)
+  const earlier = state.runs.filter((run) => {
+    const at = Date.parse(run.startedAt)
+    return at < since && at >= since - windowDays * 86_400_000 && matches(run)
+  })
+  const days = new Map<
+    string,
+    { date: string; runs: number; passed: number; failed: number; waiting: number }
+  >()
+  for (let offset = windowDays - 1; offset >= 0; offset--) {
+    const date = new Date(now.getTime() - offset * 86_400_000).toISOString().slice(0, 10)
+    days.set(date, { date, runs: 0, passed: 0, failed: 0, waiting: 0 })
+  }
+  for (const run of runs) {
+    // A run from the first, partial day of the window lands in the oldest bucket so the days add up.
+    const day = days.get(run.startedAt.slice(0, 10)) ?? days.values().next().value!
+    day.runs++
+    if (run.status === 'passed') day.passed++
+    else if (FAILED_STATUSES.includes(run.status)) day.failed++
+    else if (WAITING_STATUSES.includes(run.status)) day.waiting++
+  }
+
   const finished = runs.filter((run) => run.endedAt)
   const durations = finished
     .map((run) => minutesBetween(run.startedAt, run.endedAt))
     .filter((v): v is number => v !== null)
 
+  // A denial still happened when its attempt was later superseded by a rework round, so archived attempts count too.
+  const stagesAndAttempts = (run: Run) => [...run.stages, ...(run.attempts ?? []).map((a) => a.stage)]
   const denials = runs.flatMap((run) =>
-    run.stages.flatMap((stage) => stage.denials.map((denial) => denial.ruleId)),
+    stagesAndAttempts(run).flatMap((stage) => stage.denials.map((denial) => denial.ruleId)),
   )
   const escalations = runs.flatMap((run) => (run.escalation ? [run.escalation.reason] : []))
 
@@ -129,7 +162,7 @@ export function computeMetrics(
     const entry = byRepository.get(run.repositoryName) ?? { runs: 0, passed: 0, denials: 0 }
     entry.runs++
     if (run.status === 'passed') entry.passed++
-    entry.denials += run.stages.reduce((sum, stage) => sum + stage.denials.length, 0)
+    entry.denials += stagesAndAttempts(run).reduce((sum, stage) => sum + stage.denials.length, 0)
     byRepository.set(run.repositoryName, entry)
   }
 
@@ -172,5 +205,12 @@ export function computeMetrics(
     repositories: [...byRepository.entries()]
       .map(([name, value]) => ({ name, ...value }))
       .sort((a, b) => b.runs - a.runs),
+    daily: [...days.values()],
+    previous: {
+      runs: earlier.length,
+      passed: earlier.filter((run) => run.status === 'passed').length,
+      finished: earlier.filter((run) => run.status === 'passed' || FAILED_STATUSES.includes(run.status))
+        .length,
+    },
   }
 }

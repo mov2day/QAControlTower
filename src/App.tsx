@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useParams } from 'react-router'
+import {
+  BrowserRouter,
+  Link,
+  NavLink,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from 'react-router'
 import { api, setToken } from './api'
 import { AdminPage } from './components/AdminPage'
 import { AuditFeed } from './components/AuditFeed'
@@ -8,6 +17,8 @@ import { RunInspector } from './components/inspector/RunInspector'
 import { Dashboard } from './components/Dashboard'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { BindingPage } from './components/BindingPage'
+import { CommandPalette } from './components/CommandPalette'
+import { Icon } from './components/ui/Icon'
 import { RepositoriesPage } from './components/RepositoriesPage'
 import { RepositoryList } from './components/RepositoryList'
 import { RunsPage } from './components/RunsPage'
@@ -45,6 +56,28 @@ export default function App() {
 }
 
 const ACTIVITY_KEY = 'ct.activityOpen'
+const COLLAPSED_KEY = 'ct.navCollapsed'
+
+/** Whether the sidebar was left collapsed to icons, remembered per browser; storage may be unavailable. */
+function useCollapsedNav() {
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(COLLAPSED_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0')
+    } catch {
+      // A preference only.
+    }
+  }, [collapsed])
+  return [collapsed, setCollapsed] as const
+}
+
+const GO_KEYS: Record<string, string> = { o: '/', p: '/repositories', r: '/runs', a: '/audit', m: '/admin' }
 
 /** Whether the activity drawer was left open, remembered per browser; storage may be unavailable. */
 function useActivityDrawer() {
@@ -86,10 +119,38 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
   const [activityOpen, setActivityOpen] = useActivityDrawer()
   const activityButton = useRef<HTMLButtonElement>(null)
   const [openedByClick, setOpenedByClick] = useState(false)
+  const [collapsedPref, setCollapsed] = useCollapsedNav()
+  const collapsed = collapsedPref && !narrow
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const navigate = useNavigate()
   const waiting = tower.state.runs.filter((run) => run.status === 'awaiting_review').length
 
   // On a phone the navigation is a drawer: close it once the person has picked somewhere to go.
   useEffect(() => setNavOpen(false), [location.pathname])
+
+  // Ctrl/⌘ K opens the palette anywhere; "g" then a letter jumps between pages unless a field has focus.
+  useEffect(() => {
+    let pending = 0
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen((value) => !value)
+        return
+      }
+      const target = event.target as HTMLElement | null
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      if (target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable)) return
+      const key = event.key.toLowerCase()
+      if (pending && Date.now() - pending < 900) {
+        pending = 0
+        if (GO_KEYS[key]) navigate(GO_KEYS[key])
+        return
+      }
+      if (key === 'g') pending = Date.now()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [navigate])
 
   useEffect(() => {
     if (!navOpen) return
@@ -104,24 +165,47 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
   }, [setActivityOpen])
 
   return (
-    <div className={`shell${activityOpen ? ' activity-open' : ''}${navOpen ? ' nav-open' : ''}`}>
+    <div
+      className={`shell${activityOpen ? ' activity-open' : ''}${navOpen ? ' nav-open' : ''}${collapsed ? ' collapsed' : ''}`}
+    >
       <aside className="sidebar" id="sidebar" aria-label="Navigation" inert={narrow && !navOpen}>
         <p className="brand">
           <Link to="/">
             <span className="logo" aria-hidden="true">
               ✳
             </span>
-            QA Control Tower
+            <span className="name">QA Control Tower</span>
           </Link>
+          {!narrow && (
+            <button
+              type="button"
+              className="collapse"
+              aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+              aria-pressed={collapsed}
+              onClick={() => setCollapsed(!collapsed)}
+            >
+              <Icon name="chevron" />
+            </button>
+          )}
         </p>
+        <button type="button" className="jump" onClick={() => setPaletteOpen(true)} aria-label="Jump to">
+          <Icon name="search" />
+          <span className="lbl">Jump to…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
         <p className="section-label">Workspace</p>
         <nav className="main-nav" aria-label="Main">
-          <NavLink to="/" end>
-            Overview
+          <NavLink to="/" end title="Overview">
+            <Icon name="home" />
+            <span className="lbl">Overview</span>
           </NavLink>
-          <NavLink to="/repositories">Repositories</NavLink>
-          <NavLink to="/runs">
-            Runs
+          <NavLink to="/repositories" title="Repositories">
+            <Icon name="repo" />
+            <span className="lbl">Repositories</span>
+          </NavLink>
+          <NavLink to="/runs" title="Runs">
+            <Icon name="run" />
+            <span className="lbl">Runs</span>
             {waiting > 0 && (
               <span className="count" title={`${waiting} awaiting review`}>
                 {waiting}
@@ -129,8 +213,14 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
               </span>
             )}
           </NavLink>
-          <NavLink to="/audit">Audit</NavLink>
-          <NavLink to="/admin">Admin</NavLink>
+          <NavLink to="/audit" title="Audit">
+            <Icon name="audit" />
+            <span className="lbl">Audit</span>
+          </NavLink>
+          <NavLink to="/admin" title="Admin">
+            <Icon name="admin" />
+            <span className="lbl">Admin</span>
+          </NavLink>
         </nav>
         <RepositoryList tower={tower} />
       </aside>
@@ -162,16 +252,12 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
             Workspace <span aria-hidden="true">/</span> <strong>{pageTitle(location.pathname)}</strong>
           </p>
           <div className="top-actions">
-            <p className="whoami">
-              {me.name} · {me.role}
-            </p>
-            <span className="avatar" aria-hidden="true">
-              {me.name.trim().charAt(0).toUpperCase() || '?'}
-            </span>
             <button
               type="button"
               ref={activityButton}
-              className={activityOpen ? 'toggle on' : 'toggle'}
+              className={activityOpen ? 'toggle icon-toggle on' : 'toggle icon-toggle'}
+              aria-label="Activity"
+              title="Activity"
               aria-controls="activity"
               aria-expanded={activityOpen}
               onClick={() => {
@@ -179,9 +265,17 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
                 setActivityOpen(!activityOpen)
               }}
             >
-              Activity
+              <Icon name="bell" />
             </button>
-            <button type="button" onClick={() => onSignOut()}>
+            <span className="account" title={`${me.name} · ${me.role}`}>
+              <span className="avatar" aria-hidden="true">
+                {me.name.trim().charAt(0).toUpperCase() || '?'}
+              </span>
+              <span className="whoami">
+                {me.name} · {me.role}
+              </span>
+            </span>
+            <button type="button" className="ghost" onClick={() => onSignOut()}>
               Sign out
             </button>
           </div>
@@ -224,6 +318,7 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
                   element={
                     <>
                       <Dashboard
+                        name={me.name}
                         runs={tower.state.runs}
                         bindings={tower.state.bindings}
                         loaded={tower.loaded}
@@ -237,6 +332,12 @@ function Shell({ me, onSignOut }: { me: Principal; onSignOut: (reason?: string) 
         </main>
       </div>
 
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        bindings={tower.state.bindings}
+        runs={tower.state.runs}
+      />
       {activityOpen && <AuditFeed tower={tower} onClose={closeActivity} focusOnOpen={openedByClick} />}
     </div>
   )

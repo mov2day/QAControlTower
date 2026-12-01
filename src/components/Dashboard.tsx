@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router'
 import { api } from '../api'
 import { useRuntimes } from '../hooks/useRuntimes'
 import { hasUnpublishedChanges, repoPath } from '../lib/readiness'
 import { RUNTIME_NAMES } from '../lib/runtimes'
+import { elapsed } from '../lib/time'
+import { Donut, outcomeSlices, RunsChart, Sparkline, Trend } from './charts'
 import type { Binding, Metrics, Run } from '../types'
 
 const minutes = (value: number | null) => {
@@ -30,6 +32,12 @@ function Bars({ rows, empty }: { rows: { label: string; count: number }[]; empty
     </ul>
   )
 }
+
+const finishedCount = (byStatus: Record<string, number>) =>
+  (byStatus.passed ?? 0) + (byStatus.failed ?? 0) + (byStatus.denied ?? 0)
+
+/** Percent of finished runs that passed; null until something has finished, so no 0% is invented. */
+const passRate = (passed: number, finished: number) => (finished > 0 ? (passed / finished) * 100 : null)
 
 const compact = (value: number) =>
   value >= 1_000_000
@@ -120,10 +128,12 @@ function UsageSummary({ usage }: { usage: Metrics['usage'] }) {
 
 /** How the governed agents have actually behaved: what was blocked, what needed a human, how long it took. */
 export function Dashboard({
+  name,
   runs: allRuns = [],
   bindings = [],
   loaded = true,
 }: {
+  name?: string
   runs?: Run[]
   bindings?: Binding[]
   loaded?: boolean
@@ -238,12 +248,80 @@ export function Dashboard({
     untested.length +
     drift.length
 
+  // Share of live repositories with nothing to fix: published, no unpublished edits, trusted, no drift.
+  const live = bindings.filter((binding) => binding.status !== 'revoked')
+  const driftIds = new Set(drift.map((item) => item.bindingId))
+  const healthy = live.filter(
+    (binding) =>
+      binding.publishedAt &&
+      binding.status === 'published' &&
+      !hasUnpublishedChanges(binding) &&
+      binding.lastDeployment?.verification.launch?.trust !== 'untrusted' &&
+      !driftIds.has(binding.id),
+  )
+  const health = live.length ? Math.round((healthy.length / live.length) * 100) : null
+  const firstWaiting = [...allRuns]
+    .filter((run) => run.status === 'awaiting_review')
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))[0]
+  const firstFix = edited[0] ?? unpublished[0] ?? bindings.find((binding) => driftIds.has(binding.id))
+  const hour = new Date().getHours()
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+  const summary: string[] = []
+  if (waiting > 0) summary.push(`${waiting} ${waiting === 1 ? 'run is' : 'runs are'} waiting on you`)
+  const fixes = edited.length + unpublished.length + driftIds.size
+  if (fixes > 0)
+    summary.push(`${fixes} ${fixes === 1 ? 'repository needs' : 'repositories need'} publishing or a fix`)
+
   return (
     <section className="dashboard" aria-label="Dashboard">
       <header className="page-head">
         <h2>Overview</h2>
         <p className="meta">What needs a person, what is running, and where policy is enforced.</p>
       </header>
+      {loaded && (
+        <section className="hero" aria-label="Today">
+          <div className="hero-copy">
+            <p className="hero-title">
+              {greeting}
+              {name ? `, ${name.split(' ')[0]}` : ''}
+            </p>
+            <p>
+              {summary.length > 0
+                ? `${summary.join(' and ')}. Everything else is enforcing.`
+                : 'Nothing is waiting on you. Governed agents are running under their published policy.'}
+            </p>
+            <div className="hero-actions">
+              {firstWaiting ? (
+                <Link className="button primary" to={`/runs/${firstWaiting.id}`}>
+                  Review the oldest waiting run
+                </Link>
+              ) : (
+                <Link className="button primary" to="/runs">
+                  See all runs
+                </Link>
+              )}
+              {firstFix && (
+                <Link className="button" to={repoPath.policy(firstFix.id)}>
+                  Fix {firstFix.repositoryName}
+                </Link>
+              )}
+            </div>
+          </div>
+          {health !== null && (
+            <div
+              className="ring"
+              role="img"
+              aria-label={`Governance health ${health}%: ${healthy.length} of ${live.length} repositories have nothing to fix`}
+              style={{ '--pct': health } as CSSProperties}
+            >
+              <span>
+                <b>{health}</b>
+                <small>Health</small>
+              </span>
+            </div>
+          )}
+        </section>
+      )}
       <section className="panel" aria-labelledby="attention-heading">
         <div className="panel-head">
           <div>
@@ -269,7 +347,14 @@ export function Dashboard({
         ) : (
           <ul className="attention-list">
             {attentionRuns.map((run) => (
-              <li key={run.id}>
+              <li key={run.id} className="has-age">
+                <span
+                  className={`age${Date.now() - Date.parse(run.startedAt) > 3_600_000 ? ' old' : ''}`}
+                  title={`Started ${new Date(run.startedAt).toLocaleString()}`}
+                >
+                  {elapsed(run.startedAt)}
+                  <small>open</small>
+                </span>
                 <Link to={`/runs/${run.id}`}>{run.task}</Link>
                 <span>
                   {run.repositoryName} · {run.status.replace(/_/g, ' ')}
@@ -433,10 +518,20 @@ function DashboardMetrics({
             <div>
               <dt>Runs</dt>
               <dd>{runs.total}</dd>
+              <Trend now={runs.total} before={metrics.previous?.runs} />
+              <Sparkline values={(metrics.daily ?? []).map((day) => day.runs)} />
             </div>
             <div>
               <dt>Passed</dt>
               <dd>{runs.byStatus.passed ?? 0}</dd>
+              <Trend
+                now={passRate(runs.byStatus.passed ?? 0, finishedCount(runs.byStatus))}
+                before={
+                  metrics.previous ? passRate(metrics.previous.passed, metrics.previous.finished) : null
+                }
+                unit=" pts"
+              />
+              <Sparkline values={(metrics.daily ?? []).map((day) => day.passed)} />
             </div>
             <div>
               <dt>Mean run time</dt>
@@ -455,6 +550,21 @@ function DashboardMetrics({
               <dd>{minutes(turnaround.meanMinutes)}</dd>
             </div>
           </dl>
+
+          {metrics.daily && (
+            <div className="chart-row">
+              <section className="card" aria-label="Runs per day">
+                <h3>Runs per day</h3>
+                <p className="hint">Last {metrics.windowDays} days, all repositories in this filter.</p>
+                <RunsChart daily={metrics.daily} />
+              </section>
+              <section className="card" aria-label="Outcomes">
+                <h3>Outcomes</h3>
+                <p className="hint">Where this window's runs ended up.</p>
+                <Donut slices={outcomeSlices(runs.byStatus)} />
+              </section>
+            </div>
+          )}
 
           <div className="columns">
             <div>

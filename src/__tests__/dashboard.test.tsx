@@ -53,6 +53,37 @@ afterEach(() => {
 })
 
 describe('Dashboard', () => {
+  it('draws runs per day and outcomes from the server series', async () => {
+    serve(
+      metrics({
+        daily: [
+          { date: '2026-03-30', runs: 5, passed: 4, failed: 1, waiting: 0 },
+          { date: '2026-03-31', runs: 7, passed: 5, failed: 2, waiting: 0 },
+        ],
+        previous: { runs: 6, passed: 3, finished: 6 },
+      }),
+    )
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    )
+    expect(
+      await screen.findByRole('img', { name: /2 days: 12 in total, busiest on 31 Mar with 7/ }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '12 runs by outcome' })).toBeInTheDocument()
+    expect(screen.getByText(/100% more/)).toBeInTheDocument()
+  })
+  it('still renders against a server that sends no series', async () => {
+    serve(metrics())
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Mean run time')).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: /runs by outcome/ })).not.toBeInTheDocument()
+  })
   it('requests metrics for the selected runtime and launch path', async () => {
     serve(metrics())
     render(
