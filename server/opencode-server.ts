@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
-import type { CommandRecord } from '../src/types.js'
-import { assertSafeArguments, killTree } from './opencode-cli.js'
+import type { CommandRecord, Usage } from '../src/types.js'
+import { assertSafeArguments, killTree, openCodeEnvironment } from './opencode-cli.js'
 import { listenerPid, type ProcessRegistry } from './process-registry.js'
 
 async function freePort(): Promise<number> {
@@ -35,7 +35,17 @@ export interface SessionMessage {
   info: {
     id: string
     role: string
+    providerID?: string
+    modelID?: string
     error?: { name?: string; data?: { message?: string } }
+    /** Assistant messages carry what the provider reported for that turn. */
+    tokens?: {
+      input?: number
+      output?: number
+      reasoning?: number
+      cache?: { read?: number; write?: number }
+    }
+    cost?: number
   }
   parts: MessagePart[]
 }
@@ -66,6 +76,7 @@ export class OpenCodeInstance {
     assertSafeArguments(args)
     const child = spawn('opencode', args, {
       cwd: repositoryPath,
+      env: openCodeEnvironment(process.env),
       shell: true,
       windowsHide: true,
     })
@@ -161,6 +172,15 @@ export class OpenCodeInstance {
     )
   }
 
+  /** Sessions started by `sessionId` (delegations); an older runtime without the route yields none. */
+  async children(sessionId: string): Promise<Array<{ id: string }>> {
+    try {
+      return await this.request<Array<{ id: string }>>(`/session/${sessionId}/children`)
+    } catch {
+      return []
+    }
+  }
+
   abort(sessionId: string) {
     return this.request<boolean>(`/session/${sessionId}/abort`, { method: 'POST' })
   }
@@ -184,9 +204,9 @@ export class OpenCodeInstance {
   }
 
   providers() {
-    return this.request<{ providers: Array<{ id: string; models: Record<string, { name?: string }> }> }>(
-      '/config/providers',
-    )
+    return this.request<{
+      providers: Array<{ id: string; source?: string; models: Record<string, { name?: string }> }>
+    }>('/config/providers')
   }
 
   stop() {
@@ -247,6 +267,64 @@ export class InstancePool {
   async stopAll() {
     for (const path of [...this.instances.keys()]) await this.release(path)
   }
+}
+
+const count = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+
+/**
+ * Tokens and cost as the runtime reported them for a session transcript. A message counts as reported
+ * only when it carries a non-zero token figure, so a runtime that reports nothing shows as "not
+ * reported" rather than as free.
+ */
+export function usageOf(messages: Array<{ info: SessionMessage['info'] }>): Usage {
+  const usage: Usage = {
+    input: 0,
+    output: 0,
+    reasoning: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cost: 0,
+    reportedMessages: 0,
+  }
+  for (const { info } of messages) {
+    if (info.role !== 'assistant' || !info.tokens) continue
+    const input = count(info.tokens.input)
+    const output = count(info.tokens.output)
+    const reasoning = count(info.tokens.reasoning)
+    const cacheRead = count(info.tokens.cache?.read)
+    const cacheWrite = count(info.tokens.cache?.write)
+    if (input + output + reasoning + cacheRead + cacheWrite === 0) continue
+    usage.input += input
+    usage.output += output
+    usage.reasoning += reasoning
+    usage.cacheRead += cacheRead
+    usage.cacheWrite += cacheWrite
+    usage.cost += count(info.cost)
+    usage.reportedMessages += 1
+  }
+  return usage
+}
+
+/** A session's own usage plus the sessions it delegated to, so a Research stage that used the web-reader is whole. */
+export async function sessionUsage(
+  instance: Pick<OpenCodeInstance, 'messages'> & Partial<Pick<OpenCodeInstance, 'children'>>,
+  sessionId: string,
+  own?: Array<{ info: SessionMessage['info'] }>,
+): Promise<Usage> {
+  const total = usageOf(own ?? (await instance.messages(sessionId).catch(() => [])))
+  const children = instance.children ? await instance.children(sessionId).catch(() => []) : []
+  for (const child of children) {
+    const part = usageOf(await instance.messages(child.id).catch(() => []))
+    total.input += part.input
+    total.output += part.output
+    total.reasoning += part.reasoning
+    total.cacheRead += part.cacheRead
+    total.cacheWrite += part.cacheWrite
+    total.cost += part.cost
+    total.reportedMessages += part.reportedMessages
+  }
+  return total
 }
 
 export const textOf = (message: SessionMessage): string =>

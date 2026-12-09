@@ -152,31 +152,31 @@ export function listLocalTools(entry: McpConfigEntry, cwd: string): Promise<McpT
 export async function discoverMcpServers(repositoryPath: string): Promise<McpServerInfo[]> {
   const result = await runOpenCode(['debug', 'config'], repositoryPath)
   const config = extractJson<{ mcp?: Record<string, McpConfigEntry> }>(result.stdout)
-  const servers: McpServerInfo[] = []
-  for (const [name, entry] of Object.entries(config?.mcp ?? {})) {
-    const base = {
-      name,
-      readerId: mcpReaderId(name),
-      type: entry.type === 'remote' ? ('remote' as const) : ('local' as const),
-      enabled: entry.enabled !== false,
-    }
-    if (base.type === 'remote') {
-      servers.push({
-        ...base,
-        tools: [],
-        error: 'Remote servers cannot be listed by the Tower; add tool names manually.',
-      })
-      continue
-    }
-    if (!base.enabled) {
-      servers.push({ ...base, tools: [], error: 'Disabled in the OpenCode config.' })
-      continue
-    }
-    try {
-      servers.push({ ...base, tools: await listLocalTools(entry, repositoryPath), error: null })
-    } catch (error) {
-      servers.push({ ...base, tools: [], error: error instanceof Error ? error.message : String(error) })
-    }
-  }
-  return servers
+  const refreshedAt = new Date().toISOString()
+  return Promise.all(
+    Object.entries(config?.mcp ?? {}).map(async ([name, entry]): Promise<McpServerInfo> => {
+      const base = {
+        name,
+        readerId: mcpReaderId(name),
+        type: entry.type === 'remote' ? ('remote' as const) : ('local' as const),
+        enabled: entry.enabled !== false,
+        source: 'runtime' as const,
+        refreshedAt,
+        grantable: true,
+      }
+      if (base.type === 'remote') {
+        return {
+          ...base,
+          tools: [],
+          error: 'Remote servers cannot be listed by the Tower; add tool names manually.',
+        }
+      }
+      if (!base.enabled) return { ...base, tools: [], error: 'Disabled in the OpenCode config.' }
+      try {
+        return { ...base, tools: await listLocalTools(entry, repositoryPath), error: null }
+      } catch (error) {
+        return { ...base, tools: [], error: error instanceof Error ? error.message : String(error) }
+      }
+    }),
+  )
 }

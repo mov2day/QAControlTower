@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { api } from '../api'
-import type { Run, Stage, StageRun } from '../types'
+import { isActiveRun, type Run, type Stage, type StageRun } from '../types'
 
 interface Props {
   run: Run
@@ -16,7 +17,76 @@ const STAGE_LABEL: Record<Stage, string> = {
   verify: 'Verify',
 }
 
-function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onReview'] }) {
+/**
+ * Output and diff of a stage. The polled state leaves them out, so they are fetched when first opened.
+ */
+function StageBodies({ runId, stage }: { runId: string; stage: StageRun }) {
+  const [loaded, setLoaded] = useState<{ output: string; diff: string } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const requested = useRef(false)
+  const output = stage.output || loaded?.output || ''
+  const diff = stage.diff || loaded?.diff || ''
+  const hasOutput = Boolean(stage.output) || (stage.omitted?.output ?? 0) > 0
+  const hasDiff = Boolean(stage.diff) || (stage.omitted?.diff ?? 0) > 0
+
+  const load = (open: boolean) => {
+    if (!open || !stage.omitted || requested.current) return
+    requested.current = true
+    api
+      .run(runId)
+      .then(({ run }) => {
+        const full = run.stages.find((entry) => entry.stage === stage.stage)
+        setLoaded({ output: full?.output ?? '', diff: full?.diff ?? '' })
+      })
+      .catch((caught) => {
+        requested.current = false
+        setError(caught instanceof Error ? caught.message : 'Could not load this stage.')
+      })
+  }
+
+  // A stage that ran again has new content: what was loaded belongs to the earlier attempt.
+  useEffect(() => {
+    requested.current = false
+    setLoaded(null)
+    setError(null)
+  }, [stage.attemptId, stage.omitted?.output, stage.omitted?.diff])
+
+  const body = (text: string, className?: string) =>
+    text ? (
+      <pre className={className}>{text}</pre>
+    ) : (
+      <p className={error ? 'error' : 'meta'} role="status">
+        {error ?? 'Loading…'}
+      </p>
+    )
+
+  return (
+    <>
+      {hasOutput && (
+        <details onToggle={(event) => load(event.currentTarget.open)}>
+          <summary>Output</summary>
+          {body(output)}
+        </details>
+      )}
+      {hasDiff && (
+        <details onToggle={(event) => load(event.currentTarget.open)}>
+          <summary>Diff</summary>
+          {body(diff, 'diff')}
+        </details>
+      )}
+    </>
+  )
+}
+
+function StageCard({
+  runId,
+  stage,
+  onReview,
+}: {
+  runId: string
+  stage: StageRun
+  onReview: Props['onReview']
+}) {
   const [note, setNote] = useState('')
 
   return (
@@ -107,19 +177,7 @@ function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onRe
         </div>
       )}
 
-      {stage.output && (
-        <details>
-          <summary>Output</summary>
-          <pre>{stage.output}</pre>
-        </details>
-      )}
-
-      {stage.diff && (
-        <details>
-          <summary>Diff</summary>
-          <pre className="diff">{stage.diff}</pre>
-        </details>
-      )}
+      <StageBodies runId={runId} stage={stage} />
 
       {stage.review && (
         <p className={`review ${stage.review.decision}`}>
@@ -130,7 +188,7 @@ function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onRe
 
       {stage.status === 'awaiting_review' && (
         <div className="review-gate">
-          <label htmlFor={`note-${stage.stage}`}>Reviewer note</label>
+          <label htmlFor={`note-${stage.stage}`}>Reviewer reason (required)</label>
           <textarea
             id={`note-${stage.stage}`}
             rows={3}
@@ -139,10 +197,20 @@ function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onRe
             onChange={(event) => setNote(event.target.value)}
           />
           <div className="row">
-            <button type="button" className="primary" onClick={() => onReview(stage.stage, 'approved', note)}>
+            <button
+              type="button"
+              className="primary"
+              disabled={note.trim().length < 3}
+              onClick={() => onReview(stage.stage, 'approved', note.trim())}
+            >
               Approve and continue
             </button>
-            <button type="button" className="danger" onClick={() => onReview(stage.stage, 'rejected', note)}>
+            <button
+              type="button"
+              className="danger"
+              disabled={note.trim().length < 3}
+              onClick={() => onReview(stage.stage, 'rejected', note.trim())}
+            >
               Reject and stop
             </button>
           </div>
@@ -153,7 +221,7 @@ function StageCard({ stage, onReview }: { stage: StageRun; onReview: Props['onRe
 }
 
 export function RunTimeline({ run, onReview, onCancel }: Props) {
-  const active = run.status === 'running' || run.status === 'awaiting_review'
+  const active = isActiveRun(run)
   const repairs = run.repairs ?? []
 
   return (
@@ -167,6 +235,9 @@ export function RunTimeline({ run, onReview, onCancel }: Props) {
         </div>
         <div className="row">
           <span className={`badge ${run.status}`}>{run.status.replace(/_/g, ' ')}</span>
+          <Link className="button" to={`/runs/${run.id}`}>
+            Inspect run
+          </Link>
           <button type="button" onClick={() => void api.downloadEvidence(run.id, 'markdown')}>
             Evidence (.md)
           </button>
@@ -180,6 +251,12 @@ export function RunTimeline({ run, onReview, onCancel }: Props) {
           )}
         </div>
       </header>
+      {run.scope && run.scope.skipped.length > 0 && (
+        <p className="meta" data-testid="run-scope">
+          Stages chosen for this request: {run.scope.stages.join(', ')}. Not needed:{' '}
+          {run.scope.skipped.join(', ')}. {run.scope.reason}
+        </p>
+      )}
       {run.escalation && (
         <div className="banner warn" role="status">
           <strong>Escalated: {run.escalation.reason.replace(/_/g, ' ')}.</strong> {run.escalation.detail}
@@ -202,7 +279,7 @@ export function RunTimeline({ run, onReview, onCancel }: Props) {
       )}
       <ol className="stages">
         {run.stages.map((stage) => (
-          <StageCard key={stage.stage} stage={stage} onReview={onReview} />
+          <StageCard key={stage.stage} runId={run.id} stage={stage} onReview={onReview} />
         ))}
       </ol>
     </article>

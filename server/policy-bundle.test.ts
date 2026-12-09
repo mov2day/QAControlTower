@@ -13,7 +13,7 @@ import {
   signPolicy,
   verifyPolicySignature,
   type PluginPolicy,
-} from './compile.js'
+} from './policy.js'
 import { readPolicyFile, renewPolicy } from './deploy.js'
 import { canonicalJson } from './hash.js'
 

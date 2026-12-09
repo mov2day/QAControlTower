@@ -46,7 +46,7 @@ export function OrgPolicyPanel({ me, tower }: { me: Principal; tower: Tower }) {
     FIELDS.some((field) => lines(draft[field.key] ?? '').join('\n') !== saved[field.key].join('\n'))
 
   return (
-    <details className="org-policy">
+    <details className="org-policy" open>
       <summary>Organisation policy{hash ? ' (in force)' : ''}</summary>
       <p className="hint">
         Applied to every repository when it is published. A repository can narrow this further but never widen

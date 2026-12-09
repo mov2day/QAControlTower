@@ -16,6 +16,7 @@
     "typecheck": "tsc -b",
     "verify:repo": "tsx scripts/verify.ts repo",
     "verify:deploy": "tsx scripts/verify.ts deploy",
+    "verify:inspector": "tsx scripts/verify.ts inspector",
     "verify:run": "tsx scripts/verify.ts run",
     "verify:gate": "tsx scripts/verify.ts gate",
     "verify:repair": "tsx scripts/verify.ts repair",
@@ -23,8 +24,15 @@
     "verify:autoreview": "tsx scripts/verify.ts autoreview",
     "verify:web": "tsx scripts/verify.ts web",
     "verify:mcp": "tsx scripts/verify.ts mcp",
+    "migrate:sqlite": "tsx scripts/migrate-to-sqlite.ts",
+    "backup": "tsx scripts/backup.ts backup",
+    "backup:check": "tsx scripts/backup.ts check",
+    "verify:export": "tsx scripts/verify-export.ts",
+    "bench:trace": "tsx scripts/bench-trace.ts",
     "clean:orphans": "tsx scripts/verify.ts clean-orphans",
-    "demo:seed": "tsx scripts/seed-demo.ts"
+    "demo:seed": "tsx scripts/seed-demo.ts",
+    "demo": "tsx scripts/demo.ts",
+    "ct": "tsx scripts/ct.ts"
   },
   "dependencies": {
     "@vitejs/plugin-react": "6.1.1",

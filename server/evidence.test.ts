@@ -16,6 +16,24 @@ const run = {
   escalation: null,
   startedAt: '2026-01-01T00:00:00Z',
   endedAt: '2026-01-01T00:05:00Z',
+  snapshot: {
+    schema: 1,
+    hash: 'f'.repeat(64),
+    capturedAt: '2026-01-01T00:00:00Z',
+    bindingId: 'bnd_1',
+    policyVersion: 3,
+    compilerVersion: 9,
+    deployedAt: 'd',
+    instructions: [{ agentId: 'implementer', hash: 'b'.repeat(64) }],
+    skills: [{ id: 'cart-domain', hash: 'a'.repeat(64) }],
+    verificationOk: true,
+    orgPolicyHash: '',
+    configHash: null,
+    defaultModel: null,
+    agents: [],
+    pipeline: [],
+    budgets: { maxRunMinutes: 5, maxRepairAttempts: 1 },
+  },
   stages: [
     {
       stage: 'implement',
@@ -42,7 +60,7 @@ const stateWith = (): TowerState => {
       {
         id: 'bnd_1',
         lastDeployment: {
-          compilerVersion: 9,
+          compilerVersion: 99,
           deployedAt: 'd',
           skills: [{ id: 'cart-domain', hash: 'a'.repeat(64) }],
           instructions: [{ agentId: 'implementer', hash: 'b'.repeat(64) }],
@@ -79,6 +97,35 @@ describe('evidence bundle', () => {
     expect(bundle.audit[0].at <= bundle.audit[1].at).toBe(true)
     expect(bundle.auditChainIntact).toBe(true)
     expect(bundle.stages[0].denials[0].ruleId).toBe('PATH-DENIED')
+  })
+
+  it('never substitutes the latest deployment for a run without a snapshot', () => {
+    const legacy = { ...run, snapshot: undefined } as unknown as Run
+    const state = { ...stateWith(), runs: [legacy] }
+    const bundle = buildEvidence(state, 'run_1')!
+    expect(bundle.policy).toMatchObject({
+      snapshotAvailable: false,
+      compilerVersion: null,
+      deployedAt: null,
+      verificationOk: null,
+      instructions: [],
+      skills: [],
+    })
+    expect(evidenceMarkdown(bundle)).toContain('snapshot unavailable')
+  })
+
+  it('exports preserved attempts', () => {
+    const attempt = {
+      id: 'att_1',
+      stage: { ...run.stages[0], output: 'first try' },
+      ordinal: 1,
+      cause: 'initial',
+      supersededBy: 'repair',
+    }
+    const withAttempts = { ...run, attempts: [attempt] } as unknown as Run
+    const bundle = buildEvidence({ ...stateWith(), runs: [withAttempts] }, 'run_1')!
+    expect(bundle.attempts[0].stage.output).toBe('first try')
+    expect(evidenceMarkdown(bundle)).toContain('first try')
   })
 
   it('returns null for an unknown run', () => {

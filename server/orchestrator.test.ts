@@ -29,6 +29,16 @@ describe('assessExecution', () => {
     expect(verdict).toMatchObject({ kind: 'escalate', reason: 'repair_budget_exhausted' })
   })
 
+  it('lets a failing command through when the pipeline is there to report failures', () => {
+    expect(assessExecution([ran(1)], 0, 2, false, 'report')).toEqual({ kind: 'pass' })
+    expect(assessExecution([ran(1)], 0, 2, true, 'report')).toEqual({ kind: 'pass' })
+    // No command at all is still no evidence.
+    expect(assessExecution([], 0, 2, false, 'report')).toMatchObject({
+      kind: 'escalate',
+      reason: 'no_test_evidence',
+    })
+  })
+
   it('treats an unknown exit code as a failure', () => {
     expect(assessExecution([ran(null)], 0, 2, true)).toMatchObject({ kind: 'repair' })
   })

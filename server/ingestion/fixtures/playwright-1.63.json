@@ -1,0 +1,1224 @@
+{
+  "config": {
+    "argv": [],
+    "configFile": "/work/playwright.config.ts",
+    "rootDir": "/work",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "maxFailures": 0,
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "name": "api"
+      },
+      {
+        "name": "second"
+      }
+    ],
+    "quiet": false,
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.63.0",
+    "workers": 4
+  },
+  "suites": [
+    {
+      "title": "cart.spec.ts",
+      "file": "cart.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [],
+      "suites": [
+        {
+          "title": "cart totals",
+          "file": "cart.spec.ts",
+          "line": 3,
+          "column": 6,
+          "specs": [
+            {
+              "title": "adds two items",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "api",
+                  "projectName": "api",
+                  "results": [
+                    {
+                      "workerIndex": 0,
+                      "parallelIndex": 0,
+                      "status": "passed",
+                      "duration": 8,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-21T21:11:09.532Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "1981448f0b79506fb670-f3db65d860e63d5b5e0b",
+              "file": "cart.spec.ts",
+              "line": 4,
+              "column": 3
+            },
+            {
+              "title": "applies a discount",
+              "ok": false,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "api",
+                  "projectName": "api",
+                  "results": [
+                    {
+                      "workerIndex": 0,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 9,
+                      "error": {
+                        "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90",
+                        "stack": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90\n    at /work/cart.spec.ts:9:23",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 23,
+                          "line": 9
+                        },
+                        "snippet": "   7 |   test('applies a discount', async ({}, info) => {\n   8 |     await info.attach('note', { body: 'discount rule applied', contentType: 'text/plain' })\n>  9 |     expect(100 * 0.9).toBe(95)\n     |                       ^\n  10 |   })\n  11 |   test('is skipped', async () => {\n  12 |     test.skip(true, 'not ready')"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 23,
+                            "line": 9
+                          },
+                          "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90\n\n   7 |   test('applies a discount', async ({}, info) => {\n   8 |     await info.attach('note', { body: 'discount rule applied', contentType: 'text/plain' })\n>  9 |     expect(100 * 0.9).toBe(95)\n     |                       ^\n  10 |   })\n  11 |   test('is skipped', async () => {\n  12 |     test.skip(true, 'not ready')\n    at /work/cart.spec.ts:9:23"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-21T21:11:09.589Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "note",
+                          "contentType": "text/plain",
+                          "body": "ZGlzY291bnQgcnVsZSBhcHBsaWVk"
+                        },
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t1/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 23,
+                        "line": 9
+                      }
+                    },
+                    {
+                      "workerIndex": 2,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 9,
+                      "error": {
+                        "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90",
+                        "stack": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90\n    at /work/cart.spec.ts:9:23",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 23,
+                          "line": 9
+                        },
+                        "snippet": "   7 |   test('applies a discount', async ({}, info) => {\n   8 |     await info.attach('note', { body: 'discount rule applied', contentType: 'text/plain' })\n>  9 |     expect(100 * 0.9).toBe(95)\n     |                       ^\n  10 |   })\n  11 |   test('is skipped', async () => {\n  12 |     test.skip(true, 'not ready')"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 23,
+                            "line": 9
+                          },
+                          "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90\n\n   7 |   test('applies a discount', async ({}, info) => {\n   8 |     await info.attach('note', { body: 'discount rule applied', contentType: 'text/plain' })\n>  9 |     expect(100 * 0.9).toBe(95)\n     |                       ^\n  10 |   })\n  11 |   test('is skipped', async () => {\n  12 |     test.skip(true, 'not ready')\n    at /work/cart.spec.ts:9:23"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 1,
+                      "startTime": "2026-10-21T21:11:10.128Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "note",
+                          "contentType": "text/plain",
+                          "body": "ZGlzY291bnQgcnVsZSBhcHBsaWVk"
+                        },
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t2/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 23,
+                        "line": 9
+                      }
+                    },
+                    {
+                      "workerIndex": 5,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 5,
+                      "error": {
+                        "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90",
+                        "stack": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90\n    at /work/cart.spec.ts:9:23",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 23,
+                          "line": 9
+                        },
+                        "snippet": "   7 |   test('applies a discount', async ({}, info) => {\n   8 |     await info.attach('note', { body: 'discount rule applied', contentType: 'text/plain' })\n>  9 |     expect(100 * 0.9).toBe(95)\n     |                       ^\n  10 |   })\n  11 |   test('is skipped', async () => {\n  12 |     test.skip(true, 'not ready')"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 23,
+                            "line": 9
+                          },
+                          "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90\n\n   7 |   test('applies a discount', async ({}, info) => {\n   8 |     await info.attach('note', { body: 'discount rule applied', contentType: 'text/plain' })\n>  9 |     expect(100 * 0.9).toBe(95)\n     |                       ^\n  10 |   })\n  11 |   test('is skipped', async () => {\n  12 |     test.skip(true, 'not ready')\n    at /work/cart.spec.ts:9:23"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 2,
+                      "startTime": "2026-10-21T21:11:10.709Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "note",
+                          "contentType": "text/plain",
+                          "body": "ZGlzY291bnQgcnVsZSBhcHBsaWVk"
+                        },
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t3/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 23,
+                        "line": 9
+                      }
+                    }
+                  ],
+                  "status": "unexpected"
+                }
+              ],
+              "id": "1981448f0b79506fb670-eb15d41f411acc0d4362",
+              "file": "cart.spec.ts",
+              "line": 7,
+              "column": 3
+            },
+            {
+              "title": "is skipped",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [
+                    {
+                      "type": "skip",
+                      "description": "not ready",
+                      "location": {
+                        "file": "/work/cart.spec.ts",
+                        "line": 12,
+                        "column": 10
+                      }
+                    }
+                  ],
+                  "expectedStatus": "skipped",
+                  "projectId": "api",
+                  "projectName": "api",
+                  "results": [
+                    {
+                      "workerIndex": 7,
+                      "parallelIndex": 0,
+                      "status": "skipped",
+                      "duration": 1,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-21T21:11:11.289Z",
+                      "annotations": [
+                        {
+                          "type": "skip",
+                          "description": "not ready",
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "line": 12,
+                            "column": 10
+                          }
+                        }
+                      ],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "1981448f0b79506fb670-42df8759b281842c0800",
+              "file": "cart.spec.ts",
+              "line": 11,
+              "column": 3
+            },
+            {
+              "title": "flaky one",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "api",
+                  "projectName": "api",
+                  "results": [
+                    {
+                      "workerIndex": 7,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 4,
+                      "error": {
+                        "message": "Error: expect(received).toBeGreaterThan(expected)\n\nExpected: > 0\nReceived:   0",
+                        "stack": "Error: expect(received).toBeGreaterThan(expected)\n\nExpected: > 0\nReceived:   0\n    at /work/cart.spec.ts:15:24",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 24,
+                          "line": 15
+                        },
+                        "snippet": "  13 |   })\n  14 |   test('flaky one', async ({}, info) => {\n> 15 |     expect(info.retry).toBeGreaterThan(0)\n     |                        ^\n  16 |   })\n  17 |   test('connection refused', async () => {\n  18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 24,
+                            "line": 15
+                          },
+                          "message": "Error: expect(received).toBeGreaterThan(expected)\n\nExpected: > 0\nReceived:   0\n\n  13 |   })\n  14 |   test('flaky one', async ({}, info) => {\n> 15 |     expect(info.retry).toBeGreaterThan(0)\n     |                        ^\n  16 |   })\n  17 |   test('connection refused', async () => {\n  18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n    at /work/cart.spec.ts:15:24"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-21T21:11:11.314Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t4/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 24,
+                        "line": 15
+                      }
+                    },
+                    {
+                      "workerIndex": 9,
+                      "parallelIndex": 0,
+                      "status": "passed",
+                      "duration": 3,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 1,
+                      "startTime": "2026-10-21T21:11:11.834Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "flaky"
+                }
+              ],
+              "id": "1981448f0b79506fb670-e8209a037b518f60c54c",
+              "file": "cart.spec.ts",
+              "line": 14,
+              "column": 3
+            },
+            {
+              "title": "connection refused",
+              "ok": false,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "api",
+                  "projectName": "api",
+                  "results": [
+                    {
+                      "workerIndex": 9,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 1,
+                      "error": {
+                        "message": "Error: connect ECONNREFUSED 127.0.0.1:3000",
+                        "stack": "Error: connect ECONNREFUSED 127.0.0.1:3000\n    at /work/cart.spec.ts:18:11",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 11,
+                          "line": 18
+                        },
+                        "snippet": "  16 |   })\n  17 |   test('connection refused', async () => {\n> 18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n     |           ^\n  19 |   })\n  20 |   test('times out', async () => {\n  21 |     test.setTimeout(200)"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 11,
+                            "line": 18
+                          },
+                          "message": "Error: connect ECONNREFUSED 127.0.0.1:3000\n\n  16 |   })\n  17 |   test('connection refused', async () => {\n> 18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n     |           ^\n  19 |   })\n  20 |   test('times out', async () => {\n  21 |     test.setTimeout(200)\n    at /work/cart.spec.ts:18:11"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-21T21:11:11.861Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t5/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 11,
+                        "line": 18
+                      }
+                    },
+                    {
+                      "workerIndex": 11,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 2,
+                      "error": {
+                        "message": "Error: connect ECONNREFUSED 127.0.0.1:3000",
+                        "stack": "Error: connect ECONNREFUSED 127.0.0.1:3000\n    at /work/cart.spec.ts:18:11",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 11,
+                          "line": 18
+                        },
+                        "snippet": "  16 |   })\n  17 |   test('connection refused', async () => {\n> 18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n     |           ^\n  19 |   })\n  20 |   test('times out', async () => {\n  21 |     test.setTimeout(200)"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 11,
+                            "line": 18
+                          },
+                          "message": "Error: connect ECONNREFUSED 127.0.0.1:3000\n\n  16 |   })\n  17 |   test('connection refused', async () => {\n> 18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n     |           ^\n  19 |   })\n  20 |   test('times out', async () => {\n  21 |     test.setTimeout(200)\n    at /work/cart.spec.ts:18:11"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 1,
+                      "startTime": "2026-10-21T21:11:12.325Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t6/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 11,
+                        "line": 18
+                      }
+                    },
+                    {
+                      "workerIndex": 13,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 1,
+                      "error": {
+                        "message": "Error: connect ECONNREFUSED 127.0.0.1:3000",
+                        "stack": "Error: connect ECONNREFUSED 127.0.0.1:3000\n    at /work/cart.spec.ts:18:11",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 11,
+                          "line": 18
+                        },
+                        "snippet": "  16 |   })\n  17 |   test('connection refused', async () => {\n> 18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n     |           ^\n  19 |   })\n  20 |   test('times out', async () => {\n  21 |     test.setTimeout(200)"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 11,
+                            "line": 18
+                          },
+                          "message": "Error: connect ECONNREFUSED 127.0.0.1:3000\n\n  16 |   })\n  17 |   test('connection refused', async () => {\n> 18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n     |           ^\n  19 |   })\n  20 |   test('times out', async () => {\n  21 |     test.setTimeout(200)\n    at /work/cart.spec.ts:18:11"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 2,
+                      "startTime": "2026-10-21T21:11:12.815Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t7/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 11,
+                        "line": 18
+                      }
+                    }
+                  ],
+                  "status": "unexpected"
+                }
+              ],
+              "id": "1981448f0b79506fb670-3e3c93a5587e067d2bbb",
+              "file": "cart.spec.ts",
+              "line": 17,
+              "column": 3
+            },
+            {
+              "title": "times out",
+              "ok": false,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 200,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "api",
+                  "projectName": "api",
+                  "results": [
+                    {
+                      "workerIndex": 15,
+                      "parallelIndex": 0,
+                      "status": "timedOut",
+                      "duration": 202,
+                      "error": {
+                        "message": "Test timeout of 200ms exceeded.",
+                        "stack": "Test timeout of 200ms exceeded."
+                      },
+                      "errors": [
+                        {
+                          "message": "Test timeout of 200ms exceeded."
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-21T21:11:13.241Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t8/error-context.md"
+                        }
+                      ]
+                    },
+                    {
+                      "workerIndex": 16,
+                      "parallelIndex": 0,
+                      "status": "timedOut",
+                      "duration": 202,
+                      "error": {
+                        "message": "Test timeout of 200ms exceeded.",
+                        "stack": "Test timeout of 200ms exceeded."
+                      },
+                      "errors": [
+                        {
+                          "message": "Test timeout of 200ms exceeded."
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 1,
+                      "startTime": "2026-10-21T21:11:13.955Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t9/error-context.md"
+                        }
+                      ]
+                    },
+                    {
+                      "workerIndex": 19,
+                      "parallelIndex": 0,
+                      "status": "timedOut",
+                      "duration": 203,
+                      "error": {
+                        "message": "Test timeout of 200ms exceeded.",
+                        "stack": "Test timeout of 200ms exceeded."
+                      },
+                      "errors": [
+                        {
+                          "message": "Test timeout of 200ms exceeded."
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 2,
+                      "startTime": "2026-10-21T21:11:14.628Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t10/error-context.md"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "unexpected"
+                }
+              ],
+              "id": "1981448f0b79506fb670-579f13dcefb0950eac39",
+              "file": "cart.spec.ts",
+              "line": 20,
+              "column": 3
+            },
+            {
+              "title": "adds two items",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "second",
+                  "projectName": "second",
+                  "results": [
+                    {
+                      "workerIndex": 1,
+                      "parallelIndex": 1,
+                      "status": "passed",
+                      "duration": 9,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-21T21:11:09.549Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "expected"
+                }
+              ],
+              "id": "1981448f0b79506fb670-4bc3ea8f81ba9fb07e34",
+              "file": "cart.spec.ts",
+              "line": 4,
+              "column": 3
+            },
+            {
+              "title": "applies a discount",
+              "ok": false,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "second",
+                  "projectName": "second",
+                  "results": [
+                    {
+                      "workerIndex": 1,
+                      "parallelIndex": 1,
+                      "status": "failed",
+                      "duration": 14,
+                      "error": {
+                        "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90",
+                        "stack": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90\n    at /work/cart.spec.ts:9:23",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 23,
+                          "line": 9
+                        },
+                        "snippet": "   7 |   test('applies a discount', async ({}, info) => {\n   8 |     await info.attach('note', { body: 'discount rule applied', contentType: 'text/plain' })\n>  9 |     expect(100 * 0.9).toBe(95)\n     |                       ^\n  10 |   })\n  11 |   test('is skipped', async () => {\n  12 |     test.skip(true, 'not ready')"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 23,
+                            "line": 9
+                          },
+                          "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90\n\n   7 |   test('applies a discount', async ({}, info) => {\n   8 |     await info.attach('note', { body: 'discount rule applied', contentType: 'text/plain' })\n>  9 |     expect(100 * 0.9).toBe(95)\n     |                       ^\n  10 |   })\n  11 |   test('is skipped', async () => {\n  12 |     test.skip(true, 'not ready')\n    at /work/cart.spec.ts:9:23"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-21T21:11:09.608Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "note",
+                          "contentType": "text/plain",
+                          "body": "ZGlzY291bnQgcnVsZSBhcHBsaWVk"
+                        },
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t11/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 23,
+                        "line": 9
+                      }
+                    },
+                    {
+                      "workerIndex": 3,
+                      "parallelIndex": 1,
+                      "status": "failed",
+                      "duration": 8,
+                      "error": {
+                        "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90",
+                        "stack": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90\n    at /work/cart.spec.ts:9:23",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 23,
+                          "line": 9
+                        },
+                        "snippet": "   7 |   test('applies a discount', async ({}, info) => {\n   8 |     await info.attach('note', { body: 'discount rule applied', contentType: 'text/plain' })\n>  9 |     expect(100 * 0.9).toBe(95)\n     |                       ^\n  10 |   })\n  11 |   test('is skipped', async () => {\n  12 |     test.skip(true, 'not ready')"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 23,
+                            "line": 9
+                          },
+                          "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90\n\n   7 |   test('applies a discount', async ({}, info) => {\n   8 |     await info.attach('note', { body: 'discount rule applied', contentType: 'text/plain' })\n>  9 |     expect(100 * 0.9).toBe(95)\n     |                       ^\n  10 |   })\n  11 |   test('is skipped', async () => {\n  12 |     test.skip(true, 'not ready')\n    at /work/cart.spec.ts:9:23"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 1,
+                      "startTime": "2026-10-21T21:11:10.117Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "note",
+                          "contentType": "text/plain",
+                          "body": "ZGlzY291bnQgcnVsZSBhcHBsaWVk"
+                        },
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t12/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 23,
+                        "line": 9
+                      }
+                    },
+                    {
+                      "workerIndex": 4,
+                      "parallelIndex": 1,
+                      "status": "failed",
+                      "duration": 5,
+                      "error": {
+                        "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90",
+                        "stack": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90\n    at /work/cart.spec.ts:9:23",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 23,
+                          "line": 9
+                        },
+                        "snippet": "   7 |   test('applies a discount', async ({}, info) => {\n   8 |     await info.attach('note', { body: 'discount rule applied', contentType: 'text/plain' })\n>  9 |     expect(100 * 0.9).toBe(95)\n     |                       ^\n  10 |   })\n  11 |   test('is skipped', async () => {\n  12 |     test.skip(true, 'not ready')"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 23,
+                            "line": 9
+                          },
+                          "message": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 95\nReceived: 90\n\n   7 |   test('applies a discount', async ({}, info) => {\n   8 |     await info.attach('note', { body: 'discount rule applied', contentType: 'text/plain' })\n>  9 |     expect(100 * 0.9).toBe(95)\n     |                       ^\n  10 |   })\n  11 |   test('is skipped', async () => {\n  12 |     test.skip(true, 'not ready')\n    at /work/cart.spec.ts:9:23"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 2,
+                      "startTime": "2026-10-21T21:11:10.671Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "note",
+                          "contentType": "text/plain",
+                          "body": "ZGlzY291bnQgcnVsZSBhcHBsaWVk"
+                        },
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t13/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 23,
+                        "line": 9
+                      }
+                    }
+                  ],
+                  "status": "unexpected"
+                }
+              ],
+              "id": "1981448f0b79506fb670-81505efd7657811ffb99",
+              "file": "cart.spec.ts",
+              "line": 7,
+              "column": 3
+            },
+            {
+              "title": "is skipped",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [
+                    {
+                      "type": "skip",
+                      "description": "not ready",
+                      "location": {
+                        "file": "/work/cart.spec.ts",
+                        "line": 12,
+                        "column": 10
+                      }
+                    }
+                  ],
+                  "expectedStatus": "skipped",
+                  "projectId": "second",
+                  "projectName": "second",
+                  "results": [
+                    {
+                      "workerIndex": 6,
+                      "parallelIndex": 1,
+                      "status": "skipped",
+                      "duration": 2,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-21T21:11:11.246Z",
+                      "annotations": [
+                        {
+                          "type": "skip",
+                          "description": "not ready",
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "line": 12,
+                            "column": 10
+                          }
+                        }
+                      ],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "skipped"
+                }
+              ],
+              "id": "1981448f0b79506fb670-cda5cb788ba341f17c70",
+              "file": "cart.spec.ts",
+              "line": 11,
+              "column": 3
+            },
+            {
+              "title": "flaky one",
+              "ok": true,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "second",
+                  "projectName": "second",
+                  "results": [
+                    {
+                      "workerIndex": 6,
+                      "parallelIndex": 1,
+                      "status": "failed",
+                      "duration": 4,
+                      "error": {
+                        "message": "Error: expect(received).toBeGreaterThan(expected)\n\nExpected: > 0\nReceived:   0",
+                        "stack": "Error: expect(received).toBeGreaterThan(expected)\n\nExpected: > 0\nReceived:   0\n    at /work/cart.spec.ts:15:24",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 24,
+                          "line": 15
+                        },
+                        "snippet": "  13 |   })\n  14 |   test('flaky one', async ({}, info) => {\n> 15 |     expect(info.retry).toBeGreaterThan(0)\n     |                        ^\n  16 |   })\n  17 |   test('connection refused', async () => {\n  18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 24,
+                            "line": 15
+                          },
+                          "message": "Error: expect(received).toBeGreaterThan(expected)\n\nExpected: > 0\nReceived:   0\n\n  13 |   })\n  14 |   test('flaky one', async ({}, info) => {\n> 15 |     expect(info.retry).toBeGreaterThan(0)\n     |                        ^\n  16 |   })\n  17 |   test('connection refused', async () => {\n  18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n    at /work/cart.spec.ts:15:24"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-21T21:11:11.273Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t14/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 24,
+                        "line": 15
+                      }
+                    },
+                    {
+                      "workerIndex": 8,
+                      "parallelIndex": 1,
+                      "status": "passed",
+                      "duration": 4,
+                      "errors": [],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 1,
+                      "startTime": "2026-10-21T21:11:11.794Z",
+                      "annotations": [],
+                      "attachments": []
+                    }
+                  ],
+                  "status": "flaky"
+                }
+              ],
+              "id": "1981448f0b79506fb670-9e58ca8c336e5ed649dd",
+              "file": "cart.spec.ts",
+              "line": 14,
+              "column": 3
+            },
+            {
+              "title": "connection refused",
+              "ok": false,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "second",
+                  "projectName": "second",
+                  "results": [
+                    {
+                      "workerIndex": 8,
+                      "parallelIndex": 1,
+                      "status": "failed",
+                      "duration": 1,
+                      "error": {
+                        "message": "Error: connect ECONNREFUSED 127.0.0.1:3000",
+                        "stack": "Error: connect ECONNREFUSED 127.0.0.1:3000\n    at /work/cart.spec.ts:18:11",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 11,
+                          "line": 18
+                        },
+                        "snippet": "  16 |   })\n  17 |   test('connection refused', async () => {\n> 18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n     |           ^\n  19 |   })\n  20 |   test('times out', async () => {\n  21 |     test.setTimeout(200)"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 11,
+                            "line": 18
+                          },
+                          "message": "Error: connect ECONNREFUSED 127.0.0.1:3000\n\n  16 |   })\n  17 |   test('connection refused', async () => {\n> 18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n     |           ^\n  19 |   })\n  20 |   test('times out', async () => {\n  21 |     test.setTimeout(200)\n    at /work/cart.spec.ts:18:11"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-21T21:11:11.826Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t15/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 11,
+                        "line": 18
+                      }
+                    },
+                    {
+                      "workerIndex": 10,
+                      "parallelIndex": 1,
+                      "status": "failed",
+                      "duration": 2,
+                      "error": {
+                        "message": "Error: connect ECONNREFUSED 127.0.0.1:3000",
+                        "stack": "Error: connect ECONNREFUSED 127.0.0.1:3000\n    at /work/cart.spec.ts:18:11",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 11,
+                          "line": 18
+                        },
+                        "snippet": "  16 |   })\n  17 |   test('connection refused', async () => {\n> 18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n     |           ^\n  19 |   })\n  20 |   test('times out', async () => {\n  21 |     test.setTimeout(200)"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 11,
+                            "line": 18
+                          },
+                          "message": "Error: connect ECONNREFUSED 127.0.0.1:3000\n\n  16 |   })\n  17 |   test('connection refused', async () => {\n> 18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n     |           ^\n  19 |   })\n  20 |   test('times out', async () => {\n  21 |     test.setTimeout(200)\n    at /work/cart.spec.ts:18:11"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 1,
+                      "startTime": "2026-10-21T21:11:12.282Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t16/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 11,
+                        "line": 18
+                      }
+                    },
+                    {
+                      "workerIndex": 12,
+                      "parallelIndex": 1,
+                      "status": "failed",
+                      "duration": 1,
+                      "error": {
+                        "message": "Error: connect ECONNREFUSED 127.0.0.1:3000",
+                        "stack": "Error: connect ECONNREFUSED 127.0.0.1:3000\n    at /work/cart.spec.ts:18:11",
+                        "location": {
+                          "file": "/work/cart.spec.ts",
+                          "column": 11,
+                          "line": 18
+                        },
+                        "snippet": "  16 |   })\n  17 |   test('connection refused', async () => {\n> 18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n     |           ^\n  19 |   })\n  20 |   test('times out', async () => {\n  21 |     test.setTimeout(200)"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/cart.spec.ts",
+                            "column": 11,
+                            "line": 18
+                          },
+                          "message": "Error: connect ECONNREFUSED 127.0.0.1:3000\n\n  16 |   })\n  17 |   test('connection refused', async () => {\n> 18 |     throw new Error('connect ECONNREFUSED 127.0.0.1:3000')\n     |           ^\n  19 |   })\n  20 |   test('times out', async () => {\n  21 |     test.setTimeout(200)\n    at /work/cart.spec.ts:18:11"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 2,
+                      "startTime": "2026-10-21T21:11:12.794Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t17/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/cart.spec.ts",
+                        "column": 11,
+                        "line": 18
+                      }
+                    }
+                  ],
+                  "status": "unexpected"
+                }
+              ],
+              "id": "1981448f0b79506fb670-a1baf71905200f07c1e0",
+              "file": "cart.spec.ts",
+              "line": 17,
+              "column": 3
+            },
+            {
+              "title": "times out",
+              "ok": false,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 200,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "second",
+                  "projectName": "second",
+                  "results": [
+                    {
+                      "workerIndex": 14,
+                      "parallelIndex": 1,
+                      "status": "timedOut",
+                      "duration": 211,
+                      "error": {
+                        "message": "Test timeout of 200ms exceeded.",
+                        "stack": "Test timeout of 200ms exceeded."
+                      },
+                      "errors": [
+                        {
+                          "message": "Test timeout of 200ms exceeded."
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-10-21T21:11:13.229Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t18/error-context.md"
+                        }
+                      ]
+                    },
+                    {
+                      "workerIndex": 17,
+                      "parallelIndex": 1,
+                      "status": "timedOut",
+                      "duration": 202,
+                      "error": {
+                        "message": "Test timeout of 200ms exceeded.",
+                        "stack": "Test timeout of 200ms exceeded."
+                      },
+                      "errors": [
+                        {
+                          "message": "Test timeout of 200ms exceeded."
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 1,
+                      "startTime": "2026-10-21T21:11:13.933Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t19/error-context.md"
+                        }
+                      ]
+                    },
+                    {
+                      "workerIndex": 18,
+                      "parallelIndex": 1,
+                      "status": "timedOut",
+                      "duration": 202,
+                      "error": {
+                        "message": "Test timeout of 200ms exceeded.",
+                        "stack": "Test timeout of 200ms exceeded."
+                      },
+                      "errors": [
+                        {
+                          "message": "Test timeout of 200ms exceeded."
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 2,
+                      "startTime": "2026-10-21T21:11:14.621Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/out/t20/error-context.md"
+                        }
+                      ]
+                    }
+                  ],
+                  "status": "unexpected"
+                }
+              ],
+              "id": "1981448f0b79506fb670-2bf6ad307863e96e03b3",
+              "file": "cart.spec.ts",
+              "line": 20,
+              "column": 3
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-10-21T21:11:08.893Z",
+    "duration": 6000.07,
+    "expected": 2,
+    "skipped": 2,
+    "unexpected": 6,
+    "flaky": 2
+  }
+}

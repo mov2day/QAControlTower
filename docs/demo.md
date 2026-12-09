@@ -64,7 +64,7 @@ assertion and the run escalates for QA review regardless of the gate setting. Ch
 - **Revoke the binding**: the signed policy in the repository flips to _revoked_; the plugin denies the next
   tool call and active runs are cancelled.
 - **Stop active runs**: _Stop run_ on a run.
-- **Emergency deny** (admin, sidebar): every run stops and every governed repository refuses every tool
+- **Emergency deny** (Admin page): every run stops and every governed repository refuses every tool
   until it is lifted with a reason. The flag is signed into each repository's policy and never expires.
 - **Reinstate**: an owner requests, a _different_ admin approves (a sole admin may approve their own, and
   the audit trail says so). The binding returns to draft and must be published and verified again.
@@ -76,6 +76,29 @@ signed and expires; the Tower renews it while running. Stop the Tower and wait p
 5 minutes for the demo): fail closed denies every tool, grace keeps the same policy a little longer and
 never broadens it. Edit `.opencode/control-tower.policy.json` by hand and the plugin refuses it
 (`POLICY-TAMPERED`) because it no longer matches its signature.
+
+## 7. Investigate a run end to end (Run Inspector)
+
+The deterministic path (no model): `pnpm test:e2e` seeds a run with two attempts, a denied edit, a failing
+command and a call that never completed, and the `00-run-inspector` spec walks it. By hand, with a real
+run from step 3:
+
+1. **Inspect run** on the run, or open `/runs/<id>`. Read the overview: outcome, policy version and the
+   **snapshot hash** it started under (republish the binding afterwards and the run still shows the old one).
+2. In the timeline, press **Only what needs attention**. Select the denied edit: the rule, the policy hash
+   at the time, and the note that this is a record, not a re-evaluation. Select the failing command: it is an
+   _execution failure_, not an assertion failure, until a test report says otherwise. Arrow keys move
+   between events; copy the address to share the exact event.
+3. Open **Attempts**: after a repair, the first attempt's output, commands and review are still there.
+4. **Test evidence → Imports**: import a Playwright `report.json` with its screenshots and trace. See
+   **Failures** (observed vs inferred), **Test results** (retries, missing attachments) and **Artifacts**
+   (hashes, previews, integrity). The run's outcome does not change.
+5. **Pause at next boundary** while a stage is running: the stage finishes, nothing new starts, and the
+   run shows _paused_. Approve a pending gate while held: the decision is recorded but the run stays
+   paused until an owner **resumes** it. Every one of these needs a reason and appears in the audit log.
+6. **Verifiable export (v2)**, then `pnpm verify:export <file> data/artifacts`. Change one byte of an
+   artifact or the file and run it again: the digest, the chain and the artifact check fail separately.
+7. `/audit`: filter by actor, rule or run; the verification panel gives the chain head to keep.
 
 ## What to avoid claiming
 

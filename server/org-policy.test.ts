@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { Binding, OrgPolicy } from '../src/types.js'
 import { cloneBuiltInAgents } from './catalog.js'
-import { compileConfig } from './compile.js'
+import { compileConfig } from './runtime/opencode-compile.js'
 import {
   applyBaseline,
   applyOrgPolicy,
   configHash,
+  configSnapshot,
   hostAllowed,
   hostOfPattern,
+  hostWithin,
   narrowForDeploy,
   orgPolicyHash,
+  restorePublishedConfig,
 } from './org-policy.js'
 import { DEFAULT_PIPELINE } from './catalog.js'
 
@@ -50,6 +53,33 @@ describe('hosts', () => {
     expect(hostAllowed('evilstaging.example.test', allowed)).toBe(false)
     expect(hostAllowed('staging.example.test.evil.com', allowed)).toBe(false)
     expect(hostAllowed('*', allowed)).toBe(false)
+  })
+})
+
+describe('hostWithin', () => {
+  it('keeps a rule only when every host it could match is inside the org entry', () => {
+    expect(hostWithin('docs.example.com', 'docs.example.com')).toBe(true)
+    expect(hostWithin('docs.example.com', '*.example.com')).toBe(true)
+    expect(hostWithin('*.docs.example.com', '*.example.com')).toBe(true)
+    expect(hostWithin('*.example.com', '*.example.com')).toBe(true)
+    expect(hostWithin('*.example.com', 'docs.example.com')).toBe(false)
+    expect(hostWithin('example.com', '*.example.com')).toBe(false)
+    expect(hostWithin('*', '*.example.com')).toBe(false)
+    expect(hostWithin('evil.test', 'https://docs.example.com/page')).toBe(false)
+  })
+
+  it('narrows an agent allowlist on the parsed host, not on text inside the URL', () => {
+    const b = binding()
+    const reader = b.agents.find((a) => a.id === 'web-reader')!
+    reader.authority.webfetch = {
+      default: 'deny',
+      allow: ['https://*.example.com/*', 'https://example.com/*', 'https://*/*', 'https://evil.test/x.example.com/*'],
+      deny: [],
+    }
+    const narrowed = applyOrgPolicy(b, org({ allowedHosts: ['*.example.com'] }))
+    expect(narrowed.agents.find((a) => a.id === 'web-reader')!.authority.webfetch.allow).toEqual([
+      'https://*.example.com/*',
+    ])
   })
 })
 
@@ -198,7 +228,7 @@ describe('configHash', () => {
     const b = binding()
     const before = configHash(b)
     expect(configHash(binding())).toBe(before)
-    b.agents.find((a) => a.id === 'implementer')!.authority.edit.allow = ['tests/**']
+    b.agents.find((a) => a.id === 'implementer')!.authority.edit.allow = ['tests/generated/**']
     const edited = configHash(b)
     expect(edited).not.toBe(before)
     b.baseline = { denyRead: [], denyEdit: ['x/**'], denyCommands: [] }
@@ -211,5 +241,47 @@ describe('configHash', () => {
     b.status = 'draft'
     ;(b as { updatedAt?: string }).updatedAt = 'later'
     expect(configHash(b)).toBe(before)
+  })
+
+  it('changes when required guarantees are set, but not for an empty list', () => {
+    const b = binding()
+    const before = configHash(b)
+    b.requiredGuarantees = []
+    expect(configHash(b)).toBe(before)
+    b.requiredGuarantees = ['G6', 'G3']
+    const required = configHash(b)
+    expect(required).not.toBe(before)
+    b.requiredGuarantees = ['G3', 'G6']
+    expect(configHash(b)).toBe(required)
+  })
+})
+
+describe('published configuration', () => {
+  it('restores every edited field, so the hash matches what was published again', () => {
+    const b = binding()
+    const published = structuredClone(configSnapshot(b))
+    const before = configHash(b)
+    b.agents.find((a) => a.id === 'implementer')!.authority.edit.allow = ['anything/**']
+    b.baseline = { denyRead: ['secrets/**'], denyEdit: [], denyCommands: [] }
+    b.budgets = { ...b.budgets, maxRunMinutes: 99 }
+    b.defaultModel = 'other/model'
+    b.requiredGuarantees = ['G3']
+    expect(configHash(b)).not.toBe(before)
+    restorePublishedConfig(b, published)
+    expect(configHash(b)).toBe(before)
+    expect(b.baseline).toBeUndefined()
+    expect(b.requiredGuarantees).toBeUndefined()
+  })
+
+  it('does not alias the snapshot, and keeps a skill revoked since publishing off the restored agents', () => {
+    const b = binding()
+    b.agents[0].skills = ['kept', 'gone']
+    const published = structuredClone(configSnapshot(b))
+    b.revokedSkills = [{ id: 'gone', reason: 'unsafe', at: 'now' }] as Binding['revokedSkills']
+    restorePublishedConfig(b, published)
+    expect(b.agents[0].skills).toEqual(['kept'])
+    expect(b.revokedSkills.map((entry) => entry.id)).toEqual(['gone'])
+    b.agents[0].skills.push('later')
+    expect(published.agents[0].skills).toEqual(['kept', 'gone'])
   })
 })

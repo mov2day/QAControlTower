@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="Test Suite" device="Pixel_8_API_34" tests="2" failures="1" errors="0" time="12.5">
+    <testcase id="login" name="login" classname="login" time="6.2" status="SUCCESS"/>
+    <testcase id="checkout" name="checkout" classname="checkout" time="6.3" status="ERROR">
+      <failure>Assertion is false: "Order confirmed" is visible</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

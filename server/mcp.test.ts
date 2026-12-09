@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Binding } from '../src/types.js'
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
-import {
-  compileConfig,
-  compilePluginPolicy,
-  effectiveBinding,
-  mcpToolKeys,
-  validateCompiledConfig,
-} from './compile.js'
+import { compilePluginPolicy, effectiveBinding, mcpToolKeys } from './policy.js'
+import { compileConfig, validateCompiledConfig } from './runtime/opencode-compile.js'
 import { mcpReaderId, mcpToolKey } from './mcp.js'
 
 const binding = (overrides: Partial<Binding> = {}): Binding => ({
@@ -79,6 +74,19 @@ describe('MCP readers', () => {
     })
     expect(permissionOf(config, 'planner').task).toEqual({ '*': 'deny', 'mcp-aria-android-qa': 'allow' })
     expect(permissionOf(config, 'implementer').task).toBe('deny')
+  })
+
+  it('rebuilds reader tools and delegation from current grants when agent records contain stale capabilities', () => {
+    const source = binding()
+    const writer = source.agents.find((agent) => agent.id === 'implementer')!
+    writer.mcpTools = ['old_write']
+    writer.pluginSkills = ['old:skill']
+    writer.authority.delegation = { enabled: true, allowedAgents: ['mcp-aria-android-qa'], maxDepth: 1 }
+    const policy = compilePluginPolicy(source, 'http://t')
+    expect(policy.agents.implementer.mcpTools).toEqual([])
+    expect(policy.agents.implementer.skills).not.toContain('old:skill')
+    expect(policy.agents.implementer.delegation.allowedAgents).toEqual([])
+    expect(policy.agents.research.delegation.allowedAgents).toContain('mcp-aria-android-qa')
   })
 
   it('tells a stage agent which readers it can use', () => {

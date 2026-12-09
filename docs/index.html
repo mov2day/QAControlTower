@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="QA Control Tower brings agent policy, review, and evidence into one clear workspace."
+    />
+    <meta name="theme-color" content="#f6f7f3" />
+    <title>QA Control Tower — Clarity for every agent run</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --ink: #182722;
+        --muted: #68766f;
+        --paper: #f6f7f3;
+        --line: #dce3dc;
+        --green: #17694f;
+        --lime: #c8ee76;
+        --sans: 'DM Sans', sans-serif;
+        --display: Manrope, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 15px/1.6 var(--sans);
+        -webkit-font-smoothing: antialiased;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      a:focus-visible {
+        outline: 3px solid #61a682;
+        outline-offset: 4px;
+      }
+      .wrap {
+        width: min(1240px, calc(100% - 64px));
+        margin: auto;
+      }
+      .topbar {
+        height: 82px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--line);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font: 800 15px var(--display);
+        letter-spacing: -0.05em;
+      }
+      .mark {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        background: var(--ink);
+        border-radius: 9px;
+        color: var(--lime);
+        font-size: 16px;
+      }
+      .nav {
+        display: flex;
+        align-items: center;
+        gap: 32px;
+        color: #52635a;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .nav a:hover {
+        color: var(--green);
+      }
+      .nav .nav-cta,
+      .button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 22px;
+        background: var(--ink);
+        color: white;
+        border-radius: 7px;
+        padding: 12px 17px;
+      }
+      .nav .nav-cta:hover,
+      .button:hover {
+        background: var(--green);
+        color: white;
+      }
+      .hero {
+        padding: 96px 0 0;
+        text-align: center;
+      }
+      .eyebrow {
+        display: inline-flex;
+        gap: 9px;
+        align-items: center;
+        border: 1px solid #d8e3d8;
+        background: #fff;
+        border-radius: 30px;
+        padding: 6px 11px;
+        color: #426455;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+      }
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #54a66d;
+        box-shadow: 0 0 0 3px #e5f2e5;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin-top: 0;
+      }
+      h1 {
+        max-width: 830px;
+        margin: 23px auto 20px;
+        font: 700 clamp(46px, 6.6vw, 82px)/1.05 var(--display);
+        letter-spacing: -0.065em;
+      }
+      h1 span {
+        color: var(--green);
+      }
+      .lede {
+        max-width: 600px;
+        margin: 0 auto;
+        color: var(--muted);
+        font-size: 17px;
+        line-height: 1.75;
+      }
+      .actions {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 25px;
+        margin: 29px 0 57px;
+        font-weight: 700;
+        font-size: 13px;
+      }
+      .text-link {
+        border-bottom: 1px solid #a4b2a8;
+        padding: 5px 0;
+      }
+      .preview {
+        max-width: 1050px;
+        margin: auto;
+        background: #fff;
+        border: 1px solid #dce4dd;
+        border-radius: 12px 12px 0 0;
+        box-shadow: 0 24px 70px #2b493514;
+        text-align: left;
+        overflow: hidden;
+      }
+      .preview-top {
+        height: 47px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 18px;
+        border-bottom: 1px solid #e8ede8;
+        font-size: 11px;
+        color: #8a9890;
+      }
+      .dots {
+        display: flex;
+        gap: 5px;
+      }
+      .dots i {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #cad5cc;
+      }
+      .preview-body {
+        display: grid;
+        grid-template-columns: 175px 1fr;
+        min-height: 355px;
+      }
+      .sidebar {
+        padding: 20px 13px;
+        background: #f8faf7;
+        border-right: 1px solid #e8ede8;
+        font-size: 11px;
+        color: #87958b;
+      }
+      .side-title {
+        padding: 0 9px 20px;
+        font-weight: 700;
+        color: #243d30;
+      }
+      .side-item {
+        padding: 9px;
+        border-radius: 5px;
+        margin-bottom: 3px;
+      }
+      .side-item.active {
+        color: #175d44;
+        background: #e5f1e6;
+        font-weight: 700;
+      }
+      .preview-main {
+        padding: 25px 29px;
+      }
+      .preview-heading {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+      }
+      .preview-heading small,
+      .section-label {
+        font-size: 10px;
+        letter-spacing: 0.11em;
+        text-transform: uppercase;
+        font-weight: 700;
+        color: #56836a;
+      }
+      .preview-heading h3 {
+        font: 700 21px var(--display);
+        letter-spacing: -0.05em;
+        margin: 4px 0 17px;
+      }
+      .sample {
+        font-size: 10px;
+        color: #7a8b80;
+        background: #f0f4f0;
+        border-radius: 4px;
+        padding: 5px 8px;
+      }
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border: 1px solid #e5ebe5;
+        border-radius: 7px;
+      }
+      .metric {
+        padding: 14px;
+        border-right: 1px solid #e5ebe5;
+        color: #829087;
+        font-size: 10px;
+      }
+      .metric:last-child {
+        border: 0;
+      }
+      .metric strong {
+        display: block;
+        color: var(--ink);
+        font: 700 23px var(--display);
+        margin-top: 5px;
+      }
+      .metric strong.warn {
+        color: #a77824;
+      }
+      .table-title {
+        font-weight: 700;
+        font-size: 12px;
+        margin: 23px 0 9px;
+      }
+      .run {
+        display: grid;
+        grid-template-columns: 1.6fr 1fr 1fr;
+        gap: 10px;
+        padding: 11px 0;
+        border-top: 1px solid #edf0ed;
+        font-size: 10px;
+        color: #7b8a80;
+      }
+      .run b {
+        color: #334b3c;
+        font-size: 11px;
+      }
+      .tag {
+        justify-self: start;
+        color: #a16d17;
+        background: #fff5db;
+        border-radius: 20px;
+        padding: 2px 7px;
+      }
+      .tag.green {
+        color: #24754e;
+        background: #e7f4e8;
+      }
+      .strip {
+        background: #e9f1e7;
+        border-top: 1px solid #dce7da;
+        border-bottom: 1px solid #dce7da;
+      }
+      .strip-inner {
+        display: flex;
+        justify-content: space-between;
+        gap: 20px;
+        padding: 23px 0;
+        color: #536a5a;
+        font-size: 12px;
+      }
+      .strip b {
+        color: #1e4430;
+      }
+      .section {
+        padding: 115px 0;
+      }
+      .section-head {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 70px;
+        align-items: end;
+        margin-bottom: 45px;
+      }
+      .section h2,
+      .closing h2 {
+        max-width: 600px;
+        font: 700 clamp(34px, 4vw, 54px)/1.12 var(--display);
+        letter-spacing: -0.055em;
+        margin: 14px 0 0;
+      }
+      .section-head p {
+        max-width: 430px;
+        color: var(--muted);
+        margin: 0 0 5px;
+      }
+      .features {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        border-top: 1px solid var(--line);
+        border-left: 1px solid var(--line);
+      }
+      .feature {
+        min-height: 245px;
+        padding: 27px;
+        border-right: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+      }
+      .feature .number {
+        display: flex;
+        justify-content: space-between;
+        color: #789483;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      .feature .icon {
+        display: grid;
+        place-items: center;
+        width: 38px;
+        height: 38px;
+        border: 1px solid #d6e5d8;
+        border-radius: 10px;
+        color: var(--green);
+        font-size: 19px;
+      }
+      .feature h3 {
+        font: 700 17px var(--display);
+        letter-spacing: -0.035em;
+        margin: 32px 0 9px;
+      }
+      .feature p {
+        color: var(--muted);
+        font-size: 13px;
+        margin: 0;
+        max-width: 310px;
+      }
+      .closing {
+        background: #19392c;
+        color: #f6faf3;
+        border-radius: 12px;
+        padding: 62px;
+        display: flex;
+        justify-content: space-between;
+        align-items: end;
+        gap: 30px;
+      }
+      .closing .section-label {
+        color: #a9cf9f;
+      }
+      .closing p {
+        color: #b7cbbd;
+        margin: 17px 0 0;
+        max-width: 480px;
+      }
+      .closing .button {
+        background: var(--lime);
+        color: #19392c;
+        white-space: nowrap;
+      }
+      .footer {
+        display: flex;
+        justify-content: space-between;
+        gap: 20px;
+        padding: 42px 0;
+        color: #7c8b81;
+        font-size: 12px;
+      }
+      .footer div {
+        display: flex;
+        gap: 24px;
+      }
+      @media (max-width: 750px) {
+        .wrap {
+          width: min(100% - 36px, 1240px);
+        }
+        .nav > a:not(.nav-cta) {
+          display: none;
+        }
+        .hero {
+          padding-top: 65px;
+        }
+        h1 {
+          font-size: clamp(43px, 10vw, 66px);
+        }
+        .lede {
+          font-size: 15px;
+        }
+        .actions {
+          margin-bottom: 40px;
+        }
+        .preview-body {
+          grid-template-columns: 1fr;
+        }
+        .sidebar {
+          display: none;
+        }
+        .preview-main {
+          padding: 20px;
+        }
+        .metrics {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .metric:nth-child(2) {
+          border-right: 0;
+        }
+        .metric:nth-child(-n + 2) {
+          border-bottom: 1px solid #e5ebe5;
+        }
+        .run {
+          grid-template-columns: 1.5fr 1fr;
+        }
+        .run span:nth-child(2) {
+          display: none;
+        }
+        .strip-inner {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+        }
+        .section {
+          padding: 75px 0;
+        }
+        .section-head {
+          grid-template-columns: 1fr;
+          gap: 20px;
+        }
+        .features {
+          grid-template-columns: 1fr 1fr;
+        }
+        .closing {
+          padding: 35px;
+          display: block;
+        }
+        .closing .button {
+          margin-top: 26px;
+        }
+        .footer {
+          flex-direction: column;
+        }
+      }
+      @media (max-width: 480px) {
+        .features {
+          grid-template-columns: 1fr;
+        }
+        .feature {
+          min-height: 190px;
+        }
+        .feature h3 {
+          margin-top: 20px;
+        }
+        .actions {
+          gap: 15px;
+          flex-wrap: wrap;
+        }
+        .strip-inner {
+          font-size: 11px;
+        }
+        .footer div {
+          flex-wrap: wrap;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="wrap topbar">
+      <a class="brand" href="#top"><span class="mark">⌁</span> QA Control Tower</a>
+      <nav class="nav" aria-label="Main navigation">
+        <a href="#capabilities">Capabilities</a><a href="run-inspector.md">Run Inspector</a
+        ><a href="mockup.html">UI concept</a><a class="nav-cta" href="../README.md">Project docs ↗</a>
+      </nav>
+    </header>
+    <main id="top">
+      <section class="wrap hero">
+        <div class="eyebrow"><span class="dot"></span> A clearer way to govern agent work</div>
+        <h1>Good work deserves <span>a clear trail.</span></h1>
+        <p class="lede">
+          Bring policy, human review, and evidence together. Know what your agents are doing, what needs
+          attention, and how every decision was made.
+        </p>
+        <div class="actions">
+          <a class="button" href="mockup.html">Explore the UI concept <span>↗</span></a
+          ><a class="text-link" href="demo.md">See the demo walkthrough →</a>
+        </div>
+        <div class="preview" aria-label="Illustrative overview of the Control Tower interface">
+          <div class="preview-top">
+            <span class="dots"><i></i><i></i><i></i></span><span>QA CONTROL TOWER / OVERVIEW</span
+            ><span>CONCEPT PREVIEW</span>
+          </div>
+          <div class="preview-body">
+            <aside class="sidebar">
+              <div class="side-title">⌁ &nbsp; CONTROL TOWER</div>
+              <div class="side-item active">◫ &nbsp; Overview</div>
+              <div class="side-item">↗ &nbsp; Runs</div>
+              <div class="side-item">◇ &nbsp; Review queue</div>
+              <div class="side-item">▤ &nbsp; Evidence</div>
+              <div class="side-item">⚙ &nbsp; Policies</div>
+            </aside>
+            <div class="preview-main">
+              <div class="preview-heading">
+                <div>
+                  <small>Workspace overview</small>
+                  <h3>Good morning, team.</h3>
+                </div>
+                <span class="sample">Sample data</span>
+              </div>
+              <div class="metrics">
+                <div class="metric">Runs in progress<strong>08</strong></div>
+                <div class="metric">Needs review<strong class="warn">03</strong></div>
+                <div class="metric">Passed this week<strong>24</strong></div>
+                <div class="metric">Repositories<strong>06</strong></div>
+              </div>
+              <div class="table-title">Recent activity</div>
+              <div class="run">
+                <b>Checkout accessibility update</b><span>storefront / implement</span
+                ><span class="tag">Needs review</span>
+              </div>
+              <div class="run">
+                <b>API contract validation</b><span>payments / verify</span
+                ><span class="tag green">Passed</span>
+              </div>
+              <div class="run">
+                <b>Update account settings</b><span>web-app / plan</span
+                ><span class="tag green">In progress</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <div class="strip">
+        <div class="wrap strip-inner">
+          <span><b>01</b> &nbsp; Explicit policy</span><span><b>02</b> &nbsp; Human checkpoints</span
+          ><span><b>03</b> &nbsp; Searchable history</span><span><b>04</b> &nbsp; Verifiable evidence</span>
+        </div>
+      </div>
+      <section class="wrap section" id="capabilities">
+        <div class="section-head">
+          <div>
+            <div class="section-label">Built for the whole journey</div>
+            <h2>From a request to a record you can trust.</h2>
+          </div>
+          <p>
+            One place to set the boundaries, follow the work, and understand the outcome. Designed to keep
+            people in control without losing the details.
+          </p>
+        </div>
+        <div class="features">
+          <article class="feature">
+            <div class="number"><span class="icon">◇</span><span>01 / GOVERN</span></div>
+            <h3>Make the rules clear</h3>
+            <p>Define agent permissions and inspect the policy that applies before publishing.</p>
+          </article>
+          <article class="feature">
+            <div class="number"><span class="icon">↗</span><span>02 / ORCHESTRATE</span></div>
+            <h3>Move work with intent</h3>
+            <p>Route requests through the stages they need, with human checkpoints along the way.</p>
+          </article>
+          <article class="feature">
+            <div class="number"><span class="icon">◎</span><span>03 / INSPECT</span></div>
+            <h3>See the full picture</h3>
+            <p>Follow tool calls, policy decisions, commands, and reviews in a correlated timeline.</p>
+          </article>
+          <article class="feature">
+            <div class="number"><span class="icon">▤</span><span>04 / EVIDENCE</span></div>
+            <h3>Keep results in context</h3>
+            <p>Bring test results, attempts, coverage, and artifacts together with the run.</p>
+          </article>
+          <article class="feature">
+            <div class="number"><span class="icon">✓</span><span>05 / VERIFY</span></div>
+            <h3>Take the trail with you</h3>
+            <p>Export a record with audit and artifact hashes that can be verified outside the Tower.</p>
+          </article>
+          <article class="feature">
+            <div class="number"><span class="icon">⌁</span><span>06 / OPERATE</span></div>
+            <h3>Understand the work</h3>
+            <p>Track policy changes, review effort, and reported usage across your repositories.</p>
+          </article>
+        </div>
+      </section>
+      <section class="wrap">
+        <div class="closing">
+          <div>
+            <div class="section-label">A more considered control plane</div>
+            <h2>Make every decision easier to follow.</h2>
+            <p>Explore the interactive concept, then dive into the project and its current capabilities.</p>
+          </div>
+          <a class="button" href="mockup.html">Open the UI concept ↗</a>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap footer">
+      <span>© QA Control Tower</span>
+      <div>
+        <a href="../README.md">Project overview</a><a href="run-inspector.md">Run Inspector</a
+        ><a href="status.md">Project status</a>
+      </div>
+    </footer>
+  </body>
+</html>

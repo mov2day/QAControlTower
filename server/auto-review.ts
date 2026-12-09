@@ -1,5 +1,6 @@
 import type {
   AutoReview,
+  Budgets,
   CheckResult,
   CommandRecord,
   DenialRecord,
@@ -16,6 +17,10 @@ export const REVIEW_RUBRIC: Record<Stage, string> = {
     "planner's job and are out of scope here: do not grade them.",
     'Every factual claim cites a repository file (path, ideally line) or a URL returned by the web-reader.',
     'Relevant modules, conventions and existing tests are identified; nothing important is obviously missing.',
+    'Existing coverage of the behaviour in scope is stated, including what has no test. Blocking only when a',
+    'planner relying on the report would duplicate existing tests or miss an obvious gap.',
+    'Test infrastructure the plan depends on is reported: framework, data setup and the run command.',
+    'Risk signals (money, authentication, personal data, data loss, integrations) are reported where the code shows them.',
     'Unknowns and open questions are stated explicitly rather than guessed.',
     'No speculation is presented as fact.',
   ].join('\n'),
@@ -25,20 +30,46 @@ export const REVIEW_RUBRIC: Record<Stage, string> = {
     'Verification names a concrete command the Executer is allowed to run.',
     'Risks and decisions needing a human are called out.',
     'The plan follows from the research and does not exceed the task.',
+    'For a test plan, these are blocking when missing:',
+    '- Risk drives depth: the highest-risk behaviour has the most scenarios, and exclusions are stated with the residual risk.',
+    '- Every scenario has an oracle: an observable result that would not hold if the product were broken.',
+    '- The top risks have negative, boundary and error-handling scenarios, not only the happy path.',
+    '- Every acceptance criterion maps to a scenario or is stated as a gap.',
+    '- Test data is created and cleaned up by the tests, not assumed to exist.',
+    'Minor: a missing technique label, table formatting, non-functional checks for a low-risk change.',
   ].join('\n'),
   implement: [
     'The diff implements the approved plan and only the plan.',
     'Changes follow existing conventions; no dead code, debug leftovers or unrelated edits.',
     'Tests were not weakened to make them pass.',
     'Denied actions were reported, not worked around.',
+    'For test code, these are blocking:',
+    '- A planned scenario has no test and the report does not say why.',
+    '- A test cannot fail: no assertion, an assertion that is always true, or one that does not check the oracle.',
+    '- An assertion was deleted, loosened or skipped, or retries were added to hide a failure.',
+    '- Fixed sleeps, dependence on another test or on its order, or reliance on data the test did not create.',
+    '- A secret, token or real personal data is written into the code.',
+    'For Playwright tests, these are also blocking:',
+    '- A locator is a layout selector, `.nth()` on a list or text that changes per run without a stated reason.',
+    '- Each test signs in through the UI, hard-codes a host, or relies on records it did not create.',
+    '- A test only asserts that a control is visible after a click, not the state the click should cause.',
+    '- Reusable widgets or roles are driven by copy-pasted steps instead of a fixture or component object.',
+    'Minor: a missing @smoke or feature tag, missing trace or screenshot configuration, a missing accessibility check.',
+    'Minor: naming, small duplication, a helper that could be reused.',
   ].join('\n'),
   execute: [
     'Each command, its exit code and relevant output are reported accurately.',
     'The report does not claim success that the exit codes contradict.',
+    'Counts match the output. A test that passed only on retry is reported as flaky, and a run of zero tests is not reported as a pass.',
+    'Every failure has a class (product, test, environment or unclassified) backed by evidence quoted from the output.',
   ].join('\n'),
   verify: [
     'Every success criterion from the plan is assessed as met or not met with file/line evidence.',
+    'A criterion is called met only where a test asserts it and the results show that test passed.',
+    'Test quality is judged: tests that could pass on a broken product and weakened assertions are named.',
+    'Each product failure has a defect report with steps, expected and actual results, severity and evidence.',
     'Unplanned changes and policy denials are listed.',
+    'Residual risk is stated.',
     'The final PASS/FAIL line is consistent with the evidence.',
   ].join('\n'),
 }
@@ -177,6 +208,8 @@ export interface ReviewInput {
   flags: ReviewFlag[]
   checks: CheckResult[]
   round: number
+  /** Findings from the previous review of this stage, so a re-review checks those and nothing new. */
+  previousFindings?: ReviewFinding[]
 }
 
 const clip = (text: string, max: number) =>
@@ -207,6 +240,22 @@ export function buildReviewPrompt(input: ReviewInput): string {
       `# Review flags\n\n${input.flags.map((f) => `- ${f.kind}: ${f.file} ${f.detail}`).join('\n')}`,
     )
   }
+  const previous = (input.previousFindings ?? []).filter((finding) => finding.severity !== 'minor')
+  if (input.round > 1 && previous.length > 0) {
+    sections.push(
+      [
+        '# Previous findings to re-check',
+        'This is a re-review of a patched stage. Check ONLY whether these findings are now resolved.',
+        'Raise a new blocker only for a regression the patch introduced or a factual error that breaks the next stage.',
+        'Anything else you notice is minor and does not block.',
+        previous
+          .map(
+            (finding) => `- [${finding.severity}] ${finding.claim}: ${finding.problem} (${finding.evidence})`,
+          )
+          .join('\n'),
+      ].join('\n\n'),
+    )
+  }
   sections.push(
     `# Automated checks\n\n${input.checks.map((c) => `- [${c.passed ? 'pass' : 'FAIL'}${c.blocking ? ', blocking' : ''}] ${c.id}: ${c.detail}`).join('\n') || '(none for this stage)'}`,
   )
@@ -229,6 +278,8 @@ export interface ParsedVerdict {
   verdict: Verdict
   findings: ReviewFinding[]
   feedback: string
+  /** Set by `decideVerdict` when it demoted findings that were not about the previous round. */
+  downgraded?: number
 }
 
 const SEVERITIES = new Set(['blocker', 'major', 'minor'])
@@ -266,7 +317,12 @@ export function parseVerdict(text: string): ParsedVerdict | null {
  * A failed blocking check overrides a model "pass": the model never outranks hard evidence.
  * Otherwise severity decides: minor-only findings pass, and a "pass" listing a blocker does not.
  */
-export function decideVerdict(parsed: ParsedVerdict, checks: CheckResult[]): ParsedVerdict {
+export function decideVerdict(
+  parsed: ParsedVerdict,
+  checks: CheckResult[],
+  previous: ReviewFinding[] = [],
+): ParsedVerdict {
+  parsed = guardScopeCreep(parsed, previous)
   const failed = checks.filter((check) => check.blocking && !check.passed)
   if (failed.length === 0) {
     const serious = parsed.findings.some((finding) => finding.severity !== 'minor')
@@ -292,19 +348,85 @@ export function decideVerdict(parsed: ParsedVerdict, checks: CheckResult[]): Par
   }
 }
 
+const STOP_WORDS = new Set(['the', 'a', 'an', 'is', 'are', 'of', 'to', 'in', 'and', 'or', 'not', 'no', 'for'])
+
+const tokensOf = (finding: ReviewFinding): Set<string> =>
+  new Set(
+    `${finding.claim} ${finding.problem}`
+      .toLowerCase()
+      .split(/[^a-z0-9_./-]+/)
+      .filter((word) => word.length > 2 && !STOP_WORDS.has(word)),
+  )
+
+const fileOf = (evidence: string) => /[\w./-]+\.[A-Za-z0-9]{1,8}/.exec(evidence)?.[0]?.toLowerCase() ?? ''
+
+/** Whether two findings are about the same thing: same cited file and some shared words, or mostly shared words. */
+export function sameFinding(a: ReviewFinding, b: ReviewFinding): boolean {
+  const left = tokensOf(a)
+  const right = tokensOf(b)
+  const shared = [...left].filter((word) => right.has(word)).length
+  const smaller = Math.min(left.size, right.size)
+  if (smaller === 0) return a.evidence !== '' && a.evidence === b.evidence
+  const overlap = shared / smaller
+  const file = fileOf(a.evidence)
+  return overlap >= 0.6 || (file !== '' && file === fileOf(b.evidence) && overlap >= 0.3)
+}
+
+const blocking = (findings: ReviewFinding[]) => findings.filter((finding) => finding.severity !== 'minor')
+
+/**
+ * In a re-review, a new major finding that is not about the previous findings is the reviewer finding
+ * fresh work, not checking the patch: it is kept as a minor note. Blockers always stand.
+ */
+export function guardScopeCreep(parsed: ParsedVerdict, previous: ReviewFinding[]): ParsedVerdict {
+  const earlier = blocking(previous)
+  if (earlier.length === 0) return parsed
+  let downgraded = 0
+  const findings = parsed.findings.map((finding) => {
+    if (finding.severity !== 'major' || earlier.some((old) => sameFinding(finding, old))) return finding
+    downgraded++
+    return { ...finding, severity: 'minor' as const }
+  })
+  return downgraded === 0 ? parsed : { ...parsed, findings, downgraded }
+}
+
+/** The blocking findings are the previous round's, and there are no fewer of them: another round cannot help. */
+export function makingNoProgress(current: ReviewFinding[], previous: ReviewFinding[]): boolean {
+  const now = blocking(current)
+  const before = blocking(previous)
+  if (now.length === 0 || before.length === 0) return false
+  return (
+    now.length >= before.length && now.every((finding) => before.some((old) => sameFinding(finding, old)))
+  )
+}
+
+/** Rework rounds allowed for a stage: its own limit, else the binding's, else two. */
+export function roundsFor(budgets: Budgets, stage: Stage): number {
+  return budgets.reviewRoundsByStage?.[stage] ?? budgets.maxReviewRounds ?? 2
+}
+
+/** Whether a stage that is out of rounds stops for a person. Unset keeps the earlier rule. */
+export function asksWhenExhausted(budgets: Budgets, humanGate: boolean): boolean {
+  if (budgets.onRoundsExhausted === 'ask') return true
+  if (budgets.onRoundsExhausted === 'accept') return false
+  return humanGate
+}
+
 export type ReviewAction = 'pass' | 'rework' | 'escalate' | 'continue'
 
 /**
- * `reworksSoFar` counts every non-pass verdict, including the one just recorded. A human is
- * asked only where the stage has a human gate; otherwise it closes with its findings open.
+ * `reworksSoFar` counts every non-pass verdict, including the one just recorded. `asksPerson` says
+ * whether a stage out of rounds (or going nowhere) stops for a human; otherwise it closes with its
+ * findings open. `noProgress` ends the loop early.
  */
 export function nextReviewAction(
   verdict: Verdict,
   reworksSoFar: number,
   maxRounds: number,
   humanGate = true,
+  noProgress = false,
 ): ReviewAction {
   if (verdict === 'pass') return 'pass'
-  if (reworksSoFar <= maxRounds) return 'rework'
+  if (reworksSoFar <= maxRounds && !noProgress) return 'rework'
   return humanGate ? 'escalate' : 'continue'
 }

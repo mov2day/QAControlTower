@@ -1,5 +1,5 @@
 import type { Binding } from '../src/types.js'
-import { COMPILER_VERSION } from './compile.js'
+import { COMPILER_VERSION } from './policy.js'
 
 export interface StaleBinding {
   bindingId: string

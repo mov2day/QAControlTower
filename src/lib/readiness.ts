@@ -1,7 +1,61 @@
 import type { Binding, PolicyFileStatus } from '../types'
+import { RUNTIME_NAMES } from './runtimes'
 
 export type LampState = 'ok' | 'attention' | 'blocked' | 'idle'
-export type PageTab = 'overview' | 'agents' | 'gates' | 'skills' | 'checks'
+/** Where policy is edited: one section per concern, in the order a person sets them up. */
+export type PolicySection = 'summary' | 'access' | 'agents' | 'pipeline' | 'skills' | 'runtime' | 'checks'
+export type ActivityView = 'runs' | 'triggers' | 'tests'
+
+export const POLICY_SECTIONS: { id: PolicySection; label: string; about: string }[] = [
+  { id: 'summary', label: 'Summary', about: 'What is enforced, and what needs you' },
+  { id: 'access', label: 'Access for every agent', about: 'What nothing here may read, change or run' },
+  { id: 'agents', label: 'Agents', about: 'Model, skills, rules and instruction of each agent' },
+  { id: 'pipeline', label: 'Pipeline and review', about: 'Stages, gates, budgets and review triggers' },
+  { id: 'skills', label: 'Skills and tools', about: 'Mounted skills, revocations and MCP servers' },
+  { id: 'runtime', label: 'Runtime', about: 'Guarantees, offline behaviour and repository memory' },
+  { id: 'checks', label: 'Checks', about: 'What the runtime resolved, and a dry run' },
+]
+
+export const ACTIVITY_VIEWS: { id: ActivityView; label: string }[] = [
+  { id: 'runs', label: 'Runs' },
+  { id: 'triggers', label: 'Triggers' },
+  { id: 'tests', label: 'Test history' },
+]
+
+export const isPolicySection = (value: string | undefined): value is PolicySection =>
+  POLICY_SECTIONS.some((entry) => entry.id === value)
+
+export const isActivityView = (value: string | undefined): value is ActivityView =>
+  ACTIVITY_VIEWS.some((entry) => entry.id === value)
+
+/** Paths of a repository's pages, so links are spelled in one place. */
+export const repoPath = {
+  activity: (bindingId: string, view: ActivityView = 'runs') =>
+    view === 'runs' ? `/bindings/${bindingId}` : `/bindings/${bindingId}/activity/${view}`,
+  policy: (bindingId: string, section: PolicySection = 'summary') =>
+    section === 'summary' ? `/bindings/${bindingId}/policy` : `/bindings/${bindingId}/policy/${section}`,
+  setup: (bindingId: string) => `/bindings/${bindingId}/setup`,
+}
+
+/** Links from before the page was split used `?tab=`; they still land in the right place. */
+export function legacyTabPath(bindingId: string, tab: string | null): string | null {
+  switch (tab) {
+    case 'overview':
+      return repoPath.activity(bindingId)
+    case 'triggers':
+    case 'tests':
+      return repoPath.activity(bindingId, tab)
+    case 'gates':
+      return repoPath.policy(bindingId, 'pipeline')
+    case 'agents':
+    case 'skills':
+    case 'runtime':
+    case 'checks':
+      return repoPath.policy(bindingId, tab)
+    default:
+      return null
+  }
+}
 
 export interface Lamp {
   id: 'enforcement' | 'verification' | 'signature' | 'organisation' | 'skills' | 'instructions' | 'config'
@@ -11,8 +65,8 @@ export interface Lamp {
 
 export interface NextStep {
   text: string
-  /** The tab where the person can act on it, when it is not the overview. */
-  tab: PageTab | null
+  /** The policy section where the person can act on it, when there is one. */
+  section: PolicySection | null
 }
 
 export interface ReadinessInput {
@@ -35,6 +89,38 @@ export function untilExpiry(expiresAt: string, now = Date.now()): string {
   return hours < 48 ? `in ${hours} h` : `in ${Math.round(hours / 24)} days`
 }
 
+/** True when a published repository has saved edits that are not enforced yet. */
+export const hasUnpublishedChanges = (binding: Binding): boolean =>
+  binding.status === 'published' &&
+  Boolean(binding.lastDeployment?.configHash) &&
+  Boolean(binding.currentConfigHash) &&
+  binding.lastDeployment?.configHash !== binding.currentConfigHash
+
+export interface RepoStatus {
+  tone: 'ok' | 'attention' | 'blocked' | 'idle'
+  label: string
+}
+
+/**
+ * The one status vocabulary for a repository, used by its header, the repositories page and the sidebar.
+ * `attention` is whatever the caller knows beyond the binding itself (a failed check, an expired signature).
+ */
+export function repoStatus(
+  binding: Binding,
+  options: { emergency?: boolean; attention?: boolean } = {},
+): RepoStatus {
+  if (options.emergency) return { tone: 'blocked', label: 'Emergency deny' }
+  if (binding.status === 'revoked') return { tone: 'blocked', label: 'Revoked' }
+  if (binding.status !== 'published') return { tone: 'idle', label: 'Not enforced' }
+  if (binding.lastDeployment && !binding.lastDeployment.verification.ok)
+    return { tone: 'attention', label: `v${binding.policyVersion}, check failed` }
+  if (options.attention)
+    return { tone: 'attention', label: `Enforced v${binding.policyVersion}, needs attention` }
+  if (hasUnpublishedChanges(binding))
+    return { tone: 'attention', label: `Enforced v${binding.policyVersion}, changes pending` }
+  return { tone: 'ok', label: `Enforced v${binding.policyVersion}` }
+}
+
 const pendingInstructions = (binding: Binding) => {
   const latest = new Map<string, NonNullable<Binding['instructionVersions']>[number]>()
   for (const version of binding.instructionVersions ?? []) latest.set(version.agentId, version)
@@ -55,11 +141,7 @@ export function computeReadiness(input: ReadinessInput): { lamps: Lamp[]; next: 
   const revoked = binding.status === 'revoked'
   const published = binding.status === 'published'
   // Edits are saved at once but enforced only when published; say so rather than let them assume.
-  const unpublished =
-    published &&
-    Boolean(deployment?.configHash) &&
-    Boolean(binding.currentConfigHash) &&
-    deployment?.configHash !== binding.currentConfigHash
+  const unpublished = hasUnpublishedChanges(binding)
 
   const lamps: Lamp[] = []
   lamps.push(
@@ -73,10 +155,14 @@ export function computeReadiness(input: ReadinessInput): { lamps: Lamp[]; next: 
   )
 
   if (deployment) {
+    const runtime = RUNTIME_NAMES[deployment.verification.launch?.runtime ?? binding.runtime ?? 'opencode']
+    // A static check is of the files the Tower wrote; only a readback is the runtime's own answer.
+    const checked =
+      deployment.verification.mode === 'static' ? 'Files checked (no readback)' : `Checked against ${runtime}`
     lamps.push(
       deployment.verification.ok
-        ? { id: 'verification', state: 'ok', label: 'Checked against OpenCode' }
-        : { id: 'verification', state: 'blocked', label: 'OpenCode check failed' },
+        ? { id: 'verification', state: 'ok', label: checked }
+        : { id: 'verification', state: 'blocked', label: `${runtime} check failed` },
     )
   }
 
@@ -128,52 +214,82 @@ export function computeReadiness(input: ReadinessInput): { lamps: Lamp[]; next: 
 
   const next = ((): NextStep => {
     if (emergency)
-      return { text: 'An emergency deny is in force. Nothing runs until an admin lifts it.', tab: null }
+      return { text: 'An emergency deny is in force. Nothing runs until an admin lifts it.', section: null }
     if (revoked)
       return {
         text: 'This repository is revoked. Request reinstatement below; a different admin approves it.',
-        tab: null,
+        section: null,
       }
     if (!published || !deployment) {
-      return { text: 'Not enforced yet. Review the agents and gates, then publish.', tab: null }
+      return { text: 'Not enforced yet. Review the agents and gates, then publish.', section: null }
     }
     if (!deployment.verification.ok) {
       return {
-        text: 'OpenCode did not resolve the policy as intended. Read the problems under Checks, fix them and publish again.',
-        tab: 'checks',
+        text: 'The runtime did not resolve the policy as intended. Read the problems under Checks, fix them and publish again.',
+        section: 'checks',
       }
     }
     if (policy && ['expired', 'tampered', 'unsigned'].includes(policy.state)) {
       return {
         text: 'The policy in the repository cannot be trusted, so every tool is refused there. Publish again to replace it.',
-        tab: null,
+        section: null,
       }
     }
     if (pending.length > 0 && binding.governance?.requireInstructionApproval) {
       return {
         text: 'An instruction change needs a second person to approve it before it can be published.',
-        tab: 'agents',
+        section: 'agents',
       }
     }
     if (compilerStale)
-      return { text: 'Published by an older Tower. Publish again to apply current protections.', tab: null }
+      return {
+        text: 'Published by an older Tower. Publish again to apply current protections.',
+        section: null,
+      }
     if (orgStale)
       return {
         text: 'The organisation policy changed. Publish again to apply it; runs are blocked until then.',
-        tab: null,
+        section: null,
       }
     if (skillDrift.length > 0) {
       return {
         text: 'A skill changed since you published. Review it, then publish again; runs are blocked until then.',
-        tab: 'skills',
+        section: 'skills',
       }
     }
     if (unpublished)
-      return { text: 'You have changes that are not enforced yet. Publish to apply them.', tab: null }
-    return { text: 'Ready. Describe a task to start a run.', tab: null }
+      return { text: 'You have changes that are not enforced yet. Publish to apply them.', section: null }
+    return { text: 'Ready. Describe a task to start a run.', section: null }
   })()
 
   return { lamps, next }
+}
+
+export interface PublishNeeds {
+  /** Never published: nothing governs agents here yet. */
+  first: boolean
+  /** Saved edits that are not enforced. */
+  unpublished: boolean
+  /** Other reasons the published policy no longer stands, each a full sentence. */
+  reasons: string[]
+}
+
+/** Why this repository needs publishing now, or null when what is enforced is what is saved and still good. */
+export function publishNeeds(input: ReadinessInput): PublishNeeds | null {
+  const { binding, policy, skillDrift, orgStale, compilerStale, emergency } = input
+  if (emergency || binding.status === 'revoked') return null
+  const deployment = binding.lastDeployment ?? null
+  if (binding.status !== 'published' || !deployment) return { first: true, unpublished: false, reasons: [] }
+  const reasons: string[] = []
+  if (!deployment.verification.ok) reasons.push('The last publish did not pass its check.')
+  if (policy && ['expired', 'tampered', 'unsigned'].includes(policy.state)) {
+    reasons.push('The policy file in the repository cannot be trusted.')
+  }
+  if (compilerStale) reasons.push('It was published by an older Tower.')
+  if (orgStale) reasons.push('The organisation policy changed since.')
+  if (skillDrift.length > 0) reasons.push(`A skill changed since: ${skillDrift.join(', ')}.`)
+  const unpublished = hasUnpublishedChanges(binding)
+  return unpublished || reasons.length > 0 ? { first: false, unpublished, reasons } : null
 }
 
 /** True when the readiness says a run may start. */

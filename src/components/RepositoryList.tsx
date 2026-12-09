@@ -1,21 +1,24 @@
 import { useMemo, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router'
-import { api } from '../api'
 import type { Tower } from '../hooks/useTower'
-import type { Repository } from '../types'
+import { hasUnpublishedChanges, repoPath } from '../lib/readiness'
+import type { Repository, RuntimeId } from '../types'
+import { GovernDialog } from './runtime/GovernDialog'
 
 const ORDER: Record<string, number> = { published: 0, draft: 1, revoked: 2 }
 
 export function RepositoryList({ tower }: { tower: Tower }) {
   const navigate = useNavigate()
-  const { state, repositories, repositoriesLoaded, guard } = tower
+  const { state, repositories, repositoriesLoaded, opening } = tower
   const [query, setQuery] = useState('')
+  // Nothing is created until the person has chosen a runtime and confirmed.
+  const [choosing, setChoosing] = useState<Repository | null>(null)
 
-  const open = (repository: Repository) =>
-    guard('open', async () => {
-      const created = await api.createBinding(repository)
-      navigate(`/bindings/${created.id}`)
-    })
+  const open = async (repository: Repository, runtime: RuntimeId) => {
+    setChoosing(null)
+    const created = await tower.openRepository(repository, runtime)
+    if (created) navigate(repoPath.setup(created.id))
+  }
 
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -46,26 +49,46 @@ export function RepositoryList({ tower }: { tower: Tower }) {
         >
           <span className={`dot ${bound.status}`} aria-hidden="true" />
           <span className="name">{repository.name}</span>
-          <span className={`badge ${bound.status}`}>
-            {bound.status === 'published' ? `v${bound.policyVersion}` : bound.status}
-          </span>
+          {hasUnpublishedChanges(bound) ? (
+            <span className="badge warn" title="Saved changes are not enforced yet">
+              v{bound.policyVersion}
+              <span className="sr-only">, </span> edited
+            </span>
+          ) : (
+            <span className={`badge ${bound.status}`}>
+              {bound.status === 'published' ? `v${bound.policyVersion}` : bound.status}
+            </span>
+          )}
         </NavLink>
       ) : (
         <button
           type="button"
-          onClick={() => open(repository)}
-          title="Create a governed binding for this repository"
+          onClick={() => setChoosing(repository)}
+          disabled={Boolean(opening)}
+          aria-busy={opening?.path === repository.path}
+          className={opening?.path === repository.path ? 'opening' : ''}
+          title="Choose how to govern this repository"
         >
           <span className="dot none" aria-hidden="true" />
           <span className="name">{repository.name}</span>
+          {opening?.path === repository.path && <span className="pending-label">Setting up…</span>}
         </button>
       )}
     </li>
   )
 
   return (
-    <aside className="repositories">
-      <h2>Repositories</h2>
+    <section className="repositories" aria-labelledby="repositories-heading">
+      {choosing && (
+        <GovernDialog
+          repository={choosing}
+          onClose={() => setChoosing(null)}
+          onConfirm={(runtime) => void open(choosing, runtime)}
+        />
+      )}
+      <h2 id="repositories-heading" className="sr-only">
+        Repositories
+      </h2>
       <input
         type="search"
         aria-label="Find a repository"
@@ -93,6 +116,6 @@ export function RepositoryList({ tower }: { tower: Tower }) {
             : `Nothing matches "${query}".`}
         </p>
       )}
-    </aside>
+    </section>
   )
 }

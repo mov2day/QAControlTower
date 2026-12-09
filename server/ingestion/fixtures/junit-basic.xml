@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="shop" tests="5" failures="1" errors="1" skipped="1">
+  <testsuite name="CartTest" tests="5" timestamp="2026-01-01T10:00:00Z">
+    <testcase classname="shop.CartTest" name="adds items" time="0.012"/>
+    <testcase classname="shop.CartTest" name="applies discount" time="0.5">
+      <failure message="expected:&lt;95&gt; but was:&lt;90&gt;" type="org.opentest4j.AssertionFailedError">AssertionFailedError: expected:&lt;95&gt; but was:&lt;90&gt;
+	at shop.CartTest.applies(CartTest.java:42)</failure>
+      <system-out>step one
+[[ATTACHMENT|screenshots/discount.png]]
+token=abcdef123456 should be hidden</system-out>
+    </testcase>
+    <testcase classname="shop.CartTest" name="loads catalogue" time="1.2">
+      <error message="Connection refused" type="java.net.ConnectException">java.net.ConnectException: ECONNREFUSED 127.0.0.1:8080</error>
+    </testcase>
+    <testcase classname="shop.CartTest" name="not ready" time="0">
+      <skipped message="waiting for design"/>
+    </testcase>
+    <testcase classname="shop.CartTest" name="mystery" time="0.1">
+      <error message="boom"/>
+    </testcase>
+  </testsuite>
+</testsuites>

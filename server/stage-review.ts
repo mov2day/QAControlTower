@@ -1,23 +1,35 @@
-import type { AutoReview, Binding, EscalationReason, Run, Stage, TowerState } from '../src/types.js'
+import type { AutoReview, Binding, EscalationReason, Run, Stage, TowerState, Usage } from '../src/types.js'
 import type { AuditInput } from './audit.js'
 import {
+  asksWhenExhausted,
   buildReviewPrompt,
   citedPaths,
   decideVerdict,
+  makingNoProgress,
   nextReviewAction,
   parseVerdict,
+  roundsFor,
   stageChecks,
 } from './auto-review.js'
 import { REVIEWER_ID } from './catalog.js'
-import { textOf, type InstancePool } from './opencode-server.js'
-import { freshStage, missingInRepo, planTextOf, STAGE_TITLES, type SessionOwner } from './run-logic.js'
+import type { Runtimes } from './runtime/registry.js'
+import {
+  archiveAttempt,
+  freshStage,
+  missingInRepo,
+  planTextOf,
+  STAGE_TITLES,
+  type SessionRegistry,
+} from './run-logic.js'
 import type { StateStore } from './store.js'
 
 /** What the reviewer needs from the orchestrator that owns the run. */
 export interface ReviewHost {
   store: StateStore<TowerState>
-  pool: InstancePool
-  sessions: Map<string, SessionOwner>
+  /** Runs a mutation, recording the trace events it produces once it is stored. */
+  transact<R>(durable: boolean, mutator: (state: TowerState) => R): Promise<R>
+  runtimes: Runtimes
+  sessions: SessionRegistry
   cancelled: Set<string>
   currentRun(runId: string): Run | null
   escalate(
@@ -27,11 +39,70 @@ export interface ReviewHost {
     reason: EscalationReason,
     detail: string,
   ): Promise<void>
-  audit(state: TowerState, input: AuditInput): void
+  audit(
+    state: TowerState,
+    input: AuditInput,
+    trace?: {
+      category: 'review'
+      status: 'info' | 'allowed' | 'denied'
+      attemptId?: string | null
+      sessionId?: string | null
+      agentId?: string | null
+      payload?: Record<string, unknown>
+    },
+  ): void
 }
 
 export class StageReviewer {
   constructor(private readonly host: ReviewHost) {}
+
+  /** Records that a stage went forward without a model review, and why, so the skip is never silent. */
+  private async skip(
+    runId: string,
+    stage: Stage,
+    binding: Binding,
+    attemptId: string | null,
+    checks: AutoReview['checks'],
+  ) {
+    const record: AutoReview = {
+      round: 1,
+      at: new Date().toISOString(),
+      model: null,
+      verdict: 'pass',
+      findings: [],
+      feedback: 'No model review: this stage is set to skip review when every automated check passes.',
+      checks,
+      sessionId: null,
+      skipped: true,
+    }
+    await this.host.transact(false, (state) => {
+      const target = state.runs.find((entry) => entry.id === runId)
+      if (!target) return
+      target.stages = target.stages.map((entry) =>
+        entry.stage === stage ? { ...entry, autoReviews: [...(entry.autoReviews ?? []), record] } : entry,
+      )
+      this.host.audit(
+        state,
+        {
+          kind: 'approval',
+          title: `${STAGE_TITLES[stage]} auto-review #1: skipped`,
+          detail: `Not reviewed by a model: ${checks.length} automated check(s) passed, nothing was denied or flagged, and this stage is set to skip review when clean.`,
+          bindingId: binding.id,
+          runId,
+          stage,
+          policyVersion: binding.policyVersion,
+          ruleId: 'REVIEW-SKIPPED',
+        },
+        {
+          category: 'review',
+          status: 'allowed',
+          attemptId,
+          agentId: REVIEWER_ID,
+          payload: { round: 1, verdict: 'pass', skipped: true, checks: checks.length },
+        },
+      )
+    })
+  }
 
   /**
    * Independent review of one stage on the Reviewer's own model. Automated checks run first
@@ -64,6 +135,17 @@ export class StageReviewer {
       fetchedUrls: stageRun.fetchedUrls ?? [],
     })
     const round = (stageRun.autoReviews ?? []).length + 1
+    const clean =
+      round === 1 &&
+      checks.length > 0 &&
+      checks.every((check) => check.passed) &&
+      stageRun.denials.length === 0 &&
+      stageRun.flags.length === 0
+    if (clean && (binding.budgets.skipReviewWhenClean ?? []).includes(stage as 'research' | 'plan')) {
+      await this.skip(runId, stage, binding, stageRun.attemptId ?? null, checks)
+      return 'pass'
+    }
+    const previousFindings = stageRun.autoReviews?.at(-1)?.findings ?? []
     const prompt = buildReviewPrompt({
       task: run.task,
       stage,
@@ -75,34 +157,51 @@ export class StageReviewer {
       flags: stageRun.flags,
       checks,
       round,
+      previousFindings,
     })
 
     let parsed: ReturnType<typeof parseVerdict> = null
     let sessionId: string | null = null
+    let usage: Usage | undefined
+    const observedModels = new Set<string>()
     try {
-      const instance = await this.host.pool.get(binding.repositoryPath)
-      const session = await instance.createSession(`Review ${STAGE_TITLES[stage]} #${round} — ${run.id}`)
+      const driver = this.host.runtimes.forBinding(binding).driver
+      const repositoryPath = binding.repositoryPath
+      const session = await driver.createSession(
+        repositoryPath,
+        `Review ${STAGE_TITLES[stage]} #${round} — ${run.id}`,
+      )
       sessionId = session.id
-      this.host.sessions.set(session.id, { runId, agentId: REVIEWER_ID, stage })
+      this.host.sessions.set(session.id, {
+        runId,
+        agentId: REVIEWER_ID,
+        stage,
+        bindingId: binding.id,
+        attemptId: stageRun.attemptId ?? null,
+      })
       const timer = setTimeout(
-        () => void instance.abort(session.id),
+        () => void driver.abort(repositoryPath, session.id),
         Math.max(1, binding.budgets.maxRunMinutes) * 60_000,
       )
       try {
-        parsed = parseVerdict(textOf(await instance.prompt(session.id, REVIEWER_ID, prompt, reviewer.model)))
+        const reply = await driver.prompt(repositoryPath, session.id, {
+          agent: REVIEWER_ID,
+          text: prompt,
+          model: reviewer.model,
+        })
+        if (reply.observedModel) observedModels.add(reply.observedModel)
+        parsed = parseVerdict(reply.text)
         // One reminder only: a reviewer that cannot follow the format is a human's problem.
         if (!parsed) {
-          parsed = parseVerdict(
-            textOf(
-              await instance.prompt(
-                session.id,
-                REVIEWER_ID,
-                'Your reply was not a valid verdict. Reply with ONLY the JSON object described above.',
-                reviewer.model,
-              ),
-            ),
-          )
+          const reminder = await driver.prompt(repositoryPath, session.id, {
+            agent: REVIEWER_ID,
+            text: 'Your reply was not a valid verdict. Reply with ONLY the JSON object described above.',
+            model: reviewer.model,
+          })
+          if (reminder.observedModel) observedModels.add(reminder.observedModel)
+          parsed = parseVerdict(reminder.text)
         }
+        usage = await driver.usage(repositoryPath, session.id)
       } finally {
         clearTimeout(timer)
       }
@@ -123,27 +222,34 @@ export class StageReviewer {
       return 'escalated'
     }
 
-    const decided = decideVerdict(parsed, checks)
+    const decided = decideVerdict(parsed, checks, previousFindings)
+    const noProgress = decided.verdict !== 'pass' && makingNoProgress(decided.findings, previousFindings)
     const record: AutoReview = {
       round,
       at: new Date().toISOString(),
       model: reviewer.model,
+      ...(observedModels.size > 0 ? { observedModels: [...observedModels] } : {}),
       verdict: decided.verdict,
       findings: decided.findings,
       feedback: decided.feedback,
       checks,
       sessionId,
+      ...(usage ? { usage } : {}),
+      ...(decided.downgraded ? { downgraded: decided.downgraded } : {}),
+      ...(noProgress ? { noProgress: true } : {}),
     }
-    const maxRounds = binding.budgets.maxReviewRounds ?? 2
+    const maxRounds = roundsFor(binding.budgets, stage)
     const reworks = [...(stageRun.autoReviews ?? []), record].filter(
       (entry) => entry.verdict !== 'pass',
     ).length
     const humanGate = binding.pipeline.find((gate) => gate.stage === stage)?.review === 'blocking'
-    const action = nextReviewAction(decided.verdict, reworks, maxRounds, humanGate)
+    const asksPerson = asksWhenExhausted(binding.budgets, humanGate)
+    const action = nextReviewAction(decided.verdict, reworks, maxRounds, asksPerson, noProgress)
 
-    await this.host.store.update((state) => {
+    await this.host.transact(false, (state) => {
       const target = state.runs.find((entry) => entry.id === runId)
       if (!target) return
+      if (action === 'rework') archiveAttempt(target, stage, 'review_revision')
       target.stages = target.stages.map((entry) => {
         if (entry.stage !== stage) return entry
         const reviews = [...(entry.autoReviews ?? []), record]
@@ -151,21 +257,55 @@ export class StageReviewer {
           ? { ...freshStage(entry), autoReviews: reviews }
           : { ...entry, autoReviews: reviews }
       })
-      this.host.audit(state, {
-        kind: decided.verdict === 'pass' ? 'approval' : 'review',
-        title: `${STAGE_TITLES[stage]} auto-review #${round}: ${decided.verdict}`,
-        detail:
-          action === 'rework'
-            ? `Rework ${reworks} of ${maxRounds}. ${decided.feedback}`.trim()
-            : action === 'continue'
-              ? `Rework budget used; continuing with open findings passed to the next stage. ${decided.feedback}`.trim()
-              : decided.feedback || `${decided.findings.length} finding(s).`,
-        bindingId: binding.id,
-        runId,
-        stage,
-        policyVersion: binding.policyVersion,
-        ruleId: null,
-      })
+      const different = [...observedModels].filter((model) => model !== reviewer.model)
+      if (reviewer.model && different.length > 0) {
+        this.host.audit(state, {
+          kind: 'model-mismatch',
+          title: `${STAGE_TITLES[stage]} review model differs from request`,
+          detail: `Requested ${reviewer.model}; the runtime reported ${different.join(', ')}.`,
+          bindingId: binding.id,
+          runId,
+          stage,
+          policyVersion: binding.policyVersion,
+          ruleId: null,
+          attemptId: stageRun.attemptId ?? undefined,
+        })
+      }
+      this.host.audit(
+        state,
+        {
+          kind: decided.verdict === 'pass' ? 'approval' : 'review',
+          title: `${STAGE_TITLES[stage]} auto-review #${round}: ${decided.verdict}`,
+          detail:
+            action === 'rework'
+              ? `Rework ${reworks} of ${maxRounds}. ${decided.feedback}`.trim()
+              : action === 'continue'
+                ? `${noProgress ? 'The same blocking findings came back, so another round cannot help' : 'Rework budget used'}; continuing with open findings passed to the next stage. ${decided.feedback}`.trim()
+                : decided.feedback || `${decided.findings.length} finding(s).`,
+          bindingId: binding.id,
+          runId,
+          stage,
+          policyVersion: binding.policyVersion,
+          ruleId: null,
+        },
+        {
+          category: 'review',
+          status: decided.verdict === 'pass' ? 'allowed' : 'info',
+          attemptId: stageRun.attemptId ?? null,
+          sessionId,
+          agentId: REVIEWER_ID,
+          payload: {
+            round,
+            verdict: decided.verdict,
+            action,
+            findings: decided.findings.length,
+            maxRounds,
+            downgraded: decided.downgraded ?? 0,
+            noProgress,
+            ...(usage && usage.reportedMessages > 0 ? { usage } : {}),
+          },
+        },
+      )
     })
 
     if (action === 'pass' || action === 'continue') return 'pass'
@@ -175,7 +315,9 @@ export class StageReviewer {
       binding,
       stage,
       'review_rounds_exhausted',
-      `Still not passing after ${maxRounds} rework round(s): ${decided.feedback}`,
+      noProgress
+        ? `The same blocking findings came back after rework, so the stage is not improving: ${decided.feedback}`
+        : `Still not passing after ${maxRounds} rework round(s): ${decided.feedback}`,
     )
     return 'escalated'
   }

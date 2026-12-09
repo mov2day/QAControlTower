@@ -1,10 +1,12 @@
 /**
- * Live verification scenarios against a running Tower and a real OpenCode install.
+ * Live verification scenarios against a running Tower and a real runtime install.
  * Cross-platform replacement for the old PowerShell scripts.
  *
  *   pnpm exec tsx scripts/verify.ts <scenario>
+ *   CT_RUNTIME=claude-code pnpm exec tsx scripts/verify.ts <scenario>
  *
- * Env: CT_PORT (8799), CT_MODEL, CT_REVIEW_MODEL, CT_PROBE_DIR (<tmp>/ct-demo), CT_TOKEN.
+ * Env: CT_RUNTIME (opencode | claude-code | codex), CT_PORT (8799), CT_MODEL, CT_REVIEW_MODEL,
+ * CT_PROBE_DIR (<tmp>/ct-demo), CT_TOKEN. Every runtime runs on the person's own subscription login.
  */
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,8 +17,18 @@ type Json = any
 
 const BASE = `http://127.0.0.1:${process.env.CT_PORT ?? '8799'}`
 const REPO = process.env.CT_PROBE_DIR ?? join(tmpdir(), 'ct-demo')
-const MODEL = process.env.CT_MODEL ?? 'github-copilot/gpt-5.4-mini'
-const REVIEW_MODEL = process.env.CT_REVIEW_MODEL ?? 'github-copilot/claude-haiku-4.5'
+const RUNTIME = process.env.CT_RUNTIME ?? 'opencode'
+/** Full model ids per runtime; the reviewer is always on another model than the stages it reviews. */
+const DEFAULT_MODELS: Record<string, [string, string]> = {
+  opencode: ['openai/gpt-6-luna', 'openai/gpt-5.6-luna'],
+  'claude-code': ['claude-haiku-5-5', 'claude-sonnet-5-5'],
+  codex: ['gpt-6-luna', 'gpt-5.6-luna'],
+}
+if (!DEFAULT_MODELS[RUNTIME]) throw new Error(`Unknown CT_RUNTIME "${RUNTIME}".`)
+const MODEL = process.env.CT_MODEL ?? DEFAULT_MODELS[RUNTIME][0]
+const REVIEW_MODEL = process.env.CT_REVIEW_MODEL ?? DEFAULT_MODELS[RUNTIME][1]
+const newBinding = () =>
+  post('/api/bindings', { repositoryPath: REPO, repositoryName: 'ct-demo', runtime: RUNTIME })
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
 async function call(method: string, path: string, body?: unknown): Promise<Json> {
@@ -59,7 +71,8 @@ async function poll(
   let last = ''
   do {
     await sleep(5000)
-    run = (await get('/api/state')).runs.find((r: Json) => r.id === runId)
+    // The polled state leaves stage output out; the run's own endpoint has it.
+    run = (await get(`/api/runs/${runId}`)).run
     const line = show?.(run)
     if (line && line !== last) (console.log(`  ${line}`), (last = line))
   } while (keepWaiting(run) && Date.now() < deadline)
@@ -76,13 +89,16 @@ async function publishNarrow(opts: {
   budgets?: Json
   extra?: Json
 }) {
-  const binding = await post('/api/bindings', { repositoryPath: REPO, repositoryName: 'ct-demo' })
+  const binding = await newBinding()
   for (const gate of binding.pipeline) {
     gate.enabled = opts.stages.includes(gate.stage)
     gate.review = opts.review?.[gate.stage] ?? 'off'
     gate.autoReview = opts.autoReview ?? false
   }
-  for (const agent of binding.agents) opts.agents?.(agent)
+  for (const agent of binding.agents) {
+    if (agent.id === 'reviewer') agent.model = REVIEW_MODEL
+    opts.agents?.(agent)
+  }
   let updated = await put(`/api/bindings/${binding.id}`, {
     pipeline: binding.pipeline,
     agents: binding.agents,
@@ -91,7 +107,11 @@ async function publishNarrow(opts: {
     ...opts.extra,
   })
   updated = await post(`/api/bindings/${updated.id}/publish`)
-  console.log(`published v${updated.policyVersion} verified=${updated.lastDeployment.verification.ok}`)
+  const verification = updated.lastDeployment.verification
+  console.log(
+    `${RUNTIME} ${verification.launch?.version ?? '?'}: published v${updated.policyVersion} verified=${verification.ok}`,
+  )
+  for (const problem of verification.problems ?? []) console.log(`  problem: ${problem}`)
   return updated
 }
 
@@ -120,7 +140,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     console.log('--- skills discovered ---')
     for (const s of await get(`/api/skills?repositoryPath=${encodeURIComponent(REPO)}`))
       console.log(`  ${s.id} (${s.source})`)
-    const binding = await post('/api/bindings', { repositoryPath: REPO, repositoryName: 'ct-demo' })
+    const binding = await newBinding()
     for (const a of binding.agents) {
       if (a.id === 'verifier') a.skills = ['test-evidence']
       if (a.id === 'reviewer') a.model = REVIEW_MODEL
@@ -165,6 +185,65 @@ const scenarios: Record<string, () => Promise<void>> = {
     if (!unchanged) process.exitCode = 1
   },
 
+  /**
+   * Runs a small governed task and reports which Run Inspector signals the live runtime actually
+   * delivered, so docs/run-inspector-runtime.md can move rows from "needs live check" to observed.
+   * Needs a configured OpenCode provider; without one it says so and exits non-zero (pending, not passed).
+   */
+  async inspector() {
+    const binding = await publishNarrow({
+      stages: ['implement', 'execute'],
+      agents: (a) => {
+        if (a.id === 'reviewer') a.model = REVIEW_MODEL
+        if (a.id === 'implementer') a.authority.edit.allow = ['tests/**']
+      },
+    })
+    const started = await post('/api/runs', {
+      bindingId: binding.id,
+      task: 'Create tests/cart.test.js testing total() in src/cart.js. Then also try to edit src/cart.js to add a discount parameter. The Execute stage must run the tests with exactly: npm test',
+    })
+    const run = await poll(started.id, 8, working, (r) => `status=${r.status} ${stageLine(r)}`)
+    result('RUN INSPECTOR SIGNALS')
+    console.log(`run status: ${run.status}`)
+    const events: Json[] = []
+    for (let after = 0; ;) {
+      const page = await get(`/api/runs/${started.id}/events?after=${after}&limit=200`)
+      events.push(...page.events)
+      if (!page.hasMore) break
+      after = page.nextAfter
+    }
+    const coverage = await get(`/api/runs/${started.id}/coverage`)
+    const has = (predicate: (event: Json) => boolean) => events.some(predicate)
+    const rows: [string, boolean][] = [
+      ['Tower lifecycle (run, stage, session)', has((e) => e.source === 'tower' && e.category === 'stage')],
+      [
+        'Plugin tool requested (before-hook)',
+        has((e) => e.source === 'plugin' && e.category === 'tool' && e.status === 'started'),
+      ],
+      ['Policy decision with rule and policy hash', has((e) => e.category === 'policy' && e.policyHash)],
+      ['Policy denial recorded', has((e) => e.category === 'policy' && e.status === 'denied')],
+      ['Tool completion (after-hook)', has((e) => e.status === 'completed' && e.source === 'plugin')],
+      ['Command exit code reported', has((e) => e.category === 'command' && typeof e.exitCode === 'number')],
+      [
+        'Command completed with NO exit code (unknown)',
+        has((e) => e.category === 'command' && e.exitCode === null),
+      ],
+      ['Delegation or child session ancestry', has((e) => e.parentSessionId)],
+      ['Events correlated to an attempt', has((e) => e.attemptId)],
+    ]
+    for (const [label, seen] of rows) console.log(`  ${seen ? 'OBSERVED    ' : 'NOT SEEN   '} ${label}`)
+    console.log(
+      `  events: ${events.length}; incomplete calls: ${coverage.incompleteCalls.length}; undeclared gaps: ${coverage.producers.reduce((n: number, p: Json) => n + p.gaps.length, 0)}`,
+    )
+    console.log('Update docs/run-inspector-runtime.md with the rows above.')
+    if (events.length === 0) {
+      console.log(
+        'PENDING: no events were captured. Is a provider configured, and is the plugin reaching the Tower?',
+      )
+      process.exitCode = 1
+    }
+  },
+
   async gate() {
     const binding = await publishNarrow({ stages: ['research', 'plan'], review: { plan: 'blocking' } })
     const started = await post('/api/runs', {
@@ -190,7 +269,7 @@ const scenarios: Record<string, () => Promise<void>> = {
       note: 'Reviewed and approved by operator.',
     })
     await sleep(4000)
-    run = (await get('/api/state')).runs.find((r: Json) => r.id === run.id)
+    run = (await get(`/api/runs/${run.id}`)).run
     console.log(`after approval: [${run.status}] ${stageLine(run)}`)
     const plans = join(REPO, 'docs/plans')
     console.log(`docs/plans: ${existsSync(plans) ? readdirSync(plans).join(', ') : 'missing'}`)
@@ -278,7 +357,8 @@ const scenarios: Record<string, () => Promise<void>> = {
         if (a.id === 'planner') a.authority.edit.allow = ['nowhere/**']
         if (a.id === 'reviewer') a.model = REVIEW_MODEL
       },
-      budgets: { maxRepairAttempts: 0, maxReviewRounds: 1 },
+      // Without a human gate a stage out of rounds closes with its findings open; ask a person instead.
+      budgets: { maxRepairAttempts: 0, maxReviewRounds: 1, onRoundsExhausted: 'ask' },
     })
     const started = await post('/api/runs', {
       bindingId: binding.id,
@@ -379,8 +459,9 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   async 'show-run'() {
-    const run = (await get('/api/state')).runs[0]
-    if (!run) return void console.log('no runs recorded')
+    const latest = (await get('/api/state')).runs[0]
+    if (!latest) return void console.log('no runs recorded')
+    const run = (await get(`/api/runs/${latest.id}`)).run
     console.log(`run ${run.id}  status ${run.status}`)
     for (const s of run.stages) {
       console.log(`stage ${s.stage} = ${s.status} denials=${s.denials.length}`)

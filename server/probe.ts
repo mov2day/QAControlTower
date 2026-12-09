@@ -1,7 +1,8 @@
 import type { Binding, OrgPolicy } from '../src/types.js'
 // @ts-expect-error — plain JS asset deployed verbatim into governed repositories.
 import { evaluateToolCall, matchCommand } from './assets/control-tower/core.js'
-import { compileConfig, compilePluginPolicy, type PermissionValue } from './compile.js'
+import { compilePluginPolicy } from './policy.js'
+import { compileConfig, type PermissionValue } from './runtime/opencode-compile.js'
 import { narrowForDeploy } from './org-policy.js'
 
 export interface ProbeRequest {

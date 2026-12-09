@@ -2,10 +2,11 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { api } from '../api'
 import { RepositoryList } from '../components/RepositoryList'
 import { StatusStrip } from '../components/StatusStrip'
 import type { Tower } from '../hooks/useTower'
-import type { Binding, Repository } from '../types'
+import type { Binding, GuaranteeView, Repository, RuntimeView } from '../types'
 
 afterEach(cleanup)
 
@@ -17,29 +18,66 @@ describe('StatusStrip', () => {
 
   it('lists each lamp with its state spelled out for screen readers, not colour alone', () => {
     render(
-      <StatusStrip
-        lamps={[...lamps]}
-        next={{ text: 'Review it.', tab: null }}
-        current="overview"
-        onGo={() => undefined}
-      />,
+      <MemoryRouter>
+        <StatusStrip
+          lamps={[...lamps]}
+          next={{ text: 'Review it.', section: null }}
+          toSection={(id) => `/p/${id}`}
+        />
+      </MemoryRouter>,
     )
     const list = screen.getByRole('list')
     expect(within(list).getByText('Good:')).toBeInTheDocument()
     expect(within(list).getByText('Needs attention:')).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Review it.')
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 
-  it('offers to open the tab where the next step happens, unless already there', async () => {
-    const onGo = vi.fn()
-    const next = { text: 'A skill changed.', tab: 'skills' as const }
-    const { rerender } = render(<StatusStrip lamps={[...lamps]} next={next} current="overview" onGo={onGo} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Open Skills & tools' }))
-    expect(onGo).toHaveBeenCalledWith('skills')
-
-    rerender(<StatusStrip lamps={[...lamps]} next={next} current="skills" onGo={onGo} />)
-    expect(screen.queryByRole('button', { name: /Open/ })).not.toBeInTheDocument()
+  it('links to the policy section where the next step happens', () => {
+    render(
+      <MemoryRouter>
+        <StatusStrip
+          lamps={[...lamps]}
+          next={{ text: 'A skill changed.', section: 'skills' }}
+          toSection={(id) => `/p/${id}`}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('link', { name: 'Open Skills and tools' })).toHaveAttribute('href', '/p/skills')
   })
+})
+
+const guarantee = (level: GuaranteeView['level']): GuaranteeView => ({
+  id: 'G3',
+  title: 'Tool-call interception',
+  level,
+  note: null,
+  evidence: null,
+  capped: null,
+})
+const runtimeView = (id: RuntimeView['id'], blocked = false): RuntimeView => ({
+  id,
+  adapter: true,
+  launch: null,
+  version: { status: 'tested', action: 'none', message: null },
+  guarantees: { tower: [guarantee('verified')], manual: [guarantee('configured')] },
+  limits: [],
+  readiness: blocked
+    ? [
+        {
+          id: 'login',
+          label: 'Claude login',
+          state: 'blocked',
+          detail: 'Not signed in.',
+          command: 'claude auth login',
+        },
+      ]
+    : [],
+})
+vi.spyOn(api, 'runtimes').mockResolvedValue({
+  platform: 'darwin',
+  executors: ['seatbelt'],
+  runtimes: [runtimeView('opencode'), runtimeView('claude-code', true), runtimeView('codex')],
 })
 
 describe('RepositoryList', () => {
@@ -101,5 +139,35 @@ describe('RepositoryList', () => {
   it('tells someone with no repositories how to point the Tower at theirs', () => {
     renderList(tower({ repositories: [], repositoriesLoaded: true }))
     expect(screen.getByText(/CT_REPOSITORY_ROOTS/)).toBeInTheDocument()
+  })
+
+  it('shows the repository being set up at once and navigates only when its binding exists', async () => {
+    let finish: (binding: Binding) => void = () => undefined
+    const openRepository = vi.fn(
+      () =>
+        new Promise<Binding>((resolve) => {
+          finish = resolve
+        }),
+    )
+    const t = tower({ openRepository })
+    const { rerender } = renderList(t)
+    await userEvent.click(screen.getByRole('button', { name: /alpha/ }))
+    // Nothing is created until a runtime is chosen and confirmed.
+    expect(openRepository).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog', { name: 'Govern alpha' })
+    await userEvent.click(within(dialog).getByRole('radio', { name: /Claude Code/ }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Govern with Claude Code' }))
+    expect(openRepository).toHaveBeenCalledWith(expect.objectContaining({ name: 'alpha' }), 'claude-code')
+
+    // The hook reports the pending repository; the row says so and the others wait.
+    rerender(
+      <MemoryRouter>
+        <RepositoryList tower={{ ...t, opening: repo('alpha') } as Tower} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('button', { name: /alpha/ })).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByText('Setting up…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /delta/ })).toBeDisabled()
+    finish(bound('alpha', 'draft'))
   })
 })

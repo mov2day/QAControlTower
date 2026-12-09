@@ -1,0 +1,31 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "deck",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd docs/deck && ./node_modules/.bin/slidev slides.md --port 3030"
+      ],
+      "port": 3030
+    },
+    {
+      "name": "dev",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "PORT=8787 npm run dev"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "dev-sandbox",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "/private/tmp/claude-501/-Users-muthu--claude-spares-spare-TlCDqv/771f1c94-a5c6-4b5b-a5fd-4e7c967b2b38/scratchpad/sandbox/run.sh"
+      ],
+      "port": 5173
+    }
+  ]
+}

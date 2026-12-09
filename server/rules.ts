@@ -1,7 +1,7 @@
 import type { PatternPolicy } from '../src/types.js'
 import { isCatchAll } from '../src/lib/rules.js'
 // @ts-expect-error — plain JS asset deployed verbatim into governed repositories.
-import { decide, matchCommand, matchPath } from './assets/control-tower/core.js'
+import { decide, matchCommand, matchPath, matchUrl } from './assets/control-tower/core.js'
 
 export type RuleKind = 'read' | 'edit' | 'bash' | 'webfetch'
 export type RuleLayer = 'builtin' | 'baseline' | 'organisation' | 'agent'
@@ -52,7 +52,8 @@ export interface CheckInput {
 }
 
 const isPathKind = (kind: RuleKind) => kind === 'read' || kind === 'edit'
-const matcherFor = (kind: RuleKind) => (isPathKind(kind) ? matchPath : matchCommand)
+const matcherFor = (kind: RuleKind) =>
+  isPathKind(kind) ? matchPath : kind === 'webfetch' ? matchUrl : matchCommand
 
 /** A concrete string the pattern would match, to ask whether another pattern covers it. */
 export const exampleFor = (pattern: string) =>

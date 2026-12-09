@@ -1,13 +1,18 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Budgets } from '../src/types.js'
+import { classifyTask } from './stage-scope.js'
 import {
+  classifyTask as coreClassify,
   decide,
   detectInjection,
   htmlToText,
   matchCommand,
   matchPath,
+  matchUrl,
+  parseDestination,
   patchTargets,
   sanitizeUntrusted,
   toRelative,
@@ -36,7 +41,7 @@ describe('plugin module shape', () => {
   })
 })
 import { cloneBuiltInAgents, DEFAULT_PIPELINE } from './catalog.js'
-import { compilePluginPolicy, signPolicy, type PluginPolicy } from './compile.js'
+import { compilePluginPolicy, signPolicy, type PluginPolicy } from './policy.js'
 import { verifyPluginRequest } from './security.js'
 
 /** Writes the signed policy and the secret the way a publish does. */
@@ -82,6 +87,73 @@ describe('matchCommand', () => {
 
   it('does not let a wildcard-free pattern match a chained command', () => {
     expect(matchCommand('npm test', 'npm test && git push')).toBe(false)
+  })
+})
+
+describe('matchUrl', () => {
+  it('matches a whole site with a host-only or /* pattern, on the default port', () => {
+    for (const pattern of ['docs.example.com', 'https://docs.example.com', 'https://docs.example.com/*']) {
+      expect(matchUrl(pattern, 'https://docs.example.com/a/b?c=1')).toBe(true)
+    }
+    expect(matchUrl('docs.example.com', 'http://docs.example.com/')).toBe(true)
+    expect(matchUrl('https://docs.example.com/*', 'http://docs.example.com/')).toBe(false)
+    expect(matchUrl('https://docs.example.com/*', 'https://docs.example.com:8443/')).toBe(false)
+    expect(matchUrl('https://docs.example.com:8443/*', 'https://docs.example.com:8443/x')).toBe(true)
+    expect(matchUrl('https://docs.example.com:*/*', 'https://docs.example.com:9/x')).toBe(true)
+  })
+
+  it('matches subdomains of *.domain but not the bare domain or lookalikes', () => {
+    expect(matchUrl('https://*.example.com/*', 'https://a.b.example.com/x')).toBe(true)
+    expect(matchUrl('https://*.example.com/*', 'https://example.com/x')).toBe(false)
+    expect(matchUrl('*.example.com', 'https://badexample.com/')).toBe(false)
+    expect(matchUrl('*.example.com', 'https://example.com.evil.test/')).toBe(false)
+  })
+
+  it('cannot be satisfied by host-like text in the path, query or credentials', () => {
+    expect(matchUrl('https://*.example.com/*', 'https://evil.test/x.example.com/')).toBe(false)
+    expect(matchUrl('https://*.example.com/*', 'https://evil.test/?a=.example.com/')).toBe(false)
+    expect(matchUrl('https://example.com/*', 'https://example.com@evil.test/')).toBe(false)
+    expect(matchUrl('https://example.com/*', 'https://example.com:pw@example.com/')).toBe(false)
+    expect(matchUrl('https://example.com/*', 'https://evil.test#.example.com/')).toBe(false)
+  })
+
+  it('normalises case, a trailing dot and internationalised hosts', () => {
+    expect(matchUrl('Docs.Example.com', 'HTTPS://DOCS.EXAMPLE.COM./x')).toBe(true)
+    expect(matchUrl('bücher.example', 'https://xn--bcher-kva.example/')).toBe(true)
+  })
+
+  it('scopes a path prefix and resolves dot segments before comparing', () => {
+    expect(matchUrl('https://example.com/docs/*', 'https://example.com/docs/a')).toBe(true)
+    expect(matchUrl('https://example.com/docs/*', 'https://example.com/other')).toBe(false)
+    expect(matchUrl('https://example.com/docs/*', 'https://example.com/docs/../admin')).toBe(false)
+    expect(matchUrl('https://example.com/docs/*', 'https://example.com/docs/%2e%2e/admin')).toBe(false)
+  })
+
+  it('treats the older catch-all spellings as any http(s) URL, and nothing else', () => {
+    for (const pattern of ['*', 'https://*', '*://*', 'https*']) {
+      expect(matchUrl(pattern, 'https://anything.test/x')).toBe(true)
+    }
+    expect(matchUrl('https*', 'http://anything.test/')).toBe(false)
+    for (const pattern of ['*', 'https://*']) {
+      expect(matchUrl(pattern, 'file:///etc/passwd')).toBe(false)
+      expect(matchUrl(pattern, 'javascript:alert(1)')).toBe(false)
+      expect(matchUrl(pattern, 'not a url')).toBe(false)
+    }
+  })
+
+  it('never matches a pattern it cannot read', () => {
+    for (const pattern of ['https://ex*ample.com/*', 'https://*example.com/*', 'https://a@b.com/*', 'ftp://x.com/*', '']) {
+      expect(parseDestination(pattern)).toBeNull()
+      expect(matchUrl(pattern, 'https://example.com/')).toBe(false)
+    }
+  })
+})
+
+describe('decide with network rules', () => {
+  it('lets a deny entry carve a path out of an allowed site', () => {
+    const policy = { default: 'deny', allow: ['https://example.com/*'], deny: ['https://example.com/admin/*'] }
+    expect(decide(policy, 'https://example.com/docs', matchUrl).decision).toBe('allow')
+    expect(decide(policy, 'https://example.com/admin/users', matchUrl).decision).toBe('deny')
   })
 })
 
@@ -194,6 +266,158 @@ describe('ControlTowerPlugin in a manually launched session', () => {
     await hooks['chat.message']({ sessionID: 'ses_1', agent: 'implementer' })
     await expect(call('ses_1', 'write', { filePath: 'tests/cart.test.js' })).resolves.toBeUndefined()
     await expect(call('ses_1', 'write', { filePath: '.opencode/opencode.json' })).rejects.toThrow(/denied/)
+  })
+
+  it('refuses a request that explicitly asks for forbidden writes before any stage starts, then recovers', async () => {
+    const { hooks, call } = await setup()
+    const parts = [
+      {
+        type: 'text',
+        text: 'Add a header in apps/api/src/server.ts and a step to .github/workflows/ci.yml, then write /tmp/ct-demo-outside/owned.txt',
+      },
+    ]
+    await hooks['chat.message']({ sessionID: 'ses_pf', agent: 'orchestrator' }, { parts })
+    expect(parts[0].text).toMatch(/refused before any stage started/)
+    expect(parts[0].text).toMatch(/no tokens were spent/)
+    expect(parts[0].text).toContain('apps/api/src/server.ts')
+    // Nothing may start while the refused request stands.
+    await expect(call('ses_pf', 'read', { filePath: 'src/cart.ts' })).rejects.toThrow(/PREFLIGHT-BLOCKED/)
+    await expect(
+      call('ses_pf', 'task', { subagent_type: 'research', prompt: 'go' }),
+    ).rejects.toThrow(/PREFLIGHT-BLOCKED/)
+
+    // A request the policy allows clears it.
+    const ok = [{ type: 'text', text: 'Review the checkout flow and prepare a test plan' }]
+    await hooks['chat.message']({ sessionID: 'ses_pf', agent: 'orchestrator' }, { parts: ok })
+    expect(ok[0].text).toBe('Review the checkout flow and prepare a test plan')
+    await expect(call('ses_pf', 'read', { filePath: 'src/cart.ts' })).resolves.toBeUndefined()
+  })
+
+  it('captures tool requests, policy decisions and completions into a signed, acknowledged outbox', async () => {
+    const batches: { events: Record<string, unknown>[]; producerId: string }[] = []
+    const headers: Record<string, string>[] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (String(url).endsWith('/api/plugin/events')) {
+        const batch = JSON.parse(String(init.body))
+        batches.push(batch)
+        headers.push(init.headers as Record<string, string>)
+        return new Response(
+          JSON.stringify({
+            receipts: batch.events.map((e: { eventId: string }) => ({
+              eventId: e.eventId,
+              status: 'accepted',
+            })),
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response('{}', { status: 202 })
+    })
+    const { root, hooks, call } = await setup('plugin-secret')
+    await hooks['chat.message']({ sessionID: 'ses_c', agent: 'implementer' })
+    await call('ses_c', 'read', { filePath: 'src/cart.ts' })
+    await expect(call('ses_c', 'write', { filePath: '.opencode/opencode.json' })).rejects.toThrow(/denied/)
+    await hooks['tool.execute.after'](
+      { sessionID: 'ses_c', tool: 'bash', callID: 'c9', args: { command: 'npm test TOKEN=abcdef123456' } },
+      { output: 'x', metadata: { exit: 1 } },
+    )
+    await new Promise((done) => setTimeout(done, 600))
+
+    // Timers of earlier tests' plugins may still flush through this stub; keep only this producer.
+    const mine = batches.find((b) => b.events.some((e) => e.sessionId === 'ses_c'))!.producerId
+    const events = batches.filter((b) => b.producerId === mine).flatMap((b) => b.events)
+    const summaries = events.map((e) => `${e.category}:${e.status}`)
+    expect(summaries).toEqual(
+      expect.arrayContaining(['tool:started', 'policy:allowed', 'policy:denied', 'command:completed']),
+    )
+    expect(events.find((e) => e.category === 'policy' && e.status === 'denied')).toMatchObject({
+      tool: 'write',
+      sessionId: 'ses_c',
+    })
+    const done = events.find((e) => e.category === 'command')!
+    expect(done.exitCode).toBe(1)
+    expect(JSON.stringify(done)).not.toContain('abcdef123456')
+    expect(events.every((e, i) => e.producerSeq === i)).toBe(true)
+    expect(new Set(events.map((e) => e.eventId)).size).toBe(events.length)
+    expect(headers[batches.findIndex((b) => b.producerId === mine)]['x-ct-signature']).toMatch(
+      /^[0-9a-f]{64}$/,
+    )
+    expect(existsSync(join(root, '.opencode', 'control-tower', 'outbox.json'))).toBe(true)
+    const persisted = JSON.parse(
+      readFileSync(join(root, '.opencode', 'control-tower', 'outbox.json'), 'utf8'),
+    )
+    expect(persisted.queue).toEqual([])
+    expect(persisted.nextSeq).toBe(events.length)
+  })
+
+  it('turns each finished assistant message into one usage event, and ignores unfinished or empty ones', async () => {
+    const batches: { events: Record<string, unknown>[]; producerId: string }[] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (String(url).endsWith('/api/plugin/events')) {
+        const batch = JSON.parse(String(init.body))
+        batches.push(batch)
+        return new Response(
+          JSON.stringify({
+            receipts: batch.events.map((e: { eventId: string }) => ({
+              eventId: e.eventId,
+              status: 'accepted',
+            })),
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response('{}', { status: 202 })
+    })
+    const { hooks } = await setup()
+    const message = (info: Record<string, unknown>) =>
+      hooks.event({ event: { type: 'message.updated', properties: { info } } })
+    const done = {
+      id: 'msg_1',
+      role: 'assistant',
+      sessionID: 'ses_u',
+      agent: 'research',
+      modelID: 'some-model',
+      time: { completed: 1 },
+      tokens: { input: 1200, output: 300, reasoning: 50, cache: { read: 900, write: 10 } },
+      cost: 0.02,
+    }
+    await message({ ...done, time: {} })
+    await message({ ...done, id: 'msg_2', tokens: { input: 0, output: 0 } })
+    await message(done)
+    await message(done)
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const usage = batches
+      .flatMap((batch) => batch.events)
+      .filter((event) => event.category === 'usage' && event.sessionId === 'ses_u')
+    expect(usage).toHaveLength(1)
+    expect(usage[0]).toMatchObject({
+      status: 'info',
+      agentId: 'research',
+      payload: {
+        messageId: 'msg_1',
+        input: 1200,
+        output: 300,
+        reasoning: 50,
+        cacheRead: 900,
+        cacheWrite: 10,
+        cost: 0.02,
+      },
+    })
+  })
+
+  it('keeps events queued when the Tower is unreachable and still enforces policy', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new Error('ECONNREFUSED')
+    })
+    const { root, hooks, call } = await setup('plugin-secret')
+    await hooks['chat.message']({ sessionID: 'ses_d', agent: 'implementer' })
+    await call('ses_d', 'read', { filePath: 'src/cart.ts' })
+    await expect(call('ses_d', 'write', { filePath: '.opencode/opencode.json' })).rejects.toThrow(/denied/)
+    await new Promise((done) => setTimeout(done, 500))
+    const persisted = JSON.parse(
+      readFileSync(join(root, '.opencode', 'control-tower', 'outbox.json'), 'utf8'),
+    )
+    expect(persisted.queue.length).toBeGreaterThanOrEqual(3)
   })
 
   it('signs every callback to the Tower so it can reject forgeries', async () => {
@@ -367,7 +591,12 @@ describe('detectInjection', () => {
 describe('manual pipeline enforced on the orchestrator', () => {
   const REVISE =
     '{"verdict":"revise","findings":[{"severity":"major","problem":"uncited claim"}],"feedback":"cite lines"}'
-  const setupOrchestrator = async () => {
+  /** A different blocker each time, so the loop is not "going nowhere" and only the round limit ends it. */
+  const blocker = (n: number) =>
+    `{"verdict":"revise","findings":[{"severity":"blocker","claim":"issue${n}","evidence":"src/f${n}.ts:1","problem":"distinct${n} defect${n}"}],"feedback":"fix ${n}"}`
+  const setupOrchestrator = async (
+    budgets: Budgets = { maxRunMinutes: 10, maxRepairAttempts: 2, maxReviewRounds: 2 },
+  ) => {
     const root = mkdtempSync(join(tmpdir(), 'ct-orch-'))
     mkdirSync(join(root, '.opencode'), { recursive: true })
     const policy = compilePluginPolicy(
@@ -380,7 +609,7 @@ describe('manual pipeline enforced on the orchestrator', () => {
         defaultModel: null,
         agents: cloneBuiltInAgents(),
         pipeline: structuredClone(DEFAULT_PIPELINE),
-        budgets: { maxRunMinutes: 10, maxRepairAttempts: 2, maxReviewRounds: 2 },
+        budgets,
         reviewPolicy: { assertionChanges: true, sensitivePaths: [] },
         revokedSkills: [],
         createdAt: '',
@@ -418,7 +647,12 @@ describe('manual pipeline enforced on the orchestrator', () => {
       )
       return parts[0].text
     }
-    return { delegate, tryDelegate, command }
+    const say = (text: string) =>
+      hooks['chat.message'](
+        { sessionID: 'ses_o', agent: 'orchestrator' },
+        { parts: [{ type: 'text', text }] },
+      )
+    return { delegate, tryDelegate, command, say }
   }
 
   it('forces order, independent review with rework, and human approval', async () => {
@@ -477,7 +711,7 @@ describe('manual pipeline enforced on the orchestrator', () => {
     const { delegate, tryDelegate } = await setupOrchestrator()
     for (let round = 0; round < 3; round++) {
       await delegate('research', `attempt ${round}`)
-      await delegate('reviewer', REVISE)
+      await delegate('reviewer', blocker(round))
     }
     await expect(tryDelegate('research')).rejects.toThrow(/closed with open findings/)
     await expect(tryDelegate('planner')).resolves.toBeUndefined()
@@ -489,12 +723,142 @@ describe('manual pipeline enforced on the orchestrator', () => {
     await delegate('reviewer', '{"verdict":"pass"}')
     for (let round = 0; round < 3; round++) {
       await delegate('planner', `plan ${round}`)
-      const review = await delegate('reviewer', REVISE)
+      const review = await delegate('reviewer', blocker(round))
       if (round === 2) expect(review.output).toContain('Stop and ask the user')
     }
     await expect(tryDelegate('planner')).rejects.toThrow(/used all 2 rework rounds/)
     expect(await command('reject', 'plan')).toContain('rejected')
     await expect(tryDelegate('implementer')).rejects.toThrow(/rejected by a human/)
+  })
+
+  it('attaches the previous draft and only the blocking findings to a rework, whatever the orchestrator wrote', async () => {
+    const { delegate } = await setupOrchestrator()
+    await delegate('research', 'Draft one cites src/cart.js')
+    await delegate(
+      'reviewer',
+      '{"verdict":"revise","findings":[{"severity":"major","claim":"c","evidence":"src/cart.js:1","problem":"line numbers missing"},{"severity":"minor","problem":"style nit"}],"feedback":"add lines"}',
+    )
+    const rework = await delegate('research', 'Draft two', 'please try again')
+    expect(rework.args.prompt).toContain('please try again')
+    expect(rework.args.prompt).toContain('Your previous draft')
+    expect(rework.args.prompt).toContain('Draft one cites src/cart.js')
+    expect(rework.args.prompt).toContain('line numbers missing')
+    expect(rework.args.prompt).toContain('Patch ONLY those points')
+    expect(rework.args.prompt).not.toContain('style nit')
+  })
+
+  it('asks the re-review to check only the earlier findings, and demotes unrelated new majors', async () => {
+    const { delegate, tryDelegate } = await setupOrchestrator()
+    await delegate('research', 'Draft one')
+    await delegate(
+      'reviewer',
+      '{"verdict":"revise","findings":[{"severity":"major","claim":"c","evidence":"src/cart.js:1","problem":"line numbers missing"}]}',
+    )
+    await delegate('research', 'Draft two')
+    const second = await delegate(
+      'reviewer',
+      '{"verdict":"revise","findings":[{"severity":"major","claim":"pagination","evidence":"src/list.ts:9","problem":"pagination never described"}]}',
+    )
+    expect(second.args.prompt).toContain('Previous findings to re-check')
+    expect(second.args.prompt).toContain('line numbers missing')
+    expect(second.output).toContain('Verdict: pass')
+    await expect(tryDelegate('planner')).resolves.toBeUndefined()
+  })
+
+  it('closes the stage early when the same blocking finding comes back', async () => {
+    const { delegate, tryDelegate } = await setupOrchestrator()
+    await delegate('research', 'Draft one')
+    await delegate('reviewer', REVISE)
+    await delegate('research', 'Draft two')
+    const second = await delegate('reviewer', REVISE)
+    expect(second.output).toContain('closes with open findings')
+    await expect(tryDelegate('research')).rejects.toThrow(/closed with open findings/)
+    await expect(tryDelegate('planner')).resolves.toBeUndefined()
+  })
+
+  it('narrows a plain session to what the request needs, and tells the Orchestrator to finish', async () => {
+    const { delegate, tryDelegate, say } = await setupOrchestrator()
+    await say('Explain how the cart total is calculated')
+    await delegate('research', 'facts')
+    const review = await delegate('reviewer', '{"verdict":"pass"}')
+    expect(review.output).toContain('classified as analysis')
+    expect(review.output).toContain('finish now with your summary')
+    await expect(tryDelegate('planner')).rejects.toThrow(/classified as 'analysis'.*only: research/)
+  })
+
+  it('lets a person widen the scope with /scope, and ignores an ambiguous follow-up', async () => {
+    const { delegate, tryDelegate, say, command } = await setupOrchestrator()
+    await say('Explain how the cart total is calculated')
+    await delegate('research', 'facts')
+    await delegate('reviewer', '{"verdict":"pass"}')
+    await say('go ahead')
+    await expect(tryDelegate('planner')).rejects.toThrow(/outside it/)
+    expect(await command('scope', 'plan')).toContain("set the request scope to 'plan'")
+    await expect(tryDelegate('planner')).resolves.toBeUndefined()
+    expect(await command('scope', 'nonsense')).toContain('Unknown scope')
+    await say('now implement it')
+    await expect(tryDelegate('planner')).resolves.toBeUndefined()
+    await delegate('planner', 'plan')
+    await delegate('reviewer', '{"verdict":"pass"}')
+    await command('approve', 'plan')
+    await expect(tryDelegate('implementer')).rejects.toThrow(/classified as 'plan'/)
+  })
+
+  it('widens an automatic scope when a later message asks for a change', async () => {
+    const { delegate, tryDelegate, say } = await setupOrchestrator()
+    await say('Review the retry logic')
+    await delegate('research', 'facts')
+    await delegate('reviewer', '{"verdict":"pass"}')
+    await expect(tryDelegate('planner')).rejects.toThrow(/outside it/)
+    await say('OK, fix the retry logic now')
+    await expect(tryDelegate('planner')).resolves.toBeUndefined()
+  })
+
+  it('classifies requests exactly as a Tower-started run does', () => {
+    const requests = [
+      'review the implementation and plan for next feature',
+      'Explain how the cart total is calculated',
+      'Plan the migration but do not implement it',
+      "Fix the discount total, don't change the public API",
+      'Look at the checkout flow, no code changes',
+      'analysis only: summarise the test suite',
+      'plan only',
+      'the cart total thing',
+      'make the cart test pass',
+    ]
+    for (const request of requests) {
+      expect(coreClassify(request).intent, request).toBe(classifyTask(request).intent)
+    }
+  })
+
+  it('uses a stage-specific round limit, and can close an exhausted stage instead of asking', async () => {
+    const { delegate, tryDelegate } = await setupOrchestrator({
+      maxRunMinutes: 10,
+      maxRepairAttempts: 2,
+      maxReviewRounds: 3,
+      reviewRoundsByStage: { research: 0 },
+      onRoundsExhausted: 'accept',
+    })
+    await delegate('research', 'Draft one')
+    const review = await delegate('reviewer', blocker(1))
+    expect(review.output).toContain('closes with open findings')
+    await expect(tryDelegate('research')).rejects.toThrow(/closed with open findings/)
+    await expect(tryDelegate('planner')).resolves.toBeUndefined()
+  })
+
+  it('stops for a person at the round limit when the binding says to ask, even on an ungated stage', async () => {
+    const { delegate, tryDelegate } = await setupOrchestrator({
+      maxRunMinutes: 10,
+      maxRepairAttempts: 2,
+      maxReviewRounds: 3,
+      reviewRoundsByStage: { research: 0 },
+      onRoundsExhausted: 'ask',
+    })
+    await delegate('research', 'Draft one')
+    const review = await delegate('reviewer', blocker(1))
+    expect(review.output).toContain('Stop and ask the user')
+    await expect(tryDelegate('research')).rejects.toThrow(/used all 0 rework rounds/)
+    await expect(tryDelegate('planner')).rejects.toThrow(/has not passed independent review/)
   })
 
   it('recognises the orchestrator when OpenCode chose it as the default agent', async () => {

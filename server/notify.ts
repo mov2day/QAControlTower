@@ -8,6 +8,7 @@ import type { StateStore } from './store.js'
 export function classifyAudit(event: AuditEvent): NotifyEvent | null {
   if (event.ruleId === 'ORG-DENY' || event.ruleId === 'ORG-DENY-LIFTED') return 'emergency'
   if (event.kind === 'alert') return 'security.alert'
+  if (event.kind === 'budget') return 'budget'
   if (event.ruleId === 'POLICY-TAMPERED') return 'security.alert'
   if (
     event.kind === 'revocation' &&
@@ -197,10 +198,29 @@ export class NotifyingStore<T extends TowerState> implements StateStore<T> {
     return this.inner.get()
   }
 
-  async update<R>(mutator: (state: T) => R): Promise<R> {
+  read<R>(selector: (state: Readonly<T>) => R): R {
+    return this.inner.read(selector)
+  }
+
+  health() {
+    return this.inner.health()
+  }
+
+  update<R>(mutator: (state: T) => R): Promise<R> {
+    return this.notifying((wrapped) => this.inner.update(wrapped), mutator)
+  }
+
+  commit<R>(mutator: (state: T) => R, alongside?: () => void): Promise<R> {
+    return this.notifying((wrapped) => this.inner.commit(wrapped, alongside), mutator)
+  }
+
+  private async notifying<R>(
+    run: (wrapped: (state: T) => R) => Promise<R>,
+    mutator: (state: T) => R,
+  ): Promise<R> {
     let added: AuditEvent[] = []
     let hooks: Webhook[] = []
-    const result = await this.inner.update((state) => {
+    const result = await run((state) => {
       const before = new Set(state.audit.map((event) => event.id))
       const value = mutator(state)
       added = state.audit.filter((event) => !before.has(event.id)).reverse()

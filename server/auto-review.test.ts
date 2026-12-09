@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  asksWhenExhausted,
   buildReviewPrompt,
   citedPaths,
   decideVerdict,
+  guardScopeCreep,
+  makingNoProgress,
   nextReviewAction,
   parseVerdict,
+  roundsFor,
+  sameFinding,
   stageChecks,
 } from './auto-review.js'
 
@@ -175,5 +180,102 @@ describe('buildReviewPrompt', () => {
     expect(prompt).toContain('Every factual claim cites')
     expect(prompt).toContain('[pass, blocking] cited-files-exist')
     expect(prompt).toContain('Reply with ONLY this JSON')
+  })
+})
+
+describe('review loop control', () => {
+  const f = (
+    problem: string,
+    severity: 'blocker' | 'major' | 'minor' = 'major',
+    evidence = 'src/a.ts:3',
+  ) => ({
+    severity,
+    claim: problem,
+    evidence,
+    problem,
+  })
+
+  it('recognises the same finding worded differently, and tells different ones apart', () => {
+    // Same cited file and shared words: the reviewer reworded the same point.
+    expect(
+      sameFinding(
+        f('cart total claim has no citation'),
+        f('The claim about the cart total lacks a citation'),
+      ),
+    ).toBe(true)
+    expect(
+      sameFinding(f('cart total claim has no citation'), f('cart total claim has no citation yet')),
+    ).toBe(true)
+    expect(
+      sameFinding(
+        f('retry logic missing', 'major', 'src/a.ts:3'),
+        f('pagination absent', 'major', 'src/b.ts:9'),
+      ),
+    ).toBe(false)
+  })
+
+  it('downgrades only new major findings in a re-review, never blockers', () => {
+    const previous = [f('cart total claim has no citation')]
+    const parsed = {
+      verdict: 'revise' as const,
+      feedback: '',
+      findings: [
+        f('pagination absent', 'major', 'src/b.ts:9'),
+        f('data loss on retry', 'blocker', 'src/c.ts:1'),
+      ],
+    }
+    const result = guardScopeCreep(parsed, previous)
+    expect(result.findings.map((x) => x.severity)).toEqual(['minor', 'blocker'])
+    expect(result.downgraded).toBe(1)
+  })
+
+  it('leaves the first review alone', () => {
+    const parsed = { verdict: 'revise' as const, feedback: '', findings: [f('anything at all')] }
+    expect(guardScopeCreep(parsed, [])).toBe(parsed)
+  })
+
+  it('turns a re-review whose only serious findings were new majors into a pass', () => {
+    const parsed = {
+      verdict: 'revise' as const,
+      feedback: 'more',
+      findings: [f('pagination absent', 'major', 'src/b.ts:9')],
+    }
+    expect(decideVerdict(parsed, [], [f('cart total claim has no citation')]).verdict).toBe('pass')
+  })
+
+  it('still lets a failed blocking check force rework in a re-review', () => {
+    const parsed = { verdict: 'pass' as const, feedback: '', findings: [] }
+    const checks = [{ id: 'cited-files-exist', passed: false, blocking: true, detail: 'missing' }]
+    expect(decideVerdict(parsed, checks, [f('earlier problem here')]).verdict).toBe('revise')
+  })
+
+  it('detects no progress only when blocking findings repeat and do not shrink', () => {
+    const before = [
+      f('cart total claim has no citation'),
+      f('retry logic missing detail', 'blocker', 'src/r.ts:1'),
+    ]
+    expect(makingNoProgress([f('cart total claim has no citation')], before)).toBe(false)
+    expect(makingNoProgress(before, before)).toBe(true)
+    expect(makingNoProgress([f('something new entirely different', 'major', 'src/z.ts:1')], before)).toBe(
+      false,
+    )
+    expect(makingNoProgress([f('style', 'minor')], before)).toBe(false)
+  })
+
+  it('ends the loop early on no progress, asking a person only when told to', () => {
+    expect(nextReviewAction('revise', 1, 5, true, true)).toBe('escalate')
+    expect(nextReviewAction('revise', 1, 5, false, true)).toBe('continue')
+    expect(nextReviewAction('revise', 1, 5, true, false)).toBe('rework')
+  })
+
+  it('resolves rounds per stage and the exhaustion policy, keeping the earlier rule when unset', () => {
+    const budgets = { maxRunMinutes: 5, maxRepairAttempts: 1 }
+    expect(roundsFor(budgets, 'plan')).toBe(2)
+    expect(roundsFor({ ...budgets, maxReviewRounds: 4 }, 'plan')).toBe(4)
+    expect(roundsFor({ ...budgets, maxReviewRounds: 4, reviewRoundsByStage: { plan: 0 } }, 'plan')).toBe(0)
+    expect(asksWhenExhausted(budgets, true)).toBe(true)
+    expect(asksWhenExhausted(budgets, false)).toBe(false)
+    expect(asksWhenExhausted({ ...budgets, onRoundsExhausted: 'accept' }, true)).toBe(false)
+    expect(asksWhenExhausted({ ...budgets, onRoundsExhausted: 'ask' }, false)).toBe(true)
   })
 })

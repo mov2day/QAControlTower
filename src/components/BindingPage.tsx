@@ -1,23 +1,26 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Navigate, NavLink, useNavigate, useParams, useSearchParams } from 'react-router'
 import { api } from '../api'
-import { canStartRun, computeReadiness, type PageTab } from '../lib/readiness'
+import { usePublishedConfig } from '../hooks/usePublishedConfig'
 import type { Tower } from '../hooks/useTower'
-import type { Binding, PolicyFileStatus, ProviderModel, Role, Run, SkillRef, Stage } from '../types'
-import { BaselinePanel } from './BaselinePanel'
-import { InstructionHistory } from './InstructionHistory'
-import { OfflinePanel } from './OfflinePanel'
-import { ReinstatementPanel } from './ReinstatementPanel'
-import { TemplatePanel } from './TemplatePanel'
-import { ProbePanel } from './ProbePanel'
-import { PipelinePanel } from './PipelinePanel'
-import { ReviewPolicyPanel } from './ReviewPolicyPanel'
-import { SkillGovernancePanel } from './SkillGovernancePanel'
-import { AgentEditor } from './AgentEditor'
-import { EffectivePermissions } from './EffectivePermissions'
-import { McpAccessPanel } from './McpAccessPanel'
-import { RunTimeline } from './RunTimeline'
-import { StatusStrip } from './StatusStrip'
+import { diffPolicy } from '../lib/policy-diff'
+import {
+  canStartRun,
+  computeReadiness,
+  isActivityView,
+  isPolicySection,
+  legacyTabPath,
+  publishNeeds,
+  repoPath,
+  repoStatus,
+} from '../lib/readiness'
+import type { Binding, PolicyFileStatus, ProviderModel, Role, Run, SkillRef } from '../types'
+import { ActivityView } from './repo/ActivityView'
+import { PolicyView } from './repo/PolicyView'
+import { PublishBar } from './repo/PublishBar'
+import { SetupFlow } from './repo/SetupFlow'
+import { ChangeList, PublishDialog } from './runtime/PublishDialog'
+import { ConfirmDialog } from './ui/ConfirmDialog'
 
 interface Props {
   binding: Binding
@@ -29,15 +32,12 @@ interface Props {
   tower: Tower
 }
 
-const TABS: { id: PageTab; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'agents', label: 'Agents' },
-  { id: 'gates', label: 'Gates & budgets' },
-  { id: 'skills', label: 'Skills & tools' },
-  { id: 'checks', label: 'Checks' },
-]
+type Asking = 'publish' | 'discard' | 'revoke' | null
 
-/** One governed repository: pipeline, authority, skills, publishing, revocation and its runs. */
+/**
+ * One governed repository. Activity is what happens in it; Policy is what agents may do there. Edits to
+ * policy save at once and are enforced on publish, which the bar at the foot of the page keeps in view.
+ */
 export function BindingPage({
   binding,
   runs,
@@ -48,10 +48,13 @@ export function BindingPage({
   tower,
 }: Props) {
   const { guard, busy } = tower
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const [first, second] = (useParams()['*'] ?? '').split('/').filter(Boolean)
   const [skills, setSkills] = useState<SkillRef[]>([])
   const [models, setModels] = useState<ProviderModel[]>([])
-  const [agentId, setAgentId] = useState<string>('research')
-  const [task, setTask] = useState('')
+  const [asking, setAsking] = useState<Asking>(null)
+  const [focusTask, setFocusTask] = useState(0)
 
   useEffect(() => {
     void api
@@ -59,17 +62,10 @@ export function BindingPage({
       .then(setSkills)
       .catch(() => setSkills([]))
     void api
-      .models(binding.repositoryPath)
+      .models(binding.repositoryPath, binding.runtime ?? 'opencode')
       .then(setModels)
       .catch(() => setModels([]))
-  }, [binding.repositoryPath])
-
-  const patch = (changes: Partial<Binding>) => tower.patchBinding(binding.id, changes)
-
-  const [params, setParams] = useSearchParams()
-  const requested = params.get('tab')
-  const tab: PageTab = TABS.some((entry) => entry.id === requested) ? (requested as PageTab) : 'overview'
-  const goTo = (next: PageTab) => setParams(next === 'overview' ? {} : { tab: next }, { replace: true })
+  }, [binding.repositoryPath, binding.runtime])
 
   const [policy, setPolicy] = useState<PolicyFileStatus | null>(null)
   useEffect(() => {
@@ -88,6 +84,8 @@ export function BindingPage({
     }
   }, [binding.id, binding.status, binding.policyVersion, binding.lastDeployment])
 
+  const published = usePublishedConfig(binding)
+
   const deployment = binding.lastDeployment ?? null
   const compilerStale = deployment !== null && (deployment.compilerVersion ?? 1) < (compilerVersion ?? 1)
   // Skill folders are executable guidance: a changed one stops runs until someone republishes.
@@ -105,199 +103,181 @@ export function BindingPage({
   const readinessInput = { binding, policy, skillDrift, orgStale, compilerStale, emergency }
   const { lamps, next } = computeReadiness(readinessInput)
   const canRun = canStartRun(readinessInput)
-  const stale = compilerStale
-  const reviewPolicy = binding.reviewPolicy ?? { assertionChanges: true, sensitivePaths: [] }
-  const revokedSkills = binding.revokedSkills ?? []
+  const needs = publishNeeds(readinessInput)
+  const status = repoStatus(binding, {
+    emergency,
+    attention: lamps.some(
+      (lamp) => lamp.id !== 'config' && (lamp.state === 'attention' || lamp.state === 'blocked'),
+    ),
+  })
+  // Null until the published configuration is known; the hash, not this list, says whether anything changed.
+  const changes = published && binding.status === 'published' ? diffPolicy(published, binding) : null
 
-  const agentsTab = (
-    <>
-      <TemplatePanel binding={binding} tower={tower} />
+  const legacy = first ? null : legacyTabPath(binding.id, params.get('tab'))
+  if (legacy) return <Navigate to={legacy} replace />
 
-      <section className="panel">
-        <h3>Agents</h3>
-        <nav className="tabs">
-          {binding.agents.map((agent) => (
-            <button
-              type="button"
-              key={agent.id}
-              className={agent.id === agentId ? 'active' : ''}
-              onClick={() => setAgentId(agent.id)}
-            >
-              {agent.name}
-            </button>
-          ))}
-        </nav>
-        {binding.agents
-          .filter((agent) => agent.id === agentId)
-          .map((agent) => (
-            <AgentEditor
-              key={agent.id}
-              bindingId={binding.id}
-              agent={agent}
-              peers={binding.agents}
-              layerKey={`${orgPolicyHash ?? ''}|${JSON.stringify(binding.baseline ?? null)}`}
-              skills={skills}
-              revokedSkills={revokedSkills.map((entry) => entry.id)}
-              models={models}
-              onChange={(next) =>
-                patch({
-                  agents: binding.agents.map((entry) => (entry.id === next.id ? next : entry)),
-                })
-              }
-            />
-          ))}
-        <InstructionHistory binding={binding} agentId={agentId} guard={guard} />
-        <label className="inline">
-          <input
-            type="checkbox"
-            aria-label="Require approval of instruction changes"
-            checked={binding.governance?.requireInstructionApproval ?? false}
-            onChange={(event) => patch({ governance: { requireInstructionApproval: event.target.checked } })}
-          />
-          Require a second person to approve instruction changes before publishing
-        </label>
-      </section>
-    </>
-  )
+  if (first === 'setup') {
+    if (binding.status !== 'draft' || deployment) return <Navigate to={repoPath.policy(binding.id)} replace />
+    return <SetupFlow binding={binding} tower={tower} />
+  }
 
-  const overviewTab = (
-    <>
-      {binding.status === 'revoked' && <ReinstatementPanel binding={binding} role={role} tower={tower} />}
-
-      {binding.revocation && (
-        <div className="banner warn">
-          Revoked {new Date(binding.revocation.at).toLocaleString()}: {binding.revocation.reason}
-        </div>
-      )}
-
-      <section className="panel actions">
-        <button
-          type="button"
-          className="primary"
-          disabled={busy !== null || binding.status === 'revoked'}
-          onClick={() => guard('publish', () => api.publish(binding.id))}
-        >
-          {busy === 'publish' ? 'Publishing…' : 'Publish and enforce'}
-        </button>
-        <button
-          type="button"
-          className="danger"
-          disabled={busy !== null || binding.status !== 'published'}
-          onClick={() => {
-            const reason = window.prompt('Reason for revocation (8+ characters):')
-            if (reason && reason.trim().length >= 8) {
-              void guard('revoke', () => api.revoke(binding.id, reason.trim()))
-            }
-          }}
-        >
-          Revoke
-        </button>
-      </section>
-
-      <section className="panel">
-        <h3>Run a task</h3>
-        {!canRun && !stale && !emergency && (
-          <p className="hint">Publish the binding and pass verification before starting a run.</p>
-        )}
-        <div className="row">
-          <input
-            value={task}
-            placeholder="Describe the task for the pipeline"
-            onChange={(event) => setTask(event.target.value)}
-          />
-          <button
-            type="button"
-            className="primary"
-            disabled={!canRun || task.trim().length < 8 || busy !== null}
-            onClick={() =>
-              guard('run', async () => {
-                await api.startRun(binding.id, task.trim())
-                setTask('')
-              })
-            }
-          >
-            Start run
-          </button>
-        </div>
-      </section>
-
-      {runs.length === 0 ? (
-        <p className="empty">No runs yet. Runs appear here with their stages, evidence and review gates.</p>
-      ) : (
-        runs.map((run) => (
-          <RunTimeline
-            key={run.id}
-            run={run}
-            onReview={(stage: Stage, decision, note) =>
-              guard('review', () => api.review(run.id, stage, decision, note))
-            }
-            onCancel={() => guard('cancel', () => api.cancelRun(run.id))}
-          />
-        ))
-      )}
-    </>
-  )
+  const area = first === 'policy' ? 'policy' : 'activity'
+  const section = isPolicySection(second) ? second : 'summary'
+  const view = first === 'activity' && isActivityView(second) ? second : 'runs'
+  const pending = needs && !needs.first ? (changes?.length ?? 0) || (needs.unpublished ? 1 : 0) : 0
 
   return (
-    <>
+    <div className="repo-page">
       <header className="binding-header">
-        <div>
-          <h2>{binding.repositoryName}</h2>
-          <p className="meta">{binding.repositoryPath}</p>
+        <div className="binding-title">
+          <div className="title-row">
+            <h2>{binding.repositoryName}</h2>
+            <span className={`status-pill ${status.tone}`}>
+              <span className="dot" aria-hidden="true" />
+              {status.label}
+            </span>
+          </div>
+          <p className="meta path" title={binding.repositoryPath}>
+            {binding.repositoryPath}
+          </p>
+        </div>
+        <div className="header-actions">
+          {canRun && (
+            <button
+              type="button"
+              className={needs ? '' : 'primary'}
+              onClick={() => {
+                navigate(repoPath.activity(binding.id))
+                setFocusTask((count) => count + 1)
+              }}
+            >
+              Start a run
+            </button>
+          )}
+          {binding.status === 'published' && (
+            <details className="more-menu">
+              <summary aria-label={`More actions for ${binding.repositoryName}`}>More</summary>
+              <div className="more-menu-items">
+                {!needs && (
+                  <button type="button" disabled={busy !== null} onClick={() => setAsking('publish')}>
+                    Publish again
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="danger quiet"
+                  disabled={busy !== null}
+                  onClick={() => setAsking('revoke')}
+                >
+                  Revoke policy
+                </button>
+              </div>
+            </details>
+          )}
         </div>
       </header>
 
-      <StatusStrip lamps={lamps} next={next} current={tab} onGo={goTo} />
+      <nav className="area-switch" aria-label="Repository">
+        <NavLink to={repoPath.activity(binding.id)} className={area === 'activity' ? 'active' : ''} end>
+          Activity
+        </NavLink>
+        <NavLink to={repoPath.policy(binding.id)} className={area === 'policy' ? 'active' : ''}>
+          Policy
+          {pending > 0 && (
+            <span className="change-count" title="Unpublished changes">
+              {changes?.length || '•'}
+              <span className="sr-only"> unpublished</span>
+            </span>
+          )}
+        </NavLink>
+      </nav>
 
-      <div className="page-tabs" role="tablist" aria-label="Repository sections">
-        {TABS.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            role="tab"
-            id={`tab-${entry.id}`}
-            aria-selected={tab === entry.id}
-            aria-controls="tab-panel"
-            className={tab === entry.id ? 'active' : ''}
-            onClick={() => goTo(entry.id)}
-          >
-            {entry.label}
-          </button>
-        ))}
-      </div>
+      {area === 'activity' ? (
+        <ActivityView
+          binding={binding}
+          runs={runs}
+          view={view}
+          canRun={canRun}
+          next={next}
+          role={role}
+          tower={tower}
+          focusTask={focusTask}
+        />
+      ) : (
+        <PolicyView
+          binding={binding}
+          section={section}
+          skills={skills}
+          models={models}
+          policy={policy}
+          lamps={lamps}
+          next={next}
+          changes={changes}
+          orgPolicyHash={orgPolicyHash}
+          tower={tower}
+        />
+      )}
 
-      <div id="tab-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="tab-panel">
-        {tab === 'overview' && overviewTab}
-        {tab === 'agents' && agentsTab}
-        {tab === 'gates' && (
-          <>
-            <PipelinePanel binding={binding} models={models} patch={patch} />
-            <BaselinePanel binding={binding} patch={patch} />
-            <ReviewPolicyPanel reviewPolicy={reviewPolicy} patch={patch} />
-            <OfflinePanel binding={binding} status={policy} patch={patch} />
-          </>
-        )}
-        {tab === 'skills' && (
-          <>
-            <SkillGovernancePanel binding={binding} skills={skills} busy={busy} guard={guard} />
-            <McpAccessPanel
-              repositoryPath={binding.repositoryPath}
-              access={binding.mcpAccess ?? []}
-              onChange={(mcpAccess) => patch({ mcpAccess })}
-            />
-          </>
-        )}
-        {tab === 'checks' && (
-          <>
-            {deployment ? (
-              <EffectivePermissions report={deployment.verification} />
-            ) : (
-              <p className="empty">Publish once to see what OpenCode actually resolved for each agent.</p>
-            )}
-            <ProbePanel binding={binding} />
-          </>
-        )}
-      </div>
-    </>
+      {needs && (area === 'policy' || !needs.first) && (
+        <PublishBar
+          binding={binding}
+          needs={needs}
+          changes={changes}
+          busy={busy}
+          onDiscard={published ? () => setAsking('discard') : undefined}
+          onReview={() => setAsking('publish')}
+        />
+      )}
+
+      {asking === 'publish' && (
+        <PublishDialog
+          binding={binding}
+          changes={changes}
+          reasons={needs?.reasons}
+          unexplained={Boolean(needs?.unpublished)}
+          onClose={() => setAsking(null)}
+          onConfirm={() => {
+            setAsking(null)
+            void guard('publish', () => api.publish(binding.id))
+          }}
+        />
+      )}
+      {asking === 'discard' && (
+        <ConfirmDialog
+          title="Discard unpublished changes?"
+          confirmLabel="Discard changes"
+          danger
+          onClose={() => setAsking(null)}
+          onConfirm={() => {
+            setAsking(null)
+            void guard('discard', () => api.discardDraft(binding.id))
+          }}
+        >
+          <p>
+            The configuration goes back to policy v{binding.policyVersion} as it is enforced now. This cannot
+            be undone.
+          </p>
+          {changes && changes.length > 0 && <ChangeList changes={changes} />}
+        </ConfirmDialog>
+      )}
+      {asking === 'revoke' && (
+        <ConfirmDialog
+          title={`Revoke policy for ${binding.repositoryName}?`}
+          confirmLabel="Revoke policy"
+          danger
+          reason={{ label: 'Reason', minLength: 8, placeholder: 'Why agents must stop here' }}
+          onClose={() => setAsking(null)}
+          onConfirm={(reason) => {
+            setAsking(null)
+            void guard('revoke', () => api.revoke(binding.id, reason))
+          }}
+        >
+          <p>
+            Every agent is refused every tool in this repository and running work is cancelled. Bringing it
+            back needs a request and a different admin to approve it.
+          </p>
+        </ConfirmDialog>
+      )}
+    </div>
   )
 }

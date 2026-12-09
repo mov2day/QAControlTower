@@ -95,6 +95,52 @@ describe('API security', () => {
     expect(await res.json()).toHaveProperty('bindings')
   })
 
+  it('answers an unchanged state poll with 304 and a changed one in full', async () => {
+    const first = await api('/api/state')
+    const etag = first.headers.get('etag')
+    expect(first.status).toBe(200)
+    expect(etag).toMatch(/^W\/"/)
+
+    const again = await api('/api/state', { headers: { 'if-none-match': etag! } })
+    expect(again.status).toBe(304)
+    expect(await again.text()).toBe('')
+
+    const other = await api('/api/state?runLimit=1', { headers: { 'if-none-match': 'W/"stale"' } })
+    expect(other.status).toBe(200)
+    expect(((await other.json()) as { bindings: unknown[] }).bindings).toBeInstanceOf(Array)
+
+    // A page on an allowed origin must be able to send the tag and read it back.
+    const preflight = await api('/api/state', {
+      method: 'OPTIONS',
+      headers: { origin: 'http://localhost:5173' },
+    })
+    expect(preflight.headers.get('access-control-allow-headers')).toContain('if-none-match')
+    const cross = await api('/api/state', { headers: { origin: 'http://localhost:5173' } })
+    expect(cross.headers.get('access-control-expose-headers')).toBe('etag')
+  })
+
+  it('answers 404 for a binding that does not exist', async () => {
+    const res = await api('/api/bindings/bnd_missing/policy-status')
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ error: 'Binding not found.' })
+  })
+
+  it('validates runtime and launch path metric filters', async () => {
+    const tower = await api('/api/metrics?runtime=codex&launchPath=tower')
+    expect(tower.status).toBe(200)
+    expect(((await tower.json()) as { usage: { manual: unknown } }).usage.manual).toBeNull()
+    expect((await api('/api/metrics?runtime=unknown&launchPath=unknown')).status).toBe(200)
+    expect((await api('/api/metrics?runtime=invalid')).status).toBe(400)
+    expect((await api('/api/metrics?launchPath=invalid')).status).toBe(400)
+  })
+
+  it('validates audit runtime and launch path filters', async () => {
+    expect((await api('/api/audit?runtime=codex&launchPath=tower')).status).toBe(200)
+    expect((await api('/api/audit?runtime=unknown&launchPath=unknown')).status).toBe(200)
+    expect((await api('/api/audit?runtime=invalid')).status).toBe(400)
+    expect((await api('/api/audit?launchPath=invalid')).status).toBe(400)
+  })
+
   it('refuses unknown hosts (DNS rebinding) and foreign origins, and never answers with a wildcard CORS', async () => {
     expect(await statusWithHost('evil.example:80')).toBe(403)
     expect(await statusWithHost(`localhost:${port}`)).toBe(200)
@@ -153,6 +199,87 @@ describe('API security', () => {
     expect(badAgents.status).toBe(400)
   })
 
+  it('creates a binding for a chosen runtime, lets a draft change it, and refuses an unknown one', async () => {
+    const made = await api('/api/bindings', {
+      method: 'POST',
+      body: JSON.stringify({
+        repositoryPath: join(dataDir, 'repo-runtime'),
+        repositoryName: 'repo-runtime',
+        runtime: 'claude-code',
+      }),
+    })
+    expect(made.status).toBe(201)
+    const binding = (await made.json()) as { id: string; runtime?: string }
+    expect(binding.runtime).toBe('claude-code')
+
+    const plain = await api('/api/bindings', {
+      method: 'POST',
+      body: JSON.stringify({ repositoryPath: join(dataDir, 'repo-plain'), repositoryName: 'repo-plain' }),
+    })
+    expect(((await plain.json()) as { runtime?: string }).runtime).toBeUndefined()
+
+    const back = await api(`/api/bindings/${binding.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ runtime: 'opencode' }),
+    })
+    expect(back.status).toBe(200)
+    expect(((await back.json()) as { runtime?: string }).runtime).toBe('opencode')
+
+    const unknown = await api('/api/bindings', {
+      method: 'POST',
+      body: JSON.stringify({ repositoryPath: join(dataDir, 'repo-x'), repositoryName: 'x', runtime: 'nope' }),
+    })
+    expect(unknown.status).toBe(400)
+    const models = await api(`/api/models?repositoryPath=${encodeURIComponent(dataDir)}&runtime=nope`)
+    expect(models.status).toBe(400)
+    const claudeModels = (await (
+      await api(`/api/models?repositoryPath=${encodeURIComponent(dataDir)}&runtime=claude-code`)
+    ).json()) as { id: string }[]
+    expect(claudeModels.map((model) => model.id)).toEqual([
+      'claude-fable-5-1',
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
+    ])
+  })
+
+  it('describes each runtime on this machine and accepts required guarantees', async () => {
+    const response = await api('/api/runtimes')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      platform: string
+      executors: string[]
+      runtimes: { id: string; adapter: boolean; guarantees: { tower: { id: string; level: string }[] } }[]
+    }
+    expect(body.runtimes.map((runtime) => [runtime.id, runtime.adapter])).toEqual([
+      ['opencode', true],
+      ['claude-code', true],
+      ['codex', true],
+    ])
+    for (const runtime of body.runtimes) expect(runtime.guarantees.tower).toHaveLength(11)
+    if (body.platform === 'darwin') expect(body.executors).toContain('tower-seatbelt')
+
+    const made = await api('/api/bindings', {
+      method: 'POST',
+      body: JSON.stringify({
+        repositoryPath: join(dataDir, 'repo-required'),
+        repositoryName: 'repo-required',
+      }),
+    })
+    const { id } = (await made.json()) as { id: string }
+    const set = await api(`/api/bindings/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ requiredGuarantees: ['G3', 'G6'] }),
+    })
+    expect(set.status).toBe(200)
+    expect(((await set.json()) as { requiredGuarantees?: string[] }).requiredGuarantees).toEqual(['G3', 'G6'])
+    const bad = await api(`/api/bindings/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ requiredGuarantees: ['G99'] }),
+    })
+    expect(bad.status).toBe(400)
+  })
+
   it('pages state, audit and runs', async () => {
     for (const name of ['p1', 'p2']) {
       await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name, role: 'viewer' }) })
@@ -184,7 +311,7 @@ describe('API security', () => {
       method: 'POST',
       body: JSON.stringify({ bindingId: 'missing', task: 'a long enough task' }),
     })
-    expect(made.status).toBe(400)
+    expect(made.status).toBe(404)
     const verify = await (await api('/api/audit/verify')).json()
     expect(verify).toMatchObject({ ok: true })
     const state = (await (await api('/api/state')).json()) as { audit: { actor?: string; title: string }[] }
@@ -503,6 +630,11 @@ describe('access rules', () => {
       edit: { findings: { code: string }[]; rows: { layer: string; pattern: string }[] }
       read: { summary: string }
     }
+    // The same denies, as Claude Code managed settings for administrators to install.
+    const managed = (await (await api('/api/org-policy/claude-managed-settings')).json()) as {
+      settings: { permissions: { deny: string[] } }
+    }
+    expect(managed.settings.permissions.deny).toContain('Edit(./infra/**)')
     const codes = checked.edit.findings.map((f) => f.code)
     expect(codes).toEqual(expect.arrayContaining(['catch-all-allow', 'single-star']))
     // The organisation policy denies infra/**, so the agent's allow of it is cancelled.
@@ -546,6 +678,26 @@ describe('access rules', () => {
     })
     expect(asViewer.status).toBe(403)
     expect((await api(`/api/bindings/${binding.id}/files`, { token: viewer })).status).toBe(200)
+  })
+})
+
+describe('published configuration', () => {
+  it('has nothing to show or discard before the first publish, and a viewer cannot discard', async () => {
+    const state = (await (await api('/api/state')).json()) as { bindings: { id: string }[] }
+    const id = state.bindings[0].id
+    const published = await api(`/api/bindings/${id}/published-config`)
+    expect(published.status).toBe(200)
+    expect(await published.json()).toEqual({ available: false })
+    expect((await api(`/api/bindings/${id}/discard-draft`, { method: 'POST' })).status).toBe(409)
+
+    const viewer = (
+      (await (
+        await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name: 'v2', role: 'viewer' }) })
+      ).json()) as { token: string }
+    ).token
+    expect((await api(`/api/bindings/${id}/discard-draft`, { method: 'POST', token: viewer })).status).toBe(
+      403,
+    )
   })
 })
 

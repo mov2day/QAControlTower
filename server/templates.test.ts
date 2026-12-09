@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Binding } from '../src/types.js'
 import { cloneBuiltInAgents } from './catalog.js'
-import { compileConfig, compilePluginPolicy } from './compile.js'
+import { compilePluginPolicy } from './policy.js'
+import { compileConfig } from './runtime/opencode-compile.js'
 import { DEFAULT_PIPELINE } from './catalog.js'
 import { applyTemplate, TEMPLATES, validateTemplateParams } from './templates.js'
 
@@ -21,12 +22,22 @@ const binding = (): Binding =>
 const [template] = TEMPLATES
 
 describe('playwright test generator template', () => {
+  it('declares report folders for the test command, so it need not write source', () => {
+    const result = applyTemplate(binding(), template.id, template.defaults)
+    expect(result.commandOutputFolders).toEqual(['test-results', 'playwright-report', 'blob-report'])
+  })
+
   it('confines writes, the command and the network exactly as the runbook describes', () => {
     const result = applyTemplate(binding(), template.id, template.defaults)
     const get = (id: string) => result.agents.find((a) => a.id === id)!
-    expect(get('implementer').authority.edit.allow).toEqual(['tests/generated/**'])
+    expect(get('implementer').authority.edit.allow).toEqual([
+      'tests/generated/**',
+    ])
     expect(get('implementer').authority.bash.allow).toEqual([])
-    expect(get('executer').authority.bash.allow).toEqual(['npm run test:e2e -- cart-remove-item'])
+    expect(get('executer').authority.bash.allow).toEqual([
+      'npm run test:e2e -- cart-remove-item',
+    ])
+    expect(get('executer').authority.bash.deny).toContain('npx playwright test*--update-snapshots*')
     expect(get('web-reader').authority.webfetch.allow).toEqual(['https://staging.example.test/*'])
     expect(result.budgets).toMatchObject({ maxRunMinutes: 10, maxRepairAttempts: 2 })
     expect(result.reviewPolicy.sensitivePaths).toContain('**/checkout/**')
@@ -46,7 +57,9 @@ describe('playwright test generator template', () => {
     expect(perm('executer').bash['npm run test:e2e -- cart-remove-item']).toBe('allow')
     expect(perm('executer').bash['*']).toBe('deny')
     const policy = compilePluginPolicy({ ...b, agents: result.agents }, 'http://x')
-    expect(policy.agents.implementer.edit.allow).toEqual(['tests/generated/**'])
+    expect(policy.agents.implementer.edit.allow).toEqual([
+      'tests/generated/**',
+    ])
   })
 
   it('does not touch system instructions', () => {

@@ -28,8 +28,11 @@ export function SignIn({ onSignedIn, notice }: { onSignedIn: (me: Principal) => 
   }
 
   return (
-    <div className="shell">
-      <header className="top">
+    <div className="signin-page">
+      <header className="signin-brand">
+        <span className="logo" aria-hidden="true">
+          ✳
+        </span>
         <h1>QA Control Tower</h1>
         <p>Sign in with an API token.</p>
       </header>

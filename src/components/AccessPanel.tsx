@@ -11,11 +11,34 @@ const ROLE_HELP: Record<Role, string> = {
   admin: 'can also manage people, notifications and emergency deny',
 }
 
+const EXPIRY_CHOICES = [
+  { days: 0, label: 'No expiry' },
+  { days: 30, label: 'Expires in 30 days' },
+  { days: 90, label: 'Expires in 90 days' },
+  { days: 365, label: 'Expires in 1 year' },
+]
+
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+
+/** When a token stops working and when it last signed in, in a few words. */
+export function tokenLife(token: TokenInfo, now = Date.now()): { text: string; expired: boolean } {
+  const expired = Boolean(token.expiresAt) && Date.parse(token.expiresAt!) <= now
+  const expiry = !token.expiresAt
+    ? 'no expiry'
+    : expired
+      ? `expired ${day(token.expiresAt)}`
+      : `expires ${day(token.expiresAt)}`
+  const used = token.lastUsedAt ? `last used ${day(token.lastUsedAt)}` : 'never used'
+  return { text: `${expiry} · ${used}`, expired }
+}
+
 /** Admin-only: who can sign in, and as what. */
 export function AccessPanel({ me }: { me: Principal }) {
   const [tokens, setTokens] = useState<TokenInfo[]>([])
   const [name, setName] = useState('')
   const [role, setRole] = useState<Role>('viewer')
+  const [expiresInDays, setExpiresInDays] = useState(0)
   const [created, setCreated] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const isAdmin = me.role === 'admin'
@@ -54,16 +77,19 @@ export function AccessPanel({ me }: { me: Principal }) {
         </div>
       )}
       <ul className="tokens">
-        {tokens.map((token) => (
-          <li key={token.id}>
-            <span>
-              {token.name} <em>{token.role}</em>
-            </span>
-            <button type="button" onClick={() => void run(() => api.revokeToken(token.id))}>
-              Revoke
-            </button>
-          </li>
-        ))}
+        {tokens.map((token) => {
+          const life = tokenLife(token)
+          return (
+            <li key={token.id} className={life.expired ? 'expired' : undefined}>
+              <span>
+                {token.name} <em>{token.role}</em> <small className="meta">{life.text}</small>
+              </span>
+              <button type="button" onClick={() => void run(() => api.revokeToken(token.id))}>
+                Revoke
+              </button>
+            </li>
+          )
+        })}
       </ul>
       <div className="token-form">
         <input
@@ -81,12 +107,23 @@ export function AccessPanel({ me }: { me: Principal }) {
             <option key={entry}>{entry}</option>
           ))}
         </select>
+        <select
+          value={expiresInDays}
+          onChange={(event) => setExpiresInDays(Number(event.target.value))}
+          aria-label="Token expiry"
+        >
+          {EXPIRY_CHOICES.map((choice) => (
+            <option key={choice.days} value={choice.days}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
         <button
           type="button"
           disabled={name.trim().length === 0}
           onClick={() =>
             void run(async () => {
-              const result = await api.createToken(name.trim(), role)
+              const result = await api.createToken(name.trim(), role, expiresInDays || undefined)
               setCreated(result.token)
               setName('')
             })
